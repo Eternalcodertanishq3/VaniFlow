@@ -176,7 +176,11 @@ async def create_dubbing_job(
     job.input_path = str(input_path)
     job.input_sha256 = input_sha256
 
-    await job_repo.save(job)
+    try:
+        await job_repo.save(job)
+    except Exception:
+        await asyncio.to_thread(artifact_store.purge_job, job.job_id)
+        raise
     expires_at = (
         datetime.now(timezone.utc) + timedelta(seconds=app_settings.artifact_retention_seconds)
         if app_settings.artifact_retention_seconds > 0
@@ -265,6 +269,8 @@ async def cancel_job(
 
     if updated.status == JobStatus.CANCELLED:
         await asyncio.to_thread(artifact_store.purge_job, job_id_str)
+        if hasattr(job_repo, "delete_job_artifacts"):
+            await job_repo.delete_job_artifacts(job_id_str)
 
     log.info(
         "job_cancel_requested",

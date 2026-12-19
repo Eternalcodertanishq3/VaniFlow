@@ -68,10 +68,10 @@ def run_migrations_online() -> None:
         def _set_sqlite_pragma(dbapi_conn, _connection_record):
             cur = dbapi_conn.cursor()
             try:
+                cur.execute("PRAGMA busy_timeout=5000")
                 cur.execute("PRAGMA journal_mode=WAL")
                 cur.execute("PRAGMA synchronous=NORMAL")
                 cur.execute("PRAGMA foreign_keys=ON")
-                cur.execute("PRAGMA busy_timeout=5000")
             finally:
                 cur.close()
 

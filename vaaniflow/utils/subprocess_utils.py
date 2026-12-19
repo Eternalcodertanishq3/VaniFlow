@@ -78,10 +78,12 @@ async def run_subprocess_cancellable(
 
             if cancel_task in done and comm_task not in done:
                 comm_task.cancel()
-                await terminate_subprocess_tree(proc)
-                raise JobCancelledError(
-                    cancellation_token.reason if cancellation_token else "Cancelled by user"
+                assert cancellation_token is not None
+                await cancellation_token.cancel_and_wait_processes(
+                    cancellation_token.reason,
+                    user_requested=cancellation_token.is_user_cancelled,
                 )
+                raise JobCancelledError(cancellation_token.reason)
 
             cancel_task.cancel()
             stdout, stderr = await comm_task

@@ -131,7 +131,9 @@ class SQLJobRepository:
                     )
                     session.add(row)
                 else:
-                    # Never let stale saves undo a cancellation request or terminal cancelled state.
+                    # Never let stale saves regress terminal jobs or undo cancellation.
+                    if existing.status in TERMINAL_DB_JOB_STATUSES:
+                        return True
                     if existing.cancel_requested and job.status not in (
                         JobStatus.CANCELLING,
                         JobStatus.CANCELLED,
@@ -246,8 +248,10 @@ class SQLJobRepository:
         status: JobStatus,
         progress_pct: float,
         current_stage: str | None = None,
+        *,
+        expected_worker_id: str | None = None,
     ) -> bool:
-        """Update job progress only if cancellation has not been requested."""
+        """Update job progress only if not cancelled/terminal and (optionally) still owned by worker."""
         await self.db.ensure_initialized()
         now = _utcnow()
         values: dict[str, Any] = {
@@ -257,19 +261,23 @@ class SQLJobRepository:
         }
         if current_stage is not None:
             values["current_stage"] = current_stage
+        clauses = [
+            JobRow.job_id == job_id,
+            JobRow.cancel_requested.is_(False),
+            JobRow.status.notin_(
+                (
+                    JobStatus.CANCELLING.value,
+                    JobStatus.CANCELLED.value,
+                    JobStatus.COMPLETED.value,
+                    JobStatus.FAILED.value,
+                )
+            ),
+        ]
+        if expected_worker_id is not None:
+            clauses.append(JobRow.worker_id == expected_worker_id)
         async with self.db.session() as session:
             async with session.begin():
-                res = await session.execute(
-                    update(JobRow)
-                    .where(
-                        JobRow.job_id == job_id,
-                        JobRow.cancel_requested.is_(False),
-                        JobRow.status.notin_(
-                            (JobStatus.CANCELLING.value, JobStatus.CANCELLED.value)
-                        ),
-                    )
-                    .values(**values)
-                )
+                res = await session.execute(update(JobRow).where(*clauses).values(**values))
                 return bool(getattr(res, "rowcount", 0))
 
     async def mark_completed_if_not_cancelled(
@@ -277,21 +285,31 @@ class SQLJobRepository:
         job_id: str,
         output_path: str,
         progress_pct: float = 100.0,
+        *,
+        expected_worker_id: str | None = None,
     ) -> bool:
-        """Atomic completion guard: UPDATE jobs SET status='completed' WHERE cancel_requested=0."""
+        """Atomic completion guard: refuse if cancelled, already terminal, or lease lost."""
         await self.db.ensure_initialized()
         now = _utcnow()
+        clauses = [
+            JobRow.job_id == job_id,
+            JobRow.cancel_requested.is_(False),
+            JobRow.status.notin_(
+                (
+                    JobStatus.CANCELLING.value,
+                    JobStatus.CANCELLED.value,
+                    JobStatus.COMPLETED.value,
+                    JobStatus.FAILED.value,
+                )
+            ),
+        ]
+        if expected_worker_id is not None:
+            clauses.append(JobRow.worker_id == expected_worker_id)
         async with self.db.session() as session:
             async with session.begin():
                 res = await session.execute(
                     update(JobRow)
-                    .where(
-                        JobRow.job_id == job_id,
-                        JobRow.cancel_requested.is_(False),
-                        JobRow.status.notin_(
-                            (JobStatus.CANCELLING.value, JobStatus.CANCELLED.value)
-                        ),
-                    )
+                    .where(*clauses)
                     .values(
                         status=JobStatus.COMPLETED.value,
                         progress_pct=float(progress_pct),
@@ -306,15 +324,27 @@ class SQLJobRepository:
                 )
                 return bool(getattr(res, "rowcount", 0))
 
-    async def mark_cancelled(self, job_id: str, message: str = "Cancelled by user") -> bool:
-        """Atomically transition a job into terminal CANCELLED state."""
+    async def mark_cancelled(
+        self,
+        job_id: str,
+        message: str = "Cancelled by user",
+        *,
+        expected_worker_id: str | None = None,
+    ) -> bool:
+        """Atomically transition a non-terminal job into terminal CANCELLED state."""
         await self.db.ensure_initialized()
         now = _utcnow()
+        clauses = [
+            JobRow.job_id == job_id,
+            JobRow.status.notin_((JobStatus.COMPLETED.value, JobStatus.FAILED.value)),
+        ]
+        if expected_worker_id is not None:
+            clauses.append(JobRow.worker_id == expected_worker_id)
         async with self.db.session() as session:
             async with session.begin():
                 res = await session.execute(
                     update(JobRow)
-                    .where(JobRow.job_id == job_id)
+                    .where(*clauses)
                     .values(
                         status=JobStatus.CANCELLED.value,
                         cancel_requested=True,
@@ -332,19 +362,30 @@ class SQLJobRepository:
         job_id: str,
         error_code: str,
         error_message: str,
+        *,
+        expected_worker_id: str | None = None,
     ) -> bool:
-        """Transition a job to FAILED unless cancellation has already been requested."""
+        """Transition a job to FAILED unless cancelled, already terminal, or lease lost."""
         await self.db.ensure_initialized()
         now = _utcnow()
+        clauses = [
+            JobRow.job_id == job_id,
+            JobRow.cancel_requested.is_(False),
+            JobRow.status.notin_(
+                (
+                    JobStatus.CANCELLING.value,
+                    JobStatus.CANCELLED.value,
+                    JobStatus.COMPLETED.value,
+                )
+            ),
+        ]
+        if expected_worker_id is not None:
+            clauses.append(JobRow.worker_id == expected_worker_id)
         async with self.db.session() as session:
             async with session.begin():
                 res = await session.execute(
                     update(JobRow)
-                    .where(
-                        JobRow.job_id == job_id,
-                        JobRow.cancel_requested.is_(False),
-                        JobRow.status != JobStatus.CANCELLED.value,
-                    )
+                    .where(*clauses)
                     .values(
                         status=JobStatus.FAILED.value,
                         error_code=error_code,
@@ -355,6 +396,46 @@ class SQLJobRepository:
                     )
                 )
                 return bool(getattr(res, "rowcount", 0))
+
+    async def requeue_interrupted(
+        self,
+        job_id: str,
+        worker_id: str,
+        *,
+        max_attempts: int = 3,
+        reason: str = "Worker shutting down",
+    ) -> str:
+        """
+        Safely release a job owned by worker_id after a non-user interruption
+        (graceful worker shutdown/SIGTERM). Preserves committed stages/segments.
+        Returns one of: 'requeued', 'cancelled', 'failed', 'ignored'.
+        """
+        await self.db.ensure_initialized()
+        now = _utcnow()
+        async with self.db.session() as session:
+            async with session.begin():
+                row = await session.get(JobRow, job_id)
+                if row is None or row.worker_id != worker_id:
+                    return "ignored"
+                if row.status in TERMINAL_DB_JOB_STATUSES:
+                    return "ignored"
+                row.worker_id = None
+                row.lease_expires_at = None
+                row.updated_at = now
+                if row.cancel_requested or row.status == JobStatus.CANCELLING.value:
+                    row.status = JobStatus.CANCELLED.value
+                    row.error_code = "CANCELLED"
+                    row.error_message = row.error_message or "Cancelled by user"
+                    return "cancelled"
+                if int(row.attempt_count or 0) >= max_attempts:
+                    row.status = JobStatus.FAILED.value
+                    row.error_code = "WORKER_INTERRUPTED_MAX_ATTEMPTS"
+                    row.error_message = "Job failed after repeated worker interruptions"
+                    return "failed"
+                row.status = JobStatus.QUEUED.value
+                row.error_code = None
+                row.error_message = None
+                return "requeued"
 
     async def claim_next_job(self, worker_id: str, lease_seconds: int = 60) -> DubbingJob | None:
         """
@@ -556,10 +637,25 @@ class SQLJobRepository:
         emotion_map: dict[int, dict[str, Any]] | None = None,
         qc_map: dict[int, str] | None = None,
         artifact_map: dict[int, str] | None = None,
+        *,
+        prune_stale: bool = False,
     ) -> None:
         await self.db.ensure_initialized()
         async with self.db.session() as session:
             async with session.begin():
+                if prune_stale:
+                    keep_indices = {seg.index for seg in segments}
+                    if keep_indices:
+                        await session.execute(
+                            delete(JobSegmentRow).where(
+                                JobSegmentRow.job_id == job_id,
+                                JobSegmentRow.idx.notin_(keep_indices),
+                            )
+                        )
+                    else:
+                        await session.execute(
+                            delete(JobSegmentRow).where(JobSegmentRow.job_id == job_id)
+                        )
                 for seg in segments:
                     existing = (
                         await session.execute(
@@ -711,6 +807,16 @@ class SQLJobRepository:
                     delete(ArtifactRow).where(ArtifactRow.artifact_id == artifact_id)
                 )
 
+    async def delete_job_artifacts(self, job_id: str) -> int:
+        """Delete all artifact metadata rows for a job (e.g., on cancellation purge)."""
+        await self.db.ensure_initialized()
+        async with self.db.session() as session:
+            async with session.begin():
+                res = await session.execute(
+                    delete(ArtifactRow).where(ArtifactRow.job_id == job_id)
+                )
+                return int(getattr(res, "rowcount", 0) or 0)
+
     async def record_cost_event(
         self,
         *,
@@ -859,10 +965,13 @@ class SQLJobRepository:
                     existing.translated_text = translated_text
                     existing.expires_at = expires_at
 
-    async def list_expired_workspaces(self, max_age_seconds: int) -> list[str]:
+    async def list_expired_workspaces(
+        self, max_age_seconds: int, now: datetime | None = None
+    ) -> list[str]:
         """Return job_ids of terminal jobs whose updated_at is older than max_age_seconds."""
         await self.db.ensure_initialized()
-        cutoff = _utcnow() - timedelta(seconds=max_age_seconds)
+        ts = _ensure_utc(now) or _utcnow()
+        cutoff = ts - timedelta(seconds=max_age_seconds)
         async with self.db.session() as session:
             rows = (
                 await session.execute(

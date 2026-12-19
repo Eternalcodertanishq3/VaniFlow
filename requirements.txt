@@ -24,8 +24,11 @@ ffmpeg-python>=0.2.0
 # TTS fallback
 gTTS>=2.5.0
 
-# Caching
+# Caching & durable persistence
 redis[asyncio]>=5.0.0
+sqlalchemy[asyncio]>=2.0.0
+aiosqlite>=0.20.0
+alembic>=1.13.0
 
 # Utilities
 python-dotenv>=1.0.0

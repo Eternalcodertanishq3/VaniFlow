@@ -38,10 +38,12 @@ def _ensure_sqlite_parent_dir(database_url: str) -> None:
 def _apply_sqlite_pragmas(dbapi_conn: Any, _connection_record: Any) -> None:
     cursor = dbapi_conn.cursor()
     try:
+        # Set busy_timeout FIRST so journal_mode=WAL waits instead of failing immediately
+        # when multiple processes open a fresh SQLite DB concurrently.
+        cursor.execute("PRAGMA busy_timeout=5000")
         cursor.execute("PRAGMA journal_mode=WAL")
         cursor.execute("PRAGMA synchronous=NORMAL")
         cursor.execute("PRAGMA foreign_keys=ON")
-        cursor.execute("PRAGMA busy_timeout=5000")
     finally:
         cursor.close()
 

@@ -317,3 +317,106 @@ def test_cost_tracker_uses_provider_rates_instead_of_hardcoded_estimate():
     snap = t.get_snapshot()
     assert snap["cost_optimization"]["estimated_translation_spent_usd"] == pytest.approx(0.07)
     assert snap["cost_optimization"]["estimated_translation_savings_usd"] == pytest.approx(0.02)
+
+
+@pytest.mark.asyncio
+async def test_terminal_state_guards_worker_fencing_and_segment_pruning(tmp_path):
+    db = DatabaseManager(f"sqlite+aiosqlite:///{(tmp_path / 'guards.db').as_posix()}")
+    repo = SQLJobRepository(db)
+    try:
+        # 1. mark_cancelled must never overwrite COMPLETED or FAILED
+        j_done = DubbingJob(
+            job_id="00000000-0000-4000-8000-000000000101",
+            status=JobStatus.COMPLETED,
+            config=DubbingJobConfig(target_language=SupportedLanguage.HINDI),
+        )
+        j_fail = DubbingJob(
+            job_id="00000000-0000-4000-8000-000000000102",
+            status=JobStatus.FAILED,
+            config=DubbingJobConfig(target_language=SupportedLanguage.HINDI),
+        )
+        await repo.save(j_done)
+        await repo.save(j_fail)
+        assert await repo.mark_cancelled(j_done.job_id, "late cancel") is False
+        assert await repo.mark_cancelled(j_fail.job_id, "late cancel") is False
+        assert (await repo.get(j_done.job_id)).status == JobStatus.COMPLETED
+        assert (await repo.get(j_fail.job_id)).status == JobStatus.FAILED
+
+        # 2. save() must never regress CANCELLED back to CANCELLING or COMPLETED
+        j_canc = DubbingJob(
+            job_id="00000000-0000-4000-8000-000000000103",
+            status=JobStatus.CANCELLED,
+            cancel_requested=True,
+            config=DubbingJobConfig(target_language=SupportedLanguage.HINDI),
+        )
+        await repo.save(j_canc)
+        await repo.save(j_canc.model_copy(update={"status": JobStatus.CANCELLING}))
+        assert (await repo.get(j_canc.job_id)).status == JobStatus.CANCELLED
+
+        # 3. expected_worker_id fencing blocks stale worker commit/fail/cancel/progress
+        j_owned = DubbingJob(
+            job_id="00000000-0000-4000-8000-000000000104",
+            status=JobStatus.TRANSCRIBING,
+            worker_id="worker-B",
+            config=DubbingJobConfig(target_language=SupportedLanguage.HINDI),
+        )
+        await repo.save(j_owned)
+        assert (
+            await repo.mark_completed_if_not_cancelled(
+                j_owned.job_id, "/tmp/stale.wav", 100.0, expected_worker_id="worker-A"
+            )
+            is False
+        )
+        assert (
+            await repo.mark_failed_if_not_cancelled(
+                j_owned.job_id, "Err", "stale err", expected_worker_id="worker-A"
+            )
+            is False
+        )
+        assert (
+            await repo.mark_cancelled(
+                j_owned.job_id, "stale cancel", expected_worker_id="worker-A"
+            )
+            is False
+        )
+        assert (
+            await repo.update_progress(
+                j_owned.job_id, JobStatus.TRANSLATING, 40.0, "translate", expected_worker_id="worker-A"
+            )
+            is False
+        )
+        still_owned = await repo.get(j_owned.job_id)
+        assert still_owned.status == JobStatus.TRANSCRIBING
+        assert still_owned.worker_id == "worker-B"
+
+        # 4. prune_stale removes obsolete higher-index segments after boundary merging
+        await repo.save_segments(
+            j_owned.job_id,
+            [
+                AudioSegment(index=0, start_ms=0, end_ms=1000, duration_ms=1000, original_text="a"),
+                AudioSegment(index=1, start_ms=1000, end_ms=2000, duration_ms=1000, original_text="b"),
+                AudioSegment(index=2, start_ms=2000, end_ms=3000, duration_ms=1000, original_text="c"),
+            ],
+        )
+        await repo.save_segments(
+            j_owned.job_id,
+            [
+                AudioSegment(index=0, start_ms=0, end_ms=3000, duration_ms=3000, original_text="abc", translated_text="अ"),
+            ],
+            prune_stale=True,
+        )
+        remaining = await repo.get_segments(j_owned.job_id)
+        assert [r["idx"] for r in remaining] == [0]
+        assert remaining[0]["translated_text"] == "अ"
+    finally:
+        await repo.close()
+
+
+def test_requirements_txt_and_dockerfile_support_phase3_runtime():
+    root = Path(__file__).resolve().parent.parent.parent
+    reqs = (root / "requirements.txt").read_text(encoding="utf-8").lower()
+    assert "sqlalchemy" in reqs
+    assert "aiosqlite" in reqs
+    assert "alembic" in reqs
+    dockerfile = (root / "docker" / "Dockerfile").read_text(encoding="utf-8")
+    assert "chown -R vaaniflow:vaaniflow /app/data /app/outputs" in dockerfile

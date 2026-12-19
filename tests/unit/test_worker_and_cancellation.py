@@ -394,3 +394,345 @@ async def test_stats_and_readiness_persist_across_app_restart(tmp_path):
         rbody = ready.json()
         assert rbody["checks"]["database"]["available"] is True
         assert rbody["checks"]["database"]["backend"] == "sqlite_wal"
+
+
+@pytest.mark.asyncio
+async def test_worker_graceful_shutdown_requeues_job_and_preserves_input(tmp_path):
+    """SIGTERM/runner.stop() must NOT falsely mark in-flight job CANCELLED or purge input."""
+    db = DatabaseManager(f"sqlite+aiosqlite:///{(tmp_path / 'shutdown.db').as_posix()}")
+    repo = SQLJobRepository(db)
+    store = ArtifactStore(data_dir=tmp_path / "data", output_dir=tmp_path / "outputs")
+    try:
+        jid = "00000000-0000-4000-8000-000000000201"
+        in_path, sha = store.save_input(jid, _make_wav_bytes(), ".wav")
+        job = DubbingJob(
+            job_id=jid,
+            status=JobStatus.QUEUED,
+            config=DubbingJobConfig(target_language=SupportedLanguage.HINDI),
+            input_path=str(in_path),
+            input_sha256=sha,
+        )
+        await repo.save(job)
+        await repo.save_stage(jid, "transcribe", "completed", 30.0)
+
+        async def _slow_pipeline(job, input_path, *, cancellation_token, job_repo):
+            for _ in range(40):
+                cancellation_token.raise_if_cancelled()
+                await asyncio.sleep(0.05)
+            return input_path
+
+        mock_pipeline = AsyncMock()
+        mock_pipeline.run = AsyncMock(side_effect=_slow_pipeline)
+
+        runner = WorkerRunner(job_repo=repo, pipeline=mock_pipeline, artifact_store=store, worker_id="w-shut")
+        task = asyncio.create_task(runner.run_once())
+        await asyncio.sleep(0.15)
+        runner.stop()
+        await asyncio.wait_for(task, timeout=3.0)
+
+        reloaded = await repo.get(jid)
+        assert reloaded is not None
+        assert reloaded.status == JobStatus.QUEUED
+        assert reloaded.cancel_requested is False
+        assert reloaded.worker_id is None
+        assert in_path.exists()
+        stages = await repo.get_stages(jid)
+        assert [s["stage_name"] for s in stages] == ["transcribe"]
+    finally:
+        await repo.close()
+
+
+@pytest.mark.asyncio
+async def test_stale_worker_cannot_overwrite_or_purge_new_workers_job(tmp_path):
+    """After lease expiry and takeover by Worker B, Worker A must not clobber DB or output."""
+    from sqlalchemy import update
+
+    from vaaniflow.db.models import JobRow
+
+    db = DatabaseManager(f"sqlite+aiosqlite:///{(tmp_path / 'fencing.db').as_posix()}")
+    repo = SQLJobRepository(db)
+    store = ArtifactStore(data_dir=tmp_path / "data", output_dir=tmp_path / "outputs")
+    try:
+        jid = "00000000-0000-4000-8000-000000000202"
+        in_path, sha = store.save_input(jid, _make_wav_bytes(), ".wav")
+        out_b, _ = store.save_artifact_bytes(jid, "dubbed.wav", _make_wav_bytes())
+        await repo.save(
+            DubbingJob(
+                job_id=jid,
+                status=JobStatus.QUEUED,
+                config=DubbingJobConfig(target_language=SupportedLanguage.HINDI),
+                input_path=str(in_path),
+                input_sha256=sha,
+            )
+        )
+
+        started_a = asyncio.Event()
+        release_a = asyncio.Event()
+
+        async def _stalled_a(job, input_path, *, cancellation_token, job_repo):
+            started_a.set()
+            await release_a.wait()
+            return out_b
+
+        mock_a = AsyncMock()
+        mock_a.run = AsyncMock(side_effect=_stalled_a)
+        runner_a = WorkerRunner(job_repo=repo, pipeline=mock_a, artifact_store=store, worker_id="worker-A")
+        task_a = asyncio.create_task(runner_a.run_once())
+        await started_a.wait()
+
+        # Expire A's lease, recover, and let B claim & complete
+        async with db.session() as session:
+            async with session.begin():
+                await session.execute(
+                    update(JobRow)
+                    .where(JobRow.job_id == jid)
+                    .values(lease_expires_at=datetime.now(timezone.utc) - timedelta(seconds=30))
+                )
+        await repo.recover_stale_leases()
+        claimed_b = await repo.claim_next_job("worker-B", lease_seconds=60)
+        assert claimed_b is not None and claimed_b.worker_id == "worker-B"
+        assert (
+            await repo.mark_completed_if_not_cancelled(
+                jid, str(out_b), 100.0, expected_worker_id="worker-B"
+            )
+            is True
+        )
+
+        release_a.set()
+        await asyncio.wait_for(task_a, timeout=4.0)
+
+        final = await repo.get(jid)
+        assert final is not None
+        assert final.status == JobStatus.COMPLETED
+        assert final.output_path == str(out_b)
+        assert out_b.exists()
+    finally:
+        await repo.close()
+
+
+@pytest.mark.asyncio
+async def test_worker_heartbeat_loss_interrupts_without_user_cancelling(tmp_path):
+    """When heartbeat_lease returns False (lease stolen), worker interrupts cleanly without CANCELLED."""
+    from sqlalchemy import update
+
+    from vaaniflow.db.models import JobRow
+
+    db = DatabaseManager(f"sqlite+aiosqlite:///{(tmp_path / 'hb_lost.db').as_posix()}")
+    repo = SQLJobRepository(db)
+    store = ArtifactStore(data_dir=tmp_path / "data", output_dir=tmp_path / "outputs")
+    cfg = Settings(
+        _env_file=None,  # type: ignore[call-arg]
+        WORKER_HEARTBEAT_SECONDS=1,
+        WORKER_LEASE_SECONDS=10,
+    )
+    try:
+        jid = "00000000-0000-4000-8000-000000000203"
+        in_path, sha = store.save_input(jid, _make_wav_bytes(), ".wav")
+        await repo.save(
+            DubbingJob(
+                job_id=jid,
+                status=JobStatus.QUEUED,
+                config=DubbingJobConfig(target_language=SupportedLanguage.HINDI),
+                input_path=str(in_path),
+                input_sha256=sha,
+            )
+        )
+
+        started_a = asyncio.Event()
+
+        async def _loop_until_cancel(job, input_path, *, cancellation_token, job_repo):
+            started_a.set()
+            for _ in range(40):
+                cancellation_token.raise_if_cancelled()
+                await asyncio.sleep(0.05)
+            return input_path
+
+        mock_a = AsyncMock()
+        mock_a.run = AsyncMock(side_effect=_loop_until_cancel)
+        runner_a = WorkerRunner(
+            job_repo=repo,
+            pipeline=mock_a,
+            artifact_store=store,
+            app_settings=cfg,
+            worker_id="worker-A",
+        )
+        task_a = asyncio.create_task(runner_a.run_once())
+        await started_a.wait()
+
+        # Simulate another worker owning the row
+        async with db.session() as session:
+            async with session.begin():
+                await session.execute(
+                    update(JobRow).where(JobRow.job_id == jid).values(worker_id="worker-B")
+                )
+
+        await asyncio.wait_for(task_a, timeout=4.0)
+        final = await repo.get(jid)
+        assert final is not None
+        assert final.worker_id == "worker-B"
+        assert final.status == JobStatus.TRANSCRIBING
+        assert final.cancel_requested is False
+        assert in_path.exists()
+    finally:
+        await repo.close()
+
+
+@pytest.mark.asyncio
+async def test_pipeline_resumes_from_completed_transcribe_and_translate_checkpoints(tmp_path):
+    """Requeued job with committed transcribe+translate checkpoints skips Whisper and MT calls."""
+    from vaaniflow.models import TranslationProvider, TTSProvider
+    from vaaniflow.providers.tts.base import TTSSynthesisResponse
+    from vaaniflow.qc.models import PipelineQCResult, QCStatus
+
+    db = DatabaseManager(f"sqlite+aiosqlite:///{(tmp_path / 'resume.db').as_posix()}")
+    repo = SQLJobRepository(db)
+    store = ArtifactStore(data_dir=tmp_path / "data", output_dir=tmp_path / "outputs")
+    try:
+        jid = "00000000-0000-4000-8000-000000000204"
+        in_path, sha = store.save_input(jid, _make_wav_bytes(1000), ".wav")
+        job = DubbingJob(
+            job_id=jid,
+            status=JobStatus.QUEUED,
+            config=DubbingJobConfig(
+                source_language=SupportedLanguage.ENGLISH,
+                target_language=SupportedLanguage.HINDI,
+                tts_provider=TTSProvider.SARVAM,
+                translation_provider=TranslationProvider.SARVAM,
+            ),
+            input_path=str(in_path),
+            input_sha256=sha,
+        )
+        await repo.save(job)
+        await repo.save_stage(
+            jid,
+            "transcribe",
+            "completed",
+            30.0,
+            {"segments": 1, "source_language": "en", "duration_ms": 1000.0},
+        )
+        await repo.save_stage(jid, "translate", "completed", 50.0, {"segments": 1, "cache_hits": 0})
+        await repo.save_segments(
+            jid,
+            [
+                AudioSegment(
+                    index=0,
+                    start_ms=0.0,
+                    end_ms=1000.0,
+                    duration_ms=1000.0,
+                    original_text="Hello world",
+                    translated_text="नमस्ते दुनिया",
+                )
+            ],
+        )
+
+        whisper = AsyncMock()
+        whisper.transcribe = AsyncMock()
+        sarvam_mt = AsyncMock()
+        sarvam_mt.translate_batch = AsyncMock()
+        sarvam_tts = AsyncMock()
+        sarvam_tts.provider_name = "sarvam"
+        sarvam_tts.synthesize_with_logging = AsyncMock(
+            return_value=TTSSynthesisResponse(
+                audio_bytes=_make_wav_bytes(1000), duration_ms=1000.0, provider="sarvam"
+            )
+        )
+        extractor = AsyncMock()
+        extractor.extract = AsyncMock(return_value=in_path)
+        out_wav = tmp_path / "outputs" / f"dubbed_{jid}.wav"
+        stitcher = AsyncMock()
+        stitcher.stitch = AsyncMock(return_value=out_wav)
+        out_wav.parent.mkdir(parents=True, exist_ok=True)
+        out_wav.write_bytes(_make_wav_bytes(1000))
+
+        qc = AsyncMock()
+        qc.config = type("C", (), {"auto_retry_on_fail": False})()
+        qc.validate_pipeline_output = AsyncMock(
+            return_value=PipelineQCResult(
+                overall_status=QCStatus.PASS,
+                segments=[],
+                pass_count=1,
+                warn_count=0,
+                fail_count=0,
+                retry_segments=[],
+            )
+        )
+        emo = AsyncMock()
+        from vaaniflow.emotion.detector import EmotionLabel, EmotionResult
+
+        emo.detect = AsyncMock(
+            return_value=EmotionResult(
+                label=EmotionLabel.NEUTRAL,
+                confidence=1.0,
+                pitch_mean_hz=0.0,
+                energy_rms=0.0,
+                tempo_bpm=0.0,
+                speaking_rate=1.0,
+                pitch_shift=0.0,
+                tts_stability=0.7,
+            )
+        )
+
+        cfg = Settings(
+            _env_file=None,  # type: ignore[call-arg]
+            OUTPUT_DIR=str(tmp_path / "outputs"),
+            DATA_DIR=str(tmp_path / "data"),
+            AMBIENT_SEPARATION_ENABLED=False,
+            BOUNDARY_OPTIMIZATION_ENABLED=False,
+            SUBTITLE_GENERATION_ENABLED=False,
+            LIPSYNC_EXPORT_ENABLED=False,
+        )
+        pipeline = VaaniFlowPipeline(
+            deps=PipelineDependencies(
+                app_settings=cfg,
+                extractor=extractor,
+                stitcher=stitcher,
+                transcription_provider=whisper,
+                transcription_providers={TranscriptionProvider.WHISPER: whisper},
+                translation_providers={TranslationProvider.SARVAM: sarvam_mt},
+                tts_providers={TTSProvider.SARVAM: sarvam_tts, TTSProvider.GTTS: AsyncMock()},
+                qc_controller=qc,
+                emotion_preserver=emo,
+                artifact_store=store,
+                job_repo=repo,
+            )
+        )
+
+        runner = WorkerRunner(job_repo=repo, pipeline=pipeline, artifact_store=store, app_settings=cfg)
+        assert await runner.run_once() is True
+
+        whisper.transcribe.assert_not_awaited()
+        sarvam_mt.translate_batch.assert_not_awaited()
+        sarvam_tts.synthesize_with_logging.assert_awaited_once()
+        assert (await repo.get(jid)).status == JobStatus.COMPLETED
+        assert not in_path.exists()
+    finally:
+        await repo.close()
+
+
+@pytest.mark.asyncio
+async def test_artifact_gc_honors_explicit_now_for_expired_workspaces(tmp_path):
+    db = DatabaseManager(f"sqlite+aiosqlite:///{(tmp_path / 'gc_now.db').as_posix()}")
+    repo = SQLJobRepository(db)
+    store = ArtifactStore(data_dir=tmp_path / "data", output_dir=tmp_path / "outputs")
+    try:
+        jid = "00000000-0000-4000-8000-000000000205"
+        await repo.save(
+            DubbingJob(
+                job_id=jid,
+                status=JobStatus.COMPLETED,
+                config=DubbingJobConfig(target_language=SupportedLanguage.HINDI),
+            )
+        )
+        ws = store.workspace_dir(jid)
+        (ws / "scratch.wav").write_bytes(b"tmp")
+        art_dir = store.artifact_dir(jid)
+        (art_dir / "old.wav").write_bytes(b"old")
+
+        gc = ArtifactGC(repo, store, retention_seconds=60)
+        future = datetime.now(timezone.utc) + timedelta(seconds=3600)
+        summary = await gc.run_once(now=future)
+        assert summary["expired_workspaces_deleted"] >= 1
+        assert not ws.exists()
+        assert not art_dir.exists()
+    finally:
+        await repo.close()

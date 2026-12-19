@@ -45,10 +45,13 @@ class ArtifactGC:
 
         workspaces_deleted = 0
         if self.retention_seconds > 0 and hasattr(self.job_repo, "list_expired_workspaces"):
-            expired_job_ids = await self.job_repo.list_expired_workspaces(self.retention_seconds)
+            expired_job_ids = await self.job_repo.list_expired_workspaces(
+                self.retention_seconds, now=now
+            )
             for jid in expired_job_ids:
                 ws = self.artifact_store.workspace_dir(jid, create=False)
-                if ws.exists():
+                art_dir = self.artifact_store.artifact_dir(jid, create=False)
+                if ws.exists() or art_dir.exists():
                     workspaces_deleted += self.artifact_store.purge_job(jid)
 
         summary = {

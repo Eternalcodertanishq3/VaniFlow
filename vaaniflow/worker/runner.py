@@ -19,6 +19,7 @@ import structlog
 from vaaniflow.cancellation import CancellationToken, JobCancelledError
 from vaaniflow.config import Settings, settings
 from vaaniflow.exceptions import sanitize_user_error
+from vaaniflow.models import JobStatus
 from vaaniflow.storage.artifact_store import ArtifactStore
 from vaaniflow.utils.logging import redact_sensitive_text
 from vaaniflow.worker.gc import ArtifactGC
@@ -65,10 +66,10 @@ class WorkerRunner:
         self._active_token: CancellationToken | None = None
 
     def stop(self) -> None:
-        """Signal graceful worker shutdown and trigger active job cancellation if running."""
+        """Signal graceful worker shutdown and interrupt active job without user-cancelling it."""
         self._stop_event.set()
         if self._active_token is not None:
-            self._active_token.cancel("Worker shutting down")
+            self._active_token.cancel("Worker shutting down", user_requested=False)
 
     async def startup(self) -> dict[str, list[str]]:
         """Run startup crash reconciliation and initial GC check."""
@@ -105,7 +106,26 @@ class WorkerRunner:
 
             if time.monotonic() >= next_heartbeat:
                 try:
-                    await self.job_repo.heartbeat_lease(job_id, self.worker_id, lease_seconds)
+                    renewed = await self.job_repo.heartbeat_lease(
+                        job_id, self.worker_id, lease_seconds
+                    )
+                    if renewed is False:
+                        cancel_req = await self.job_repo.is_cancel_requested(job_id)
+                        if cancel_req:
+                            log.info(
+                                "worker_detected_cancel_on_heartbeat",
+                                job_id=job_id,
+                                worker_id=self.worker_id,
+                            )
+                            token.cancel("Cancelled by user", user_requested=True)
+                        else:
+                            log.warning(
+                                "worker_lease_lost",
+                                job_id=job_id,
+                                worker_id=self.worker_id,
+                            )
+                            token.cancel("Worker lease lost", user_requested=False)
+                        return
                 except Exception as e:
                     log.warning("worker_heartbeat_failed", job_id=job_id, error=str(e))
                 next_heartbeat = time.monotonic() + interval
@@ -141,22 +161,72 @@ class WorkerRunner:
                 cancellation_token=token,
                 job_repo=self.job_repo,
             )
-            committed = await self.job_repo.mark_completed_if_not_cancelled(
-                job.job_id, str(output_path), 100.0
-            )
+            if job.status == JobStatus.COMPLETED:
+                # Already atomically committed by pipeline.run() under worker_id fencing
+                committed = True
+            else:
+                committed = await self.job_repo.mark_completed_if_not_cancelled(
+                    job.job_id,
+                    str(output_path),
+                    100.0,
+                    expected_worker_id=self.worker_id,
+                )
             if not committed:
-                await self.job_repo.mark_cancelled(job.job_id, "Cancelled by user")
-                self.artifact_store.purge_job(job.job_id)
-                log.info("worker_job_cancelled_at_commit", job_id=job.job_id)
+                if await self.job_repo.is_cancel_requested(job.job_id):
+                    cancelled_ok = await self.job_repo.mark_cancelled(
+                        job.job_id,
+                        "Cancelled by user",
+                        expected_worker_id=self.worker_id,
+                    )
+                    if cancelled_ok:
+                        self.artifact_store.purge_job(job.job_id)
+                        if hasattr(self.job_repo, "delete_job_artifacts"):
+                            await self.job_repo.delete_job_artifacts(job.job_id)
+                    log.info("worker_job_cancelled_at_commit", job_id=job.job_id)
+                else:
+                    log.warning(
+                        "worker_job_lease_lost_at_commit",
+                        job_id=job.job_id,
+                        worker_id=self.worker_id,
+                    )
             else:
                 # Input scratch file is no longer needed once job succeeds
                 if input_path.exists() and self.artifact_store.is_contained_path(input_path):
                     self.artifact_store.safe_remove_file(input_path)
                 log.info("worker_job_completed", job_id=job.job_id, output=str(output_path))
         except JobCancelledError:
-            await self.job_repo.mark_cancelled(job.job_id, "Cancelled by user")
-            self.artifact_store.purge_job(job.job_id)
-            log.info("worker_job_cancelled", job_id=job.job_id)
+            user_cancelled = token.is_user_cancelled
+            if not user_cancelled:
+                try:
+                    user_cancelled = bool(await self.job_repo.is_cancel_requested(job.job_id))
+                except Exception:
+                    user_cancelled = False
+
+            if user_cancelled:
+                cancelled_ok = await self.job_repo.mark_cancelled(
+                    job.job_id,
+                    "Cancelled by user",
+                    expected_worker_id=self.worker_id,
+                )
+                if cancelled_ok:
+                    self.artifact_store.purge_job(job.job_id)
+                    if hasattr(self.job_repo, "delete_job_artifacts"):
+                        await self.job_repo.delete_job_artifacts(job.job_id)
+                log.info("worker_job_cancelled", job_id=job.job_id)
+            else:
+                outcome = await self.job_repo.requeue_interrupted(
+                    job.job_id,
+                    self.worker_id,
+                    max_attempts=self._settings.worker_max_attempts,
+                    reason=token.reason,
+                )
+                log.warning(
+                    "worker_job_interrupted",
+                    job_id=job.job_id,
+                    worker_id=self.worker_id,
+                    reason=token.reason,
+                    outcome=outcome,
+                )
         except Exception as e:
             sanitized = sanitize_user_error(e, stage=job.current_stage)
             log.error(
@@ -166,7 +236,10 @@ class WorkerRunner:
                 error=redact_sensitive_text(str(e)),
             )
             await self.job_repo.mark_failed_if_not_cancelled(
-                job.job_id, type(e).__name__, sanitized
+                job.job_id,
+                type(e).__name__,
+                sanitized,
+                expected_worker_id=self.worker_id,
             )
         finally:
             done_event.set()

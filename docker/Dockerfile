@@ -12,8 +12,10 @@ RUN pip install --no-cache-dir -r requirements.txt
 
 COPY . .
 
-# Non-root user for security
-RUN useradd -m -u 1000 vaaniflow
+# Non-root user for security with writable data/output directories
+RUN useradd -m -u 1000 vaaniflow \
+    && mkdir -p /app/data /app/outputs \
+    && chown -R vaaniflow:vaaniflow /app/data /app/outputs
 USER vaaniflow
 
 EXPOSE 8000

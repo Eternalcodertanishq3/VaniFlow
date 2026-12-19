@@ -290,6 +290,16 @@ class VaaniFlowPipeline:
                     token.cancel("Cancelled by user")
                 raise JobCancelledError("Cancelled by user")
 
+    @staticmethod
+    def _accepts_kwarg(fn: Any, kwarg: str) -> bool:
+        try:
+            sig = inspect.signature(fn)
+            return kwarg in sig.parameters or any(
+                p.kind == inspect.Parameter.VAR_KEYWORD for p in sig.parameters.values()
+            )
+        except (TypeError, ValueError):
+            return False
+
     async def _persist_stage(
         self,
         repo: Any | None,
@@ -307,7 +317,10 @@ class VaaniFlowPipeline:
                 log.warning("stage_checkpoint_failed", job_id=job.job_id, stage=stage_name, error=str(e))
         if repo is not None and hasattr(repo, "update_progress") and status == "running":
             try:
-                await repo.update_progress(job.job_id, job.status, progress_pct, stage_name)
+                kwargs: dict[str, Any] = {}
+                if job.worker_id and self._accepts_kwarg(repo.update_progress, "expected_worker_id"):
+                    kwargs["expected_worker_id"] = job.worker_id
+                await repo.update_progress(job.job_id, job.status, progress_pct, stage_name, **kwargs)
             except Exception as e:
                 log.warning("progress_persist_failed", job_id=job.job_id, error=str(e))
 
@@ -411,8 +424,36 @@ class VaaniFlowPipeline:
         log.info("pipeline_started", input_file=str(input_path))
         ACTIVE_JOBS.inc()
 
-        job_temp_dir = Path(tempfile.mkdtemp(prefix=f"vaaniflow_{job.job_id}_"))
+        if self.artifact_store is not None:
+            job_temp_dir = self.artifact_store.workspace_dir(job.job_id) / "work"
+            job_temp_dir.mkdir(parents=True, exist_ok=True)
+        else:
+            job_temp_dir = Path(tempfile.mkdtemp(prefix=f"vaaniflow_{job.job_id}_"))
         raw_audio_path: Path | None = None
+
+        # Load committed checkpoints (if any) so crash-requeued jobs can skip completed stages.
+        completed_stages: dict[str, dict[str, Any]] = {}
+        saved_segments: list[dict[str, Any]] = []
+        if active_repo is not None and hasattr(active_repo, "get_stages"):
+            try:
+                stage_rows = await active_repo.get_stages(job.job_id)
+                if isinstance(stage_rows, list):
+                    for sr in stage_rows:
+                        if isinstance(sr, dict) and sr.get("status") == "completed":
+                            completed_stages[str(sr["stage_name"])] = sr
+            except Exception as e:
+                log.warning("stage_resume_load_failed", job_id=job.job_id, error=str(e))
+        if (
+            active_repo is not None
+            and hasattr(active_repo, "get_segments")
+            and ("transcribe" in completed_stages or "translate" in completed_stages)
+        ):
+            try:
+                seg_rows = await active_repo.get_segments(job.job_id)
+                if isinstance(seg_rows, list):
+                    saved_segments = [r for r in seg_rows if isinstance(r, dict)]
+            except Exception as e:
+                log.warning("segment_resume_load_failed", job_id=job.job_id, error=str(e))
 
         try:
             await self._check_cancelled(job, cancellation_token, active_repo)
@@ -452,80 +493,163 @@ class VaaniFlowPipeline:
 
             await self._check_cancelled(job, cancellation_token, active_repo)
 
-            # Stage 3: Transcribe
+            # Stage 3: Transcribe (resumable from committed DB checkpoint on crash retry)
             await self._update_status(job, JobStatus.TRANSCRIBING, 15.0)
-            await self._persist_stage(active_repo, job, "transcribe", "running", 15.0)
-            with PIPELINE_STAGE_DURATION.labels("transcribe").time():
-                transcription = await self._transcribe(
-                    raw_audio_path, job.config, cancellation_token=cancellation_token
+            transcribe_ckpt = completed_stages.get("transcribe")
+            transcribe_meta = (
+                transcribe_ckpt.get("metadata") if isinstance(transcribe_ckpt, dict) else None
+            )
+            can_resume_transcribe = (
+                transcribe_ckpt is not None
+                and isinstance(transcribe_meta, dict)
+                and bool(saved_segments)
+                and transcribe_meta.get("duration_ms") is not None
+                and transcribe_meta.get("source_language") is not None
+            )
+            if can_resume_transcribe:
+                assert isinstance(transcribe_meta, dict)
+                resumed_segs = [
+                    AudioSegment(
+                        index=int(r["idx"]),
+                        start_ms=float(r["start_ms"]),
+                        end_ms=float(r["end_ms"]),
+                        duration_ms=max(0.0, float(r["end_ms"]) - float(r["start_ms"])),
+                        original_text=str(r["original_text"]),
+                        translated_text=r.get("translated_text"),
+                    )
+                    for r in saved_segments
+                ]
+                resumed_src_code = str(transcribe_meta["source_language"])
+                resumed_src = (
+                    SupportedLanguage(resumed_src_code)
+                    if resumed_src_code in {m.value for m in SupportedLanguage}
+                    else job.config.source_language
                 )
-            effective_source = _resolve_source_language(job.config, transcription)
-            if active_repo is not None and hasattr(active_repo, "save_segments"):
-                try:
-                    await active_repo.save_segments(job.job_id, transcription.segments)
-                except Exception as e:
-                    log.warning("segment_checkpoint_failed", job_id=job.job_id, error=str(e))
-            await self._persist_stage(
-                active_repo,
-                job,
-                "transcribe",
-                "completed",
-                30.0,
-                metadata={
-                    "segments": len(transcription.segments),
-                    "source_language": effective_source,
-                    "duration_ms": transcription.total_duration_ms,
-                },
-            )
-            log.info(
-                "transcription_completed",
-                segments=len(transcription.segments),
-                duration_ms=transcription.total_duration_ms,
-                source_language=effective_source,
-            )
+                transcription = TranscriptionResult(
+                    segments=resumed_segs,
+                    source_language=resumed_src,
+                    total_duration_ms=float(transcribe_meta["duration_ms"]),
+                    provider_used=job.config.transcription_provider,
+                )
+                effective_source = resumed_src_code
+                log.info(
+                    "transcription_resumed_from_checkpoint",
+                    job_id=job.job_id,
+                    segments=len(resumed_segs),
+                    source_language=effective_source,
+                )
+            else:
+                await self._persist_stage(active_repo, job, "transcribe", "running", 15.0)
+                with PIPELINE_STAGE_DURATION.labels("transcribe").time():
+                    transcription = await self._transcribe(
+                        raw_audio_path, job.config, cancellation_token=cancellation_token
+                    )
+                effective_source = _resolve_source_language(job.config, transcription)
+                if active_repo is not None and hasattr(active_repo, "save_segments"):
+                    try:
+                        await active_repo.save_segments(job.job_id, transcription.segments)
+                    except Exception as e:
+                        log.warning("segment_checkpoint_failed", job_id=job.job_id, error=str(e))
+                await self._persist_stage(
+                    active_repo,
+                    job,
+                    "transcribe",
+                    "completed",
+                    30.0,
+                    metadata={
+                        "segments": len(transcription.segments),
+                        "source_language": effective_source,
+                        "duration_ms": transcription.total_duration_ms,
+                    },
+                )
+                log.info(
+                    "transcription_completed",
+                    segments=len(transcription.segments),
+                    duration_ms=transcription.total_duration_ms,
+                    source_language=effective_source,
+                )
 
             await self._check_cancelled(job, cancellation_token, active_repo)
 
             # Stage 3.5: Boundary optimization (Phase 2)
-            if cfg.boundary_optimization_enabled:
+            translate_ckpt = completed_stages.get("translate")
+            can_resume_translate = (
+                translate_ckpt is not None
+                and bool(saved_segments)
+                and all(r.get("translated_text") is not None for r in saved_segments)
+            )
+            if cfg.boundary_optimization_enabled and not can_resume_translate:
                 with PIPELINE_STAGE_DURATION.labels("boundary_optimize").time():
                     transcription = await self.boundary_optimizer.optimize(transcription)
 
             await self._check_cancelled(job, cancellation_token, active_repo)
 
-            # Stage 4: Translate (batch + back-translation)
+            # Stage 4: Translate (resumable from committed DB checkpoint on crash retry)
             await self._update_status(job, JobStatus.TRANSLATING, 35.0)
-            await self._persist_stage(active_repo, job, "translate", "running", 35.0)
-            with PIPELINE_STAGE_DURATION.labels("translate").time():
-                translation = await self._translate(
-                    transcription,
-                    job.config,
-                    tenant_id=job.tenant_id,
-                    job=job,
-                    job_repo=active_repo,
-                    cancellation_token=cancellation_token,
+            if can_resume_translate:
+                resumed_translated = [
+                    AudioSegment(
+                        index=int(r["idx"]),
+                        start_ms=float(r["start_ms"]),
+                        end_ms=float(r["end_ms"]),
+                        duration_ms=max(0.0, float(r["end_ms"]) - float(r["start_ms"])),
+                        original_text=str(r["original_text"]),
+                        translated_text=str(r["translated_text"]),
+                    )
+                    for r in saved_segments
+                ]
+                resolved_source = (
+                    SupportedLanguage(effective_source)
+                    if effective_source in {m.value for m in SupportedLanguage}
+                    else job.config.source_language
                 )
-            if active_repo is not None and hasattr(active_repo, "save_segments"):
-                try:
-                    await active_repo.save_segments(job.job_id, translation.segments)
-                except Exception as e:
-                    log.warning("segment_checkpoint_failed", job_id=job.job_id, error=str(e))
-            await self._persist_stage(
-                active_repo,
-                job,
-                "translate",
-                "completed",
-                50.0,
-                metadata={
-                    "segments": len(translation.segments),
-                    "cache_hits": translation.cache_hits,
-                },
-            )
-            log.info(
-                "translation_completed",
-                segments=len(translation.segments),
-                cache_hits=translation.cache_hits,
-            )
+                translation = TranslationResult(
+                    segments=resumed_translated,
+                    source_language=resolved_source,
+                    target_language=job.config.target_language,
+                    provider_used=job.config.translation_provider,
+                    cache_hits=len(resumed_translated),
+                )
+                log.info(
+                    "translation_resumed_from_checkpoint",
+                    job_id=job.job_id,
+                    segments=len(resumed_translated),
+                )
+            else:
+                await self._persist_stage(active_repo, job, "translate", "running", 35.0)
+                with PIPELINE_STAGE_DURATION.labels("translate").time():
+                    translation = await self._translate(
+                        transcription,
+                        job.config,
+                        tenant_id=job.tenant_id,
+                        job=job,
+                        job_repo=active_repo,
+                        cancellation_token=cancellation_token,
+                    )
+                if active_repo is not None and hasattr(active_repo, "save_segments"):
+                    try:
+                        seg_kwargs: dict[str, Any] = {}
+                        if self._accepts_kwarg(active_repo.save_segments, "prune_stale"):
+                            seg_kwargs["prune_stale"] = True
+                        await active_repo.save_segments(job.job_id, translation.segments, **seg_kwargs)
+                    except Exception as e:
+                        log.warning("segment_checkpoint_failed", job_id=job.job_id, error=str(e))
+                await self._persist_stage(
+                    active_repo,
+                    job,
+                    "translate",
+                    "completed",
+                    50.0,
+                    metadata={
+                        "segments": len(translation.segments),
+                        "cache_hits": translation.cache_hits,
+                    },
+                )
+                log.info(
+                    "translation_completed",
+                    segments=len(translation.segments),
+                    cache_hits=translation.cache_hits,
+                )
 
             await self._check_cancelled(job, cancellation_token, active_repo)
 
@@ -759,14 +883,29 @@ class VaaniFlowPipeline:
 
             await self._persist_stage(active_repo, job, "stitch", "completed", 95.0)
 
-            # Final cancellation guard before committing COMPLETED
+            # Final cancellation & lease-fencing guard before committing COMPLETED
             await self._check_cancelled(job, cancellation_token, active_repo)
             if active_repo is not None and hasattr(active_repo, "mark_completed_if_not_cancelled"):
+                complete_kwargs: dict[str, Any] = {}
+                if job.worker_id and self._accepts_kwarg(
+                    active_repo.mark_completed_if_not_cancelled, "expected_worker_id"
+                ):
+                    complete_kwargs["expected_worker_id"] = job.worker_id
                 committed = await active_repo.mark_completed_if_not_cancelled(
-                    job.job_id, str(output_path), 100.0
+                    job.job_id, str(output_path), 100.0, **complete_kwargs
                 )
                 if not committed:
-                    raise JobCancelledError("Cancelled by user")
+                    is_user_cancel = False
+                    if hasattr(active_repo, "is_cancel_requested"):
+                        try:
+                            is_user_cancel = bool(await active_repo.is_cancel_requested(job.job_id))
+                        except Exception:
+                            is_user_cancel = False
+                    if is_user_cancel:
+                        raise JobCancelledError("Cancelled by user")
+                    if cancellation_token is not None:
+                        cancellation_token.cancel("Worker lease lost", user_requested=False)
+                    raise JobCancelledError("Worker lease lost")
 
             # Record cost metrics (both in-memory tracker and durable DB cost_events)
             self.cost_tracker.record_segments(len(tts_result.segments))
@@ -795,17 +934,43 @@ class VaaniFlowPipeline:
             return output_path
 
         except JobCancelledError:
-            log.info("pipeline_cancelled", job_id=job.job_id, stage=str(job.status))
-            job.status = JobStatus.CANCELLED
-            job.cancel_requested = True
-            job.error_code = "CANCELLED"
-            job.error_message = "Cancelled by user"
-            if active_repo is not None and hasattr(active_repo, "mark_cancelled"):
+            user_cancelled = (
+                (cancellation_token is not None and cancellation_token.is_user_cancelled)
+                or job.cancel_requested
+            )
+            if not user_cancelled and active_repo is not None and hasattr(active_repo, "is_cancel_requested"):
                 try:
-                    await active_repo.mark_cancelled(job.job_id, "Cancelled by user")
+                    user_cancelled = bool(await active_repo.is_cancel_requested(job.job_id))
                 except Exception:
-                    pass
-            JOBS_TOTAL.labels("cancelled").inc()
+                    user_cancelled = False
+
+            if user_cancelled:
+                log.info("pipeline_cancelled", job_id=job.job_id, stage=str(job.status))
+                job.status = JobStatus.CANCELLED
+                job.cancel_requested = True
+                job.error_code = "CANCELLED"
+                job.error_message = "Cancelled by user"
+                if active_repo is not None and hasattr(active_repo, "mark_cancelled"):
+                    try:
+                        cancel_kwargs: dict[str, Any] = {}
+                        if job.worker_id and self._accepts_kwarg(
+                            active_repo.mark_cancelled, "expected_worker_id"
+                        ):
+                            cancel_kwargs["expected_worker_id"] = job.worker_id
+                        await active_repo.mark_cancelled(
+                            job.job_id, "Cancelled by user", **cancel_kwargs
+                        )
+                    except Exception:
+                        pass
+                JOBS_TOTAL.labels("cancelled").inc()
+            else:
+                reason = cancellation_token.reason if cancellation_token is not None else "interrupted"
+                log.warning(
+                    "pipeline_interrupted",
+                    job_id=job.job_id,
+                    stage=str(job.status),
+                    reason=reason,
+                )
             raise
         except Exception as e:
             failed_stage = job.status.value if isinstance(job.status, Enum) else str(job.status)
@@ -821,8 +986,13 @@ class VaaniFlowPipeline:
             job.error_message = sanitized
             if active_repo is not None and hasattr(active_repo, "mark_failed_if_not_cancelled"):
                 try:
+                    fail_kwargs: dict[str, Any] = {}
+                    if job.worker_id and self._accepts_kwarg(
+                        active_repo.mark_failed_if_not_cancelled, "expected_worker_id"
+                    ):
+                        fail_kwargs["expected_worker_id"] = job.worker_id
                     await active_repo.mark_failed_if_not_cancelled(
-                        job.job_id, type(e).__name__, sanitized
+                        job.job_id, type(e).__name__, sanitized, **fail_kwargs
                     )
                 except Exception:
                     pass
@@ -1022,12 +1192,17 @@ class VaaniFlowPipeline:
                     )
                     alt_provider = self.translation_providers[alt_provider_key]
                     try:
-                        segment.translated_text = await alt_provider.translate(
-                            segment.original_text,
-                            effective_source,
-                            target_code,
-                            speaker_gender=config.speaker_gender,
-                            translation_mode=config.translation_mode,
+                        segment.translated_text = await self._call_with_retry(
+                            lambda: alt_provider.translate(
+                                segment.original_text,
+                                effective_source,
+                                target_code,
+                                speaker_gender=config.speaker_gender,
+                                translation_mode=config.translation_mode,
+                            ),
+                            max_retries=config.max_retries,
+                            timeout_seconds=config.timeout_seconds,
+                            cancellation_token=cancellation_token,
                         )
                     except JobCancelledError:
                         raise
@@ -1275,7 +1450,12 @@ class VaaniFlowPipeline:
                 segment=segment.index,
                 error=redact_sensitive_text(str(e)),
             )
-            result = await fallback.synthesize_with_logging(request)
+            result = await self._call_with_retry(
+                lambda: fallback.synthesize_with_logging(request),
+                max_retries=config.max_retries,
+                timeout_seconds=config.timeout_seconds,
+                cancellation_token=cancellation_token,
+            )
             TTS_AUDIO_BYTES.labels(provider=fallback.provider_name).observe(len(result.audio_bytes))
             return result.audio_bytes
 

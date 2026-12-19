@@ -52,8 +52,8 @@ async def _run_worker() -> None:
             try:
                 loop.add_signal_handler(sig, runner.stop)
             except NotImplementedError:
-                # Windows event loops may not support add_signal_handler
-                signal.signal(sig, lambda _s, _f: runner.stop())
+                # Windows event loops may not support add_signal_handler; schedule safely onto loop
+                signal.signal(sig, lambda _s, _f: loop.call_soon_threadsafe(runner.stop))
 
     try:
         await runner.run_forever()
