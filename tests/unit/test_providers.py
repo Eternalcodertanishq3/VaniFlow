@@ -2,7 +2,7 @@
 Unit tests for providers.
 Tests language support, response parsing, and error mapping.
 """
-from unittest.mock import AsyncMock, MagicMock
+from unittest.mock import AsyncMock, MagicMock, create_autospec
 
 import pytest
 
@@ -45,6 +45,29 @@ class TestElevenLabsProvider:
     def test_provider_name(self):
         provider = ElevenLabsProvider()
         assert provider.provider_name == "elevenlabs"
+
+    @pytest.mark.asyncio
+    async def test_stability_passed_to_voice_settings(self):
+        """Test TTSSynthesisRequest.stability is forwarded in ElevenLabs voice_settings."""
+        provider = ElevenLabsProvider()
+        mock_resp = MagicMock()
+        mock_resp.status = 200
+        mock_resp.read = AsyncMock(return_value=b"RIFF" + b"\x00" * 100)
+        mock_resp.raise_for_status = MagicMock()
+
+        mock_cm = MagicMock()
+        mock_cm.__aenter__ = AsyncMock(return_value=mock_resp)
+        mock_cm.__aexit__ = AsyncMock(return_value=None)
+
+        mock_session = MagicMock()
+        mock_session.post.return_value = mock_cm
+        provider._get_session = AsyncMock(return_value=mock_session)
+
+        req = TTSSynthesisRequest(text="Hello", language="hi", stability=0.4)
+        await provider.synthesize(req)
+
+        _, kwargs = mock_session.post.call_args
+        assert kwargs["json"]["voice_settings"]["stability"] == 0.4
 
 
 class TestSarvamTTSProvider:
@@ -99,6 +122,68 @@ class TestGoogleTranslationProvider:
     def test_provider_name(self):
         provider = GoogleTranslationProvider()
         assert provider.provider_name == "google"
+
+    @pytest.mark.asyncio
+    async def test_autospec_accepts_speaker_gender_and_translation_mode(self):
+        """create_autospec(GoogleTranslationProvider) accepts speaker_gender and translation_mode."""
+        spec_provider = create_autospec(GoogleTranslationProvider, instance=True, spec_set=True)
+        spec_provider.translate.return_value = "नमस्ते"
+        spec_provider.translate_batch.return_value = ["नमस्ते"]
+
+        single = await spec_provider.translate(
+            "Hello",
+            "en",
+            "hi",
+            speaker_gender="Female",
+            translation_mode="informal",
+        )
+        batch = await spec_provider.translate_batch(
+            ["Hello"],
+            "en",
+            "hi",
+            speaker_gender="Female",
+            translation_mode="informal",
+        )
+        assert single == "नमस्ते"
+        assert batch == ["नमस्ते"]
+
+    @pytest.mark.asyncio
+    async def test_unmocked_translate_and_batch_accept_gender_and_mode(self):
+        """Unmocked GoogleTranslationProvider accepts speaker_gender and translation_mode."""
+        provider = GoogleTranslationProvider()
+        provider.api_key = "test-key"
+
+        mock_resp = MagicMock()
+        mock_resp.status = 200
+        mock_resp.json = AsyncMock(
+            return_value={"data": {"translations": [{"translatedText": "नमस्ते"}]}}
+        )
+        mock_resp.raise_for_status = MagicMock()
+
+        mock_cm = MagicMock()
+        mock_cm.__aenter__ = AsyncMock(return_value=mock_resp)
+        mock_cm.__aexit__ = AsyncMock(return_value=None)
+
+        mock_session = MagicMock()
+        mock_session.post.return_value = mock_cm
+        provider._get_session = AsyncMock(return_value=mock_session)
+
+        single = await provider.translate(
+            "Hello",
+            "en",
+            "hi",
+            speaker_gender="Female",
+            translation_mode="informal",
+        )
+        batch = await provider.translate_batch(
+            ["Hello"],
+            "en",
+            "hi",
+            speaker_gender="Female",
+            translation_mode="informal",
+        )
+        assert single == "नमस्ते"
+        assert batch == ["नमस्ते"]
 
 
 class TestSarvamTranslationProvider:
@@ -176,6 +261,7 @@ class TestTTSSynthesisRequest:
         assert req.voice_id is None
         assert req.speaking_rate == 1.0
         assert req.pitch == 0.0
+        assert req.stability == 0.5
 
     def test_custom_values(self):
         req = TTSSynthesisRequest(
@@ -184,7 +270,9 @@ class TestTTSSynthesisRequest:
             voice_id="custom_voice",
             speaking_rate=1.2,
             pitch=0.5,
+            stability=0.4,
         )
         assert req.voice_id == "custom_voice"
         assert req.speaking_rate == 1.2
         assert req.pitch == 0.5
+        assert req.stability == 0.4

@@ -55,7 +55,7 @@ class ElevenLabsProvider(BaseTTSProvider):
             "text": request.text,
             "model_id": "eleven_multilingual_v2",
             "voice_settings": {
-                "stability": 0.5,
+                "stability": request.stability,
                 "similarity_boost": 0.75,
                 "speaking_rate": request.speaking_rate,
             },

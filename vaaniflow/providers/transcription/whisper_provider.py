@@ -138,7 +138,7 @@ class WhisperProvider(BaseTranscriptionProvider):
     @staticmethod
     def _collect_segments(segments_iter) -> list[AudioSegment]:
         """Collect non-empty AudioSegments from faster-whisper iterator."""
-        audio_segments = []
+        audio_segments: list[AudioSegment] = []
         for segment in segments_iter:
             text = segment.text.strip()
             if not text:

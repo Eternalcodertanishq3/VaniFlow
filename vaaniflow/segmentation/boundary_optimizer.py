@@ -16,6 +16,7 @@ Solution:
 """
 
 import asyncio
+from typing import Any
 
 import structlog
 
@@ -36,7 +37,7 @@ class SmartSegmentBoundaryOptimizer:
     def __init__(self, enabled: bool = True, language: str = "en"):
         self.enabled = enabled
         self.language = language
-        self._nlp = None
+        self._nlp: Any = None
 
     def _get_nlp(self):
         """Lazy-load spaCy model."""

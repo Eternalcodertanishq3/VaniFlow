@@ -4,6 +4,8 @@ Primary provider for Indian language translation.
 """
 
 import asyncio
+from enum import Enum
+from typing import Any
 
 import aiohttp
 import structlog
@@ -85,18 +87,20 @@ class SarvamTranslationProvider(BaseTranslationProvider):
         text: str,
         source_language: SupportedLanguage | str,
         target_language: SupportedLanguage | str,
-        **kwargs,
+        speaker_gender: str | None = None,
+        translation_mode: str | None = None,
+        **kwargs: Any,
     ) -> str:
         """Translate text using Sarvam AI API."""
         source = (
             source_language.value
-            if isinstance(source_language, SupportedLanguage)
-            else source_language
+            if isinstance(source_language, Enum)
+            else str(source_language)
         )
         target = (
             target_language.value
-            if isinstance(target_language, SupportedLanguage)
-            else target_language
+            if isinstance(target_language, Enum)
+            else str(target_language)
         )
 
         if not text or not text.strip():
@@ -111,12 +115,15 @@ class SarvamTranslationProvider(BaseTranslationProvider):
         if source_sarvam == target_sarvam:
             return text
 
+        gender = speaker_gender or kwargs.get("speaker_gender") or "Male"
+        mode = translation_mode or kwargs.get("translation_mode") or "formal"
+
         payload = {
             "input": text,
             "source_language_code": source_sarvam,
             "target_language_code": target_sarvam,
-            "speaker_gender": kwargs.get("speaker_gender", "Male"),
-            "mode": kwargs.get("translation_mode", "formal"),
+            "speaker_gender": gender,
+            "mode": mode,
             "model": settings.sarvam_translation_model,
             "enable_preprocessing": True,
         }
@@ -166,15 +173,37 @@ class SarvamTranslationProvider(BaseTranslationProvider):
         texts: list[str],
         source_language: SupportedLanguage | str,
         target_language: SupportedLanguage | str,
-        **kwargs,
+        speaker_gender: str | None = None,
+        translation_mode: str | None = None,
+        **kwargs: Any,
     ) -> list[str]:
         """
         Sarvam API is single-text only.
         Translate each text concurrently using asyncio.gather.
         """
-        if source_language == target_language:
+        source = (
+            source_language.value
+            if isinstance(source_language, Enum)
+            else str(source_language)
+        )
+        target = (
+            target_language.value
+            if isinstance(target_language, Enum)
+            else str(target_language)
+        )
+        if source == target:
             return texts
-        tasks = [self.translate(text, source_language, target_language, **kwargs) for text in texts]
+        tasks = [
+            self.translate(
+                text,
+                source_language,
+                target_language,
+                speaker_gender=speaker_gender,
+                translation_mode=translation_mode,
+                **kwargs,
+            )
+            for text in texts
+        ]
         return await asyncio.gather(*tasks)
 
     async def health_check(self) -> bool:

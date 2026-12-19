@@ -4,6 +4,8 @@ Uses official Google Cloud Translation REST API via aiohttp with proper error ha
 """
 
 import asyncio
+from enum import Enum
+from typing import Any
 
 import aiohttp
 import structlog
@@ -64,17 +66,20 @@ class GoogleTranslationProvider(BaseTranslationProvider):
         text: str,
         source_language: SupportedLanguage | str,
         target_language: SupportedLanguage | str,
+        speaker_gender: str | None = None,
+        translation_mode: str | None = None,
+        **kwargs: Any,
     ) -> str:
         """Translate text using official Google Translate API."""
         source = (
             source_language.value
-            if isinstance(source_language, SupportedLanguage)
-            else source_language
+            if isinstance(source_language, Enum)
+            else str(source_language)
         )
         target = (
             target_language.value
-            if isinstance(target_language, SupportedLanguage)
-            else target_language
+            if isinstance(target_language, Enum)
+            else str(target_language)
         )
 
         if not text or not text.strip():
@@ -87,7 +92,7 @@ class GoogleTranslationProvider(BaseTranslationProvider):
             log.info("google_translate_using_free_endpoint", text_length=len(text))
             return await self._translate_free_gtx(text, source, target)
 
-        params = {
+        params: dict[str, Any] = {
             "key": self.api_key,
             "q": text,
             "source": source,
@@ -137,6 +142,9 @@ class GoogleTranslationProvider(BaseTranslationProvider):
         texts: list[str],
         source_language: SupportedLanguage | str,
         target_language: SupportedLanguage | str,
+        speaker_gender: str | None = None,
+        translation_mode: str | None = None,
+        **kwargs: Any,
     ) -> list[str]:
         """
         Google Translate batch API — one call for all segments.
@@ -144,13 +152,13 @@ class GoogleTranslationProvider(BaseTranslationProvider):
         """
         source = (
             source_language.value
-            if isinstance(source_language, SupportedLanguage)
-            else source_language
+            if isinstance(source_language, Enum)
+            else str(source_language)
         )
         target = (
             target_language.value
-            if isinstance(target_language, SupportedLanguage)
-            else target_language
+            if isinstance(target_language, Enum)
+            else str(target_language)
         )
 
         if source == target:
@@ -161,7 +169,7 @@ class GoogleTranslationProvider(BaseTranslationProvider):
             tasks = [self._translate_free_gtx(text, source, target) for text in texts]
             return await asyncio.gather(*tasks)
 
-        params = {
+        params: dict[str, Any] = {
             "key": self.api_key,
             "target": target,
             "source": source,
@@ -195,7 +203,7 @@ class GoogleTranslationProvider(BaseTranslationProvider):
     async def _translate_free_gtx(self, text: str, source: str, target: str) -> str:
         """Free Google Translate endpoint — zero API keys required."""
         url = "https://translate.googleapis.com/translate_a/single"
-        params = {
+        params: dict[str, Any] = {
             "client": "gtx",
             "sl": source,
             "tl": target,

@@ -21,6 +21,7 @@ class TTSSynthesisRequest:
     speaking_rate: float = 1.0
     pitch: float = 0.0
     loudness: float = 1.5
+    stability: float = 0.5
 
 
 @dataclass

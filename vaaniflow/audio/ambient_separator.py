@@ -13,11 +13,119 @@ Technique: Spectral subtraction using scipy.
 
 import asyncio
 import io
+import math
+import shutil
+import subprocess
 from dataclasses import dataclass
 
+import numpy as np
 import structlog
 
+from vaaniflow.exceptions import AudioProcessingError
+
 log = structlog.get_logger(__name__)
+
+
+def _decode_audio_to_float32(
+    audio_bytes: bytes,
+    target_sr: int | None = None,
+    target_channels: int = 1,
+) -> tuple[np.ndarray, int]:
+    """
+    Decode WAV or compressed audio bytes to float32 numpy array without temp files or pydub.
+
+    Returns:
+        (samples, sample_rate) where samples has shape (N,) if target_channels == 1
+        or (2, N) if target_channels == 2.
+    """
+    if not audio_bytes:
+        raise AudioProcessingError("Empty audio bytes")
+
+    if len(audio_bytes) >= 12 and audio_bytes[:4] == b"RIFF" and audio_bytes[8:12] == b"WAVE":
+        try:
+            from scipy.io import wavfile
+            from scipy.signal import resample_poly
+
+            sr, data = wavfile.read(io.BytesIO(audio_bytes))
+            if data.size == 0 or sr <= 0:
+                raise ValueError("Empty WAV payload")
+
+            if data.dtype == np.uint8:
+                arr = (data.astype(np.float32) - 128.0) / 128.0
+            elif data.dtype == np.int16:
+                arr = data.astype(np.float32) / 32768.0
+            elif data.dtype == np.int32:
+                arr = data.astype(np.float32) / 2147483648.0
+            elif np.issubdtype(data.dtype, np.floating):
+                arr = data.astype(np.float32)
+            else:
+                arr = data.astype(np.float32)
+
+            if target_channels == 1:
+                if arr.ndim == 2:
+                    arr = arr.mean(axis=1)
+            elif target_channels == 2:
+                if arr.ndim == 1:
+                    arr = np.stack([arr, arr], axis=0)
+                else:
+                    if arr.shape[1] == 1:
+                        arr = np.repeat(arr, 2, axis=1).T
+                    else:
+                        arr = arr[:, :2].T
+
+            if target_sr is not None and int(sr) != int(target_sr):
+                g = math.gcd(int(sr), int(target_sr))
+                up = int(target_sr) // g
+                down = int(sr) // g
+                arr = resample_poly(arr, up, down, axis=-1).astype(np.float32)
+                sr = int(target_sr)
+
+            return arr.astype(np.float32, copy=False), int(sr)
+        except Exception:
+            # Fall through to ffmpeg pipe for non-standard/24-bit WAV
+            pass
+
+    ffmpeg_path = shutil.which("ffmpeg")
+    if not ffmpeg_path:
+        raise AudioProcessingError("ffmpeg not found in PATH for audio decoding")
+
+    sr_out = int(target_sr) if target_sr is not None else 44100
+    try:
+        res = subprocess.run(
+            [
+                ffmpeg_path,
+                "-v",
+                "error",
+                "-i",
+                "pipe:0",
+                "-f",
+                "s16le",
+                "-ac",
+                str(target_channels),
+                "-ar",
+                str(sr_out),
+                "pipe:1",
+            ],
+            input=audio_bytes,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            timeout=60,
+        )
+    except (subprocess.SubprocessError, OSError) as e:
+        raise AudioProcessingError(f"ffmpeg decode failed: {e}") from e
+
+    if res.returncode != 0 or len(res.stdout) < 2:
+        err = res.stderr.decode(errors="replace").strip() if res.stderr else "empty output"
+        raise AudioProcessingError(f"ffmpeg decode failed: {err[:300]}")
+
+    usable = len(res.stdout) - (len(res.stdout) % (2 * target_channels))
+    if usable < 2 * target_channels:
+        raise AudioProcessingError("Decoded PCM output too short")
+
+    arr = np.frombuffer(res.stdout[:usable], dtype="<i2").astype(np.float32) / 32768.0
+    if target_channels == 2:
+        arr = arr.reshape(-1, 2).T
+    return arr, sr_out
 
 
 @dataclass
@@ -80,27 +188,14 @@ class AmbientAudioPreserver:
 
     def _separate_sync(self, audio_bytes: bytes) -> SeparationResult:
         """Synchronous spectral subtraction."""
-        import numpy as np
-        from scipy.io import wavfile
         from scipy.signal import istft, stft
 
         try:
-            from pydub import AudioSegment as PydubSeg
-
-            # Convert to WAV format for scipy processing
-            audio = PydubSeg.from_file(io.BytesIO(audio_bytes))
-            audio = audio.set_channels(1).set_frame_rate(16000).set_sample_width(2)
-
-            wav_buffer = io.BytesIO()
-            audio.export(wav_buffer, format="wav")
-            wav_buffer.seek(0)
-
-            sr, data = wavfile.read(wav_buffer)
-            data = data.astype(np.float32) / 32768.0
+            data, sr = _decode_audio_to_float32(audio_bytes, target_sr=16000, target_channels=1)
 
             # STFT
             nperseg = 1024
-            f, t, Zxx = stft(data, fs=sr, nperseg=nperseg)
+            _f, _t, Zxx = stft(data, fs=sr, nperseg=nperseg)
 
             magnitude = np.abs(Zxx)
             phase = np.angle(Zxx)
@@ -121,7 +216,7 @@ class AmbientAudioPreserver:
 
             # Compute ambient level
             ambient_rms = float(np.sqrt(np.mean(ambient_signal**2)))
-            ambient_db = 20 * np.log10(max(ambient_rms, 1e-10))
+            ambient_db = float(20 * np.log10(max(ambient_rms, 1e-10)))
             has_significant = ambient_db > -40
 
             # Convert back to bytes
@@ -167,30 +262,27 @@ class AmbientAudioPreserver:
             return dubbed_audio_bytes
 
     def _remix_sync(self, dubbed_bytes: bytes, ambient_bytes: bytes) -> bytes:
-        """Synchronous remix using pydub."""
-        from pydub import AudioSegment as PydubSeg
-
-        dubbed = PydubSeg.from_file(io.BytesIO(dubbed_bytes))
-        ambient = PydubSeg.from_file(io.BytesIO(ambient_bytes))
+        """Synchronous remix using numpy/scipy without temp files or pydub."""
+        dubbed, dubbed_sr = _decode_audio_to_float32(
+            dubbed_bytes, target_sr=None, target_channels=1
+        )
+        ambient, _ = _decode_audio_to_float32(
+            ambient_bytes, target_sr=dubbed_sr, target_channels=1
+        )
 
         # Match lengths
         if len(ambient) > len(dubbed):
             ambient = ambient[: len(dubbed)]
         elif len(ambient) < len(dubbed):
-            silence = PydubSeg.silent(duration=len(dubbed) - len(ambient))
-            ambient = ambient + silence
+            ambient = np.pad(ambient, (0, len(dubbed) - len(ambient)))
 
         # Apply gain to ambient and overlay
-        ambient = ambient + self.ambient_gain_db
-        mixed = dubbed.overlay(ambient)
-
-        output_buffer = io.BytesIO()
-        mixed.export(output_buffer, format="wav")
-        return output_buffer.getvalue()
+        gain = 10.0 ** (self.ambient_gain_db / 20.0)
+        mixed = np.clip(dubbed + ambient * gain, -1.0, 1.0)
+        return self._signal_to_bytes(mixed, dubbed_sr)
 
     def _signal_to_bytes(self, signal, sr: int) -> bytes:
         """Convert numpy signal to WAV bytes."""
-        import numpy as np
         from scipy.io import wavfile
 
         signal = np.clip(signal, -1.0, 1.0)

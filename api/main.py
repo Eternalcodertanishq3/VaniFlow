@@ -24,8 +24,25 @@ async def lifespan(app: FastAPI):
     """Startup and shutdown lifecycle management."""
     setup_logging(settings.log_level)
     log.info("vaaniflow_starting", version="2.0.0", env=settings.environment)
-    yield
-    log.info("vaaniflow_shutting_down")
+    try:
+        yield
+    finally:
+        log.info("vaaniflow_shutting_down")
+        from api import dependencies
+
+        for name, resource in (
+            ("jobs.pipeline", jobs.pipeline),
+            ("jobs.job_repo", jobs.job_repo),
+            ("dependencies._pipeline", dependencies._pipeline),
+            ("dependencies._cache", dependencies._cache),
+        ):
+            if resource is not None:
+                try:
+                    await resource.close()
+                except Exception as e:
+                    log.warning("shutdown_close_failed", resource=name, error=str(e))
+        dependencies._pipeline = None
+        dependencies._cache = None
 
 
 app = FastAPI(

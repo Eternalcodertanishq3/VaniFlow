@@ -74,6 +74,10 @@ class AudioProcessingError(PipelineError):
     pass
 
 
+class AudioStitchingError(AudioProcessingError):
+    pass
+
+
 # Config errors
 class ConfigurationError(VaaniFlowError):
     """Invalid configuration provided."""

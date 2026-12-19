@@ -30,11 +30,11 @@ jobs:
 
       - name: Run Ruff Lint Check
         run: |
-          ruff check vaaniflow/ api/
+          ruff check vaaniflow/ api/ tests/
 
       - name: Run Mypy Type Check
         run: |
-          mypy vaaniflow/ api/ --ignore-missing-imports || true
+          mypy --check-untyped-defs --ignore-missing-imports vaaniflow/ api/
 
       - name: Run Pytest Test Suite
         run: |

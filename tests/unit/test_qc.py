@@ -2,6 +2,10 @@
 Unit tests for the Quality Control pipeline.
 Tests segment validation: silence ratio, length ratio, min bytes.
 """
+import io
+import math
+import struct
+import wave
 from unittest.mock import patch
 
 import pytest
@@ -118,3 +122,87 @@ async def test_qc_config_defaults():
     assert config.min_length_ratio == 0.3
     assert config.min_audio_bytes == 100
     assert config.auto_retry_on_fail is True
+
+
+def _make_pcm_wav_bytes(
+    duration_s: float = 1.0,
+    freq: float = 440.0,
+    sr: int = 16000,
+    amplitude: float = 0.5,
+) -> bytes:
+    """Create a 16-bit mono PCM WAV payload in memory."""
+    n_samples = int(sr * duration_s)
+    buf = io.BytesIO()
+    with wave.open(buf, "wb") as wf:
+        wf.setnchannels(1)
+        wf.setsampwidth(2)
+        wf.setframerate(sr)
+        if amplitude == 0.0:
+            wf.writeframes(b"\x00\x00" * n_samples)
+        else:
+            frames = bytearray()
+            for i in range(n_samples):
+                sample = int(32767 * amplitude * math.sin(2.0 * math.pi * freq * i / sr))
+                frames.extend(struct.pack("<h", sample))
+            wf.writeframes(bytes(frames))
+    return buf.getvalue()
+
+
+@pytest.mark.asyncio
+async def test_qc_unmocked_silent_wav_fails():
+    """Real unmocked QualityController fails 2s 16kHz zero-amplitude WAV with silence_ratio=1.0."""
+    qc = QualityController()
+    silent_wav = _make_pcm_wav_bytes(duration_s=2.0, freq=0.0, sr=16000, amplitude=0.0)
+    seg = AudioSegment(
+        index=0,
+        start_ms=0,
+        end_ms=2000,
+        duration_ms=2000,
+        original_text="Hello world",
+        audio_bytes=silent_wav,
+    )
+    result = await qc.validate_pipeline_output([seg])
+    assert result.overall_status == QCStatus.FAIL
+    assert result.fail_count == 1
+    assert result.segments[0].status == QCStatus.FAIL
+    assert result.segments[0].silence_ratio == 1.0
+    assert result.segments[0].should_retry is True
+
+
+@pytest.mark.asyncio
+async def test_qc_unmocked_corrupt_bytes_fails():
+    """Real unmocked QualityController fails corrupt non-audio bytes with should_retry=True."""
+    qc = QualityController()
+    seg = AudioSegment(
+        index=0,
+        start_ms=0,
+        end_ms=2000,
+        duration_ms=2000,
+        original_text="Hello world",
+        audio_bytes=b"not-audio" * 30,
+    )
+    result = await qc.validate_pipeline_output([seg])
+    assert result.overall_status == QCStatus.FAIL
+    assert result.fail_count == 1
+    assert result.segments[0].status == QCStatus.FAIL
+    assert result.segments[0].should_retry is True
+
+
+@pytest.mark.asyncio
+async def test_qc_unmocked_valid_sine_wav_passes():
+    """Real unmocked QualityController passes a valid 1s 440Hz sine WAV."""
+    qc = QualityController()
+    sine_wav = _make_pcm_wav_bytes(duration_s=1.0, freq=440.0, sr=16000, amplitude=0.5)
+    seg = AudioSegment(
+        index=0,
+        start_ms=0,
+        end_ms=1000,
+        duration_ms=1000,
+        original_text="Hello",
+        audio_bytes=sine_wav,
+    )
+    result = await qc.validate_pipeline_output([seg])
+    assert result.overall_status == QCStatus.PASS
+    assert result.pass_count == 1
+    assert result.segments[0].status == QCStatus.PASS
+    assert result.segments[0].silence_ratio < 0.1

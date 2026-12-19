@@ -2,13 +2,13 @@
 QC result models — every segment gets a quality score before stitching.
 """
 
-from enum import Enum
+from enum import StrEnum
 from typing import Optional
 
 from pydantic import BaseModel, Field
 
 
-class QCStatus(str, Enum):
+class QCStatus(StrEnum):
     PASS = "pass"
     WARN = "warn"
     FAIL = "fail"

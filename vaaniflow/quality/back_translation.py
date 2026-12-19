@@ -20,9 +20,11 @@ BLEU score interpretation for short segments:
 
 import asyncio
 from dataclasses import dataclass
+from enum import Enum
 
 import structlog
 
+from vaaniflow.models import SupportedLanguage
 from vaaniflow.quality.embedding_scorer import EmbeddingQualityScorer
 
 log = structlog.get_logger(__name__)
@@ -87,8 +89,8 @@ class BackTranslationQualityScorer:
         self,
         original_text: str,
         translated_text: str,
-        source_lang: str,
-        target_lang: str,
+        source_lang: SupportedLanguage | str,
+        target_lang: SupportedLanguage | str,
         translation_provider,
     ) -> BackTranslationScore:
         """
@@ -108,11 +110,18 @@ class BackTranslationQualityScorer:
         try:
             await self._ensure_nltk()
 
+            source_code = (
+                source_lang.value if isinstance(source_lang, Enum) else str(source_lang)
+            )
+            target_code = (
+                target_lang.value if isinstance(target_lang, Enum) else str(target_lang)
+            )
+
             # Back-translate: target_lang -> source_lang
             back_translated = await translation_provider.translate(
                 text=translated_text,
-                source_language=target_lang,
-                target_language=source_lang,
+                source_language=target_code,
+                target_language=source_code,
             )
 
             # Compute BLEU score

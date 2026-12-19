@@ -19,8 +19,10 @@ Architecture:
 import asyncio
 import importlib.util
 import io
+import math
 from typing import Any
 
+import numpy as np
 import structlog
 
 from vaaniflow.audio.ambient_separator import (
@@ -28,6 +30,7 @@ from vaaniflow.audio.ambient_separator import (
 )
 from vaaniflow.audio.ambient_separator import (
     SeparationResult,
+    _decode_audio_to_float32,
 )
 from vaaniflow.exceptions import AudioProcessingError
 
@@ -64,16 +67,17 @@ class DemucsAmbientPreserver:
         self._separator: Any = None
 
     def _check_demucs(self) -> bool:
-        """Check if demucs and torch are installed."""
+        """Check if demucs, torch, and torchaudio are installed."""
         has_demucs = importlib.util.find_spec("demucs") is not None
         has_torch = importlib.util.find_spec("torch") is not None
-        if not (has_demucs and has_torch):
+        has_torchaudio = importlib.util.find_spec("torchaudio") is not None
+        if not (has_demucs and has_torch and has_torchaudio):
             log.info(
                 "demucs_not_available",
-                message="Install demucs and torch for neural source separation",
+                message="Install demucs, torch, and torchaudio for neural source separation",
                 fallback="spectral_subtraction",
             )
-        return has_demucs and has_torch
+        return has_demucs and has_torch and has_torchaudio
 
     async def separate(self, audio_bytes: bytes) -> SeparationResult:
         """
@@ -113,24 +117,40 @@ class DemucsAmbientPreserver:
 
     def _separate_demucs_sync(self, audio_bytes: bytes) -> SeparationResult:
         """Synchronous Demucs separation. Runs in thread pool."""
-        import numpy as np
         import torch
-        import torchaudio
         from demucs.apply import apply_model
         from demucs.pretrained import get_model
-        from pydub import AudioSegment as PydubSeg
 
-        # Convert input to standardized WAV (44100Hz stereo, Demucs default)
-        audio = PydubSeg.from_file(io.BytesIO(audio_bytes))
-        audio = audio.set_channels(2).set_frame_rate(44100).set_sample_width(2)
+        audio_stereo: np.ndarray | None = None
+        sr = 44100
 
-        wav_buffer = io.BytesIO()
-        audio.export(wav_buffer, format="wav")
-        wav_buffer.seek(0)
+        if importlib.util.find_spec("soundfile") is not None:
+            try:
+                import soundfile as sf
+                from scipy.signal import resample_poly
 
-        # Load as torch tensor
-        waveform, sr = torchaudio.load(wav_buffer)
+                data, file_sr = sf.read(io.BytesIO(audio_bytes), dtype="float32", always_2d=True)
+                if data.size > 0 and file_sr > 0:
+                    if data.shape[1] == 1:
+                        stereo = np.repeat(data, 2, axis=1).T
+                    else:
+                        stereo = data[:, :2].T
+                    if int(file_sr) != 44100:
+                        g = math.gcd(int(file_sr), 44100)
+                        stereo = resample_poly(
+                            stereo, 44100 // g, int(file_sr) // g, axis=-1
+                        ).astype(np.float32)
+                    audio_stereo = stereo
+            except Exception:
+                audio_stereo = None
+
+        if audio_stereo is None:
+            audio_stereo, sr = _decode_audio_to_float32(
+                audio_bytes, target_sr=44100, target_channels=2
+            )
+
         # waveform shape: (channels, samples)
+        waveform = torch.from_numpy(np.ascontiguousarray(audio_stereo))
 
         # Load Demucs model (cached after first load)
         if self._separator is None:
@@ -188,7 +208,7 @@ class DemucsAmbientPreserver:
         """
         Layer dubbed speech with original ambient audio.
 
-        Delegates to the spectral fallback's pydub-based mixer,
+        Delegates to the spectral fallback's numpy/scipy-based mixer,
         which works identically regardless of how the ambient
         was originally separated.
         """

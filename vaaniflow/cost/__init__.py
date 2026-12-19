@@ -59,8 +59,9 @@ class CostTracker:
     Provides a snapshot for the /stats API endpoint.
     """
 
-    _instance = None
+    _instance: "CostTracker | None" = None
     _lock = Lock()
+    _initialized: bool
 
     def __new__(cls):
         if cls._instance is None:

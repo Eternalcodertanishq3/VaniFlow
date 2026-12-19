@@ -5,13 +5,13 @@ Sarvam wants typed Python — every input/output/config must be typed.
 
 import uuid
 from datetime import datetime, timezone
-from enum import Enum
+from enum import StrEnum
 from typing import Literal, Optional
 
 from pydantic import BaseModel, Field, field_validator
 
 
-class SupportedLanguage(str, Enum):
+class SupportedLanguage(StrEnum):
     """10+ Indian languages supported by VaaniFlow."""
 
     AUTO = "auto"
@@ -28,23 +28,23 @@ class SupportedLanguage(str, Enum):
     ENGLISH = "en"
 
 
-class TTSProvider(str, Enum):
+class TTSProvider(StrEnum):
     ELEVENLABS = "elevenlabs"
     SARVAM = "sarvam"
     GTTS = "gtts"  # fallback
 
 
-class TranslationProvider(str, Enum):
+class TranslationProvider(StrEnum):
     GOOGLE = "google"
     SARVAM = "sarvam"
 
 
-class TranscriptionProvider(str, Enum):
+class TranscriptionProvider(StrEnum):
     WHISPER = "whisper"
     ASSEMBLY = "assemblyai"
 
 
-class JobStatus(str, Enum):
+class JobStatus(StrEnum):
     PENDING = "pending"
     TRANSCRIBING = "transcribing"
     TRANSLATING = "translating"

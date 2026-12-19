@@ -3,6 +3,7 @@ Health check endpoints — liveness, readiness, and dependency diagnostics.
 """
 
 import shutil
+from typing import Any
 
 import structlog
 from fastapi import APIRouter
@@ -34,8 +35,9 @@ async def readiness_check():
     """
     ffmpeg_ok = shutil.which("ffmpeg") is not None
     redis_ok = await _check_redis()
+    whisper_ok: bool = await _check_whisper()
 
-    checks = {
+    checks: dict[str, dict[str, Any]] = {
         "ffmpeg": {
             "available": ffmpeg_ok,
             "required": False,
@@ -55,7 +57,7 @@ async def readiness_check():
             ),
         },
         "whisper": {
-            "available": await _check_whisper(),
+            "available": whisper_ok,
             "required": True,
             "note": "Local transcription model",
         },
@@ -63,7 +65,7 @@ async def readiness_check():
 
     # System is "ready" if core components work (whisper)
     # ffmpeg and redis are optional (graceful degradation)
-    all_critical_ready = checks["whisper"]["available"]
+    all_critical_ready: bool = whisper_ok
 
     supported_formats = [".wav"]
     if ffmpeg_ok:

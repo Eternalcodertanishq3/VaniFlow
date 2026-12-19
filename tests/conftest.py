@@ -5,8 +5,7 @@ Sarvam JD: "Experience writing tests and mocking external services"
 from unittest.mock import AsyncMock, patch
 
 import pytest
-import pytest_asyncio
-from httpx import ASGITransport, AsyncClient
+from fastapi.testclient import TestClient
 
 from api.main import app
 from vaaniflow.models import (
@@ -79,9 +78,6 @@ def mock_redis_cache():
         mock_get.return_value = None
         mock_set.return_value = True
         yield mock_get, mock_set
-
-
-from fastapi.testclient import TestClient
 
 
 @pytest.fixture

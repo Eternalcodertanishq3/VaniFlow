@@ -3,13 +3,21 @@ Async Redis cache for translation and TTS results.
 Reduces API costs by caching repeated translations.
 """
 
-from typing import Optional
+import re
+import time
+from collections import OrderedDict
+from typing import Any, Optional
 
 import structlog
 
 from vaaniflow.config import settings
 
 log = structlog.get_logger(__name__)
+
+
+def _redact_redis_url(url: str) -> str:
+    """Mask user:password credentials in Redis URLs before logging."""
+    return re.sub(r"://([^:/@]*):([^/@]+)@", "://***:***@", url)
 
 
 class TranslationCache:
@@ -19,33 +27,60 @@ class TranslationCache:
     """
 
     def __init__(self):
-        self._redis = None
-        self._fallback_cache: dict[str, str] = {}
+        self._redis: Any = None
+        self._fallback_cache: OrderedDict[str, str] = OrderedDict()
         self._using_fallback = False
+        self._retry_cooldown_seconds: float = 15.0
+        self._next_retry_ts: float = 0.0
+        self._max_fallback_items: int = 500
 
-    async def _get_redis(self):
-        """Lazy-initialize Redis connection."""
-        if self._redis is None and not self._using_fallback:
+    async def _close_client_safely(self, client: Any) -> None:
+        if client is not None:
             try:
-                import redis.asyncio as aioredis
+                await client.close()
+            except Exception:
+                pass
 
-                self._redis = aioredis.from_url(
-                    settings.redis_url,
-                    decode_responses=True,
-                    socket_connect_timeout=1,
-                )
-                # Test connection
-                await self._redis.ping()
-                log.info("redis_connected", url=settings.redis_url)
-            except Exception as e:
-                log.warning(
-                    "redis_unavailable_using_fallback",
-                    error=str(e),
-                    fallback="in_memory_dict",
-                )
-                self._redis = None
-                self._using_fallback = True
-        return self._redis
+    def _enter_fallback_cooldown(self) -> None:
+        self._redis = None
+        self._using_fallback = True
+        self._next_retry_ts = time.monotonic() + self._retry_cooldown_seconds
+
+    async def _get_redis(self) -> Any:
+        """Lazy-initialize Redis connection with failure cooldown."""
+        if self._redis is not None:
+            return self._redis
+
+        if self._using_fallback:
+            if self._next_retry_ts == 0.0 or time.monotonic() < self._next_retry_ts:
+                return None
+
+        client = None
+        try:
+            import redis.asyncio as aioredis
+
+            client = aioredis.from_url(
+                settings.redis_url,
+                decode_responses=True,
+                socket_connect_timeout=1,
+            )
+            # Test connection
+            await client.ping()
+            self._redis = client
+            self._using_fallback = False
+            self._next_retry_ts = 0.0
+            log.info("redis_connected", url=_redact_redis_url(settings.redis_url))
+            return self._redis
+        except Exception as e:
+            await self._close_client_safely(client)
+            self._enter_fallback_cooldown()
+            log.warning(
+                "redis_unavailable_using_fallback",
+                url=_redact_redis_url(settings.redis_url),
+                error=str(e),
+                fallback="in_memory_dict",
+            )
+            return None
 
     async def get(self, key: str) -> Optional[str]:
         """
@@ -67,10 +102,10 @@ class TranslationCache:
                 return result
             except Exception as e:
                 log.warning("cache_get_error", error=str(e))
-                return None
-        else:
-            # In-memory fallback
-            return self._fallback_cache.get(key)
+                await self._close_client_safely(redis)
+                self._enter_fallback_cooldown()
+
+        return self._fallback_cache.get(key)
 
     async def set(self, key: str, value: str, ttl: Optional[int] = None) -> bool:
         """
@@ -98,11 +133,15 @@ class TranslationCache:
                 return True
             except Exception as e:
                 log.warning("cache_set_error", error=str(e))
-                return False
-        else:
-            # In-memory fallback (no TTL support)
-            self._fallback_cache[key] = value
-            return True
+                await self._close_client_safely(redis)
+                self._enter_fallback_cooldown()
+
+        if key in self._fallback_cache:
+            self._fallback_cache.move_to_end(key)
+        self._fallback_cache[key] = value
+        while len(self._fallback_cache) > self._max_fallback_items:
+            self._fallback_cache.popitem(last=False)
+        return True
 
     async def invalidate(self, key: str) -> bool:
         """Delete a cached entry."""
@@ -114,10 +153,11 @@ class TranslationCache:
                 return True
             except Exception as e:
                 log.warning("cache_invalidate_error", error=str(e))
-                return False
-        else:
-            self._fallback_cache.pop(key, None)
-            return True
+                await self._close_client_safely(redis)
+                self._enter_fallback_cooldown()
+
+        self._fallback_cache.pop(key, None)
+        return True
 
     async def clear_all(self) -> bool:
         """Clear all VaaniFlow cache entries."""
@@ -134,14 +174,19 @@ class TranslationCache:
                 return True
             except Exception as e:
                 log.warning("cache_clear_error", error=str(e))
-                return False
-        else:
-            self._fallback_cache.clear()
-            return True
+                await self._close_client_safely(redis)
+                self._enter_fallback_cooldown()
 
-    async def close(self):
+        self._fallback_cache.clear()
+        return True
+
+    async def close(self) -> None:
         """Close the Redis connection."""
-        if self._redis:
-            await self._redis.close()
-            self._redis = None
+        if self._redis is not None:
+            try:
+                await self._redis.close()
+            except Exception as e:
+                log.warning("redis_close_error", error=str(e))
+            finally:
+                self._redis = None
             log.info("redis_connection_closed")

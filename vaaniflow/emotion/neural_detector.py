@@ -31,7 +31,6 @@ Honest note:
 
 import asyncio
 import importlib.util
-import io
 from typing import Any, Optional
 
 import structlog
@@ -41,6 +40,8 @@ from vaaniflow.emotion.detector import (
     EmotionLabel,
     EmotionPreserver,
     EmotionResult,
+    _decode_mono_16k,
+    _extract_pitch_scipy,
 )
 
 log = structlog.get_logger(__name__)
@@ -145,7 +146,7 @@ class NeuralEmotionPreserver:
         self._english_load_attempted = True
 
         if not self._check_dependencies():
-            log.info(
+            log.warning(
                 "neural_emotion_dependencies_missing",
                 message="Install transformers and torch for neural emotion detection",
                 fallback="rule-based",
@@ -191,7 +192,7 @@ class NeuralEmotionPreserver:
         self._indic_load_attempted = True
 
         if not self._check_dependencies():
-            log.info(
+            log.warning(
                 "indic_emotion_dependencies_missing",
                 message="Install transformers and torch for IndicWav2Vec",
                 fallback="rule-based",
@@ -240,14 +241,19 @@ class NeuralEmotionPreserver:
 
         if is_indic:
             return await self._detect_indic(audio_bytes, language)
-        return await self._detect_english(audio_bytes)
+        return await self._detect_english(audio_bytes, language=language)
 
-    async def _detect_english(self, audio_bytes: bytes) -> EmotionResult:
+    async def _detect_english(self, audio_bytes: bytes, language: str = "en") -> EmotionResult:
         """Detect emotion using wav2vec2 English classifier."""
         classifier = self._load_english_classifier()
         if classifier is None:
             if self.fallback_to_rule_based:
-                return await self._rule_based.detect(audio_bytes)
+                log.warning(
+                    "neural_emotion_fallback_to_rule_based",
+                    language=language,
+                    reason="english_classifier_unavailable",
+                )
+                return await self._rule_based.detect(audio_bytes, language=language)
             return self._rule_based._neutral_result()
 
         try:
@@ -255,9 +261,14 @@ class NeuralEmotionPreserver:
                 self._detect_english_sync, audio_bytes, classifier
             )
         except Exception as e:
-            log.warning("neural_emotion_english_detection_failed", error=str(e))
+            log.warning("neural_emotion_english_detection_failed", error=str(e), language=language)
             if self.fallback_to_rule_based:
-                return await self._rule_based.detect(audio_bytes)
+                log.warning(
+                    "neural_emotion_fallback_to_rule_based",
+                    language=language,
+                    reason=str(e),
+                )
+                return await self._rule_based.detect(audio_bytes, language=language)
             return self._rule_based._neutral_result()
 
     async def _detect_indic(self, audio_bytes: bytes, language: str) -> EmotionResult:
@@ -271,7 +282,12 @@ class NeuralEmotionPreserver:
         model = self._load_indic_model()
         if model is None:
             if self.fallback_to_rule_based:
-                return await self._rule_based.detect(audio_bytes)
+                log.warning(
+                    "neural_emotion_fallback_to_rule_based",
+                    language=language,
+                    reason="indic_model_unavailable",
+                )
+                return await self._rule_based.detect(audio_bytes, language=language)
             return self._rule_based._neutral_result()
 
         try:
@@ -285,16 +301,23 @@ class NeuralEmotionPreserver:
                 language=language,
             )
             if self.fallback_to_rule_based:
-                return await self._rule_based.detect(audio_bytes)
+                log.warning(
+                    "neural_emotion_fallback_to_rule_based",
+                    language=language,
+                    reason=str(e),
+                )
+                return await self._rule_based.detect(audio_bytes, language=language)
             return self._rule_based._neutral_result()
 
     def _detect_english_sync(self, audio_bytes: bytes, classifier: Any) -> EmotionResult:
         """Synchronous English emotion detection. Runs in thread pool."""
-        import librosa
         import numpy as np
 
         # Load audio at 16kHz mono (wav2vec2 requirement)
-        y, sr = librosa.load(io.BytesIO(audio_bytes), sr=16000, mono=True)
+        decoded = _decode_mono_16k(audio_bytes)
+        if decoded is None:
+            return self._rule_based._neutral_result()
+        y, sr = decoded
 
         if len(y) < sr * 0.3:  # Less than 0.3 seconds — too short
             return self._rule_based._neutral_result()
@@ -356,12 +379,14 @@ class NeuralEmotionPreserver:
         acoustic feature analysis. The model's internal representations
         capture Indian speech patterns better than raw audio features.
         """
-        import librosa
         import numpy as np
         import torch
 
         # Load audio at 16kHz mono
-        y, sr = librosa.load(io.BytesIO(audio_bytes), sr=16000, mono=True)
+        decoded = _decode_mono_16k(audio_bytes)
+        if decoded is None:
+            return self._rule_based._neutral_result()
+        y, sr = decoded
 
         if len(y) < sr * 0.3:
             return self._rule_based._neutral_result()
@@ -392,10 +417,20 @@ class NeuralEmotionPreserver:
         energy_rms = float(np.sqrt(np.mean(y**2)))
 
         # Feature 4: Energy contour variance — captures emotional expressiveness
-        frame_length = int(0.025 * sr)  # 25ms frames
-        hop_length = int(0.010 * sr)  # 10ms hop
-        frames = librosa.util.frame(y, frame_length=frame_length, hop_length=hop_length)
-        frame_energies = np.sqrt(np.mean(frames**2, axis=0))
+        frame_length = max(1, int(0.025 * sr))  # 25ms frames
+        hop_length = max(1, int(0.010 * sr))  # 10ms hop
+        if importlib.util.find_spec("librosa") is not None:
+            import librosa
+
+            frames = librosa.util.frame(y, frame_length=frame_length, hop_length=hop_length)
+            frame_energies = np.sqrt(np.mean(frames**2, axis=0))
+        elif len(y) >= frame_length:
+            from numpy.lib.stride_tricks import sliding_window_view
+
+            frames = sliding_window_view(y, frame_length)[::hop_length]
+            frame_energies = np.sqrt(np.mean(frames**2, axis=1))
+        else:
+            frame_energies = np.array([energy_rms], dtype=np.float32)
         energy_variance = float(np.var(frame_energies)) if len(frame_energies) > 1 else 0.0
 
         # Classify using embedding-enhanced heuristics
@@ -492,18 +527,20 @@ class NeuralEmotionPreserver:
 
     @staticmethod
     def _quick_pitch(y: Any, sr: int) -> float:
-        """Quick F0 estimate using librosa pyin."""
+        """Quick F0 estimate using librosa pyin when available, else scipy YIN fallback."""
         try:
-            import librosa
-            import numpy as np
+            if importlib.util.find_spec("librosa") is not None:
+                import librosa
+                import numpy as np
 
-            f0, voiced_flag, _ = librosa.pyin(
-                y,
-                fmin=float(librosa.note_to_hz("C2")),
-                fmax=float(librosa.note_to_hz("C7")),
-                sr=sr,
-            )
-            voiced_f0 = f0[voiced_flag > 0.5] if f0 is not None else np.array([])
-            return float(np.mean(voiced_f0)) if len(voiced_f0) > 0 else 0.0
+                f0, voiced_flag, _ = librosa.pyin(
+                    y,
+                    fmin=float(librosa.note_to_hz("C2")),
+                    fmax=float(librosa.note_to_hz("C7")),
+                    sr=sr,
+                )
+                voiced_f0 = f0[voiced_flag > 0.5] if f0 is not None else np.array([])
+                return float(np.mean(voiced_f0)) if len(voiced_f0) > 0 else 0.0
+            return _extract_pitch_scipy(y, sr)
         except Exception:
             return 0.0

@@ -15,7 +15,12 @@ Pipeline stages:
 """
 
 import asyncio
+import inspect
+import shutil
+import tempfile
+from enum import Enum
 from pathlib import Path
+from typing import Any
 
 import structlog
 from structlog.contextvars import bind_contextvars, clear_contextvars
@@ -28,8 +33,9 @@ from vaaniflow.config import settings
 from vaaniflow.cost import cost_tracker
 
 # Phase 2 imports
+from vaaniflow.emotion.detector import EmotionResult
 from vaaniflow.emotion.neural_detector import NeuralEmotionPreserver
-from vaaniflow.exceptions import PipelineError
+from vaaniflow.exceptions import AuthenticationError, PipelineError, TTSError
 from vaaniflow.lipsync import LipSyncExporter
 from vaaniflow.metrics import (
     ACTIVE_JOBS,
@@ -60,6 +66,7 @@ from vaaniflow.pronunciation.corrector import IndianNamePronunciationCorrector
 from vaaniflow.providers.transcription.whisper_provider import WhisperProvider
 from vaaniflow.providers.translation.google_provider import GoogleTranslationProvider
 from vaaniflow.providers.translation.sarvam_provider import SarvamTranslationProvider
+from vaaniflow.providers.tts.base import BaseTTSProvider
 from vaaniflow.providers.tts.elevenlabs_provider import ElevenLabsProvider
 from vaaniflow.providers.tts.gtts_provider import GTTSProvider
 from vaaniflow.providers.tts.sarvam_provider import SarvamTTSProvider
@@ -71,6 +78,22 @@ from vaaniflow.subtitles import SubtitleGenerator
 from vaaniflow.utils.audio_io import read_audio_async, write_audio_async
 
 log = structlog.get_logger(__name__)
+
+
+def _lang_code(lang: SupportedLanguage | str) -> str:
+    """Normalize SupportedLanguage or string language code to a plain ISO string."""
+    return lang.value if isinstance(lang, Enum) else str(lang)
+
+
+def _resolve_source_language(
+    config: DubbingJobConfig,
+    transcription: TranscriptionResult | None = None,
+) -> str:
+    """Resolve effective source language code, falling back to detected transcription language when config is 'auto'."""
+    config_source = _lang_code(config.source_language)
+    if config_source == "auto" and transcription is not None and transcription.source_language:
+        return _lang_code(transcription.source_language)
+    return config_source
 
 
 class VaaniFlowPipeline:
@@ -139,22 +162,32 @@ class VaaniFlowPipeline:
         Execute the full dubbing pipeline for a job.
         Each stage updates job.status and logs progress.
         """
+        target_code = _lang_code(job.config.target_language)
         # Bind job context to all logs in this coroutine
-        bind_contextvars(job_id=job.job_id, target_lang=job.config.target_language)
+        bind_contextvars(job_id=job.job_id, target_lang=target_code)
 
         log.info("pipeline_started", input_file=str(input_path))
         ACTIVE_JOBS.inc()
+
+        job_temp_dir = Path(tempfile.mkdtemp(prefix=f"vaaniflow_{job.job_id}_"))
+        raw_audio_path: Path | None = None
 
         try:
             # Stage 1: Extract audio from video
             await self._update_status(job, JobStatus.TRANSCRIBING, 5.0)
             with PIPELINE_STAGE_DURATION.labels("extract").time():
-                raw_audio_path = await self.extractor.extract(input_path)
+                raw_audio_path = await self.extractor.extract(
+                    input_path, output_dir=job_temp_dir
+                )
             log.info("audio_extracted", path=str(raw_audio_path))
 
             # Stage 2: Ambient separation (Phase 2)
             ambient_bytes = b""
-            if settings.ambient_separation_enabled and raw_audio_path.exists():
+            if (
+                settings.ambient_separation_enabled
+                and raw_audio_path is not None
+                and raw_audio_path.exists()
+            ):
                 with PIPELINE_STAGE_DURATION.labels("ambient_separate").time():
                     raw_audio_bytes = await read_audio_async(raw_audio_path)
                     separation = await self.ambient_preserver.separate(raw_audio_bytes)
@@ -169,10 +202,12 @@ class VaaniFlowPipeline:
             await self._update_status(job, JobStatus.TRANSCRIBING, 15.0)
             with PIPELINE_STAGE_DURATION.labels("transcribe").time():
                 transcription = await self._transcribe(raw_audio_path, job.config)
+            effective_source = _resolve_source_language(job.config, transcription)
             log.info(
                 "transcription_completed",
                 segments=len(transcription.segments),
                 duration_ms=transcription.total_duration_ms,
+                source_language=effective_source,
             )
 
             # Stage 3.5: Boundary optimization (Phase 2)
@@ -193,7 +228,12 @@ class VaaniFlowPipeline:
             # Stage 5: Text-to-Speech (with emotion + pronunciation)
             await self._update_status(job, JobStatus.SYNTHESIZING, 55.0)
             with PIPELINE_STAGE_DURATION.labels("synthesize").time():
-                tts_result = await self._synthesize(translation, job.config, raw_audio_path)
+                tts_result = await self._synthesize(
+                    translation,
+                    job.config,
+                    raw_audio_path,
+                    source_language=effective_source,
+                )
             log.info(
                 "synthesis_completed",
                 segments=len(tts_result.segments),
@@ -201,12 +241,73 @@ class VaaniFlowPipeline:
                 provider=tts_result.provider_used,
             )
 
-            # Stage 5.5: QC validation (Phase 2)
+            # Stage 5.5: QC validation (Phase 2) + bounded retry (max_retries=1)
             if settings.qc_enabled:
                 with PIPELINE_STAGE_DURATION.labels("qc_validate").time():
                     qc_result = await self.qc_controller.validate_pipeline_output(
                         tts_result.segments
                     )
+
+                    if self.qc_controller.config.auto_retry_on_fail and qc_result.retry_segments:
+                        seg_map = {seg.index: seg for seg in tts_result.segments}
+                        seen_indices: set[int] = set()
+                        for seg_idx in qc_result.retry_segments:
+                            if seg_idx in seen_indices:
+                                continue
+                            seen_indices.add(seg_idx)
+                            seg = seg_map.get(seg_idx)
+                            if seg is None:
+                                continue
+                            log.warning(
+                                "qc_segment_retry",
+                                segment=seg_idx,
+                                job_id=job.job_id,
+                            )
+                            try:
+                                seg.audio_bytes = await self._retry_qc_segment(
+                                    seg, job.config, raw_audio_path, effective_source
+                                )
+                            except AuthenticationError:
+                                raise
+                            except Exception as retry_err:
+                                log.warning(
+                                    "qc_segment_retry_failed",
+                                    segment=seg_idx,
+                                    error=str(retry_err),
+                                )
+
+                        tts_result.total_audio_bytes = sum(
+                            len(seg.audio_bytes or b"") for seg in tts_result.segments
+                        )
+                        qc_result = await self.qc_controller.validate_pipeline_output(
+                            tts_result.segments
+                        )
+
+                        still_failed = [
+                            seg_result.segment_index
+                            for seg_result in qc_result.segments
+                            if seg_result.status == QCStatus.FAIL
+                        ]
+                        if still_failed:
+                            for seg_result in qc_result.segments:
+                                if seg_result.status == QCStatus.FAIL:
+                                    for issue in seg_result.issues:
+                                        reason = (
+                                            "silence"
+                                            if "silence" in issue.lower()
+                                            else "length"
+                                            if "length" in issue.lower()
+                                            or "long" in issue.lower()
+                                            or "short" in issue.lower()
+                                            else "size"
+                                            if "small" in issue.lower()
+                                            else "other"
+                                        )
+                                        QC_SEGMENT_FAILURES.labels(reason=reason).inc()
+                            raise TTSError(
+                                f"Critical TTS segments failed QC after retry: {still_failed}"
+                            )
+
                     # Track QC failures in metrics
                     for seg_result in qc_result.segments:
                         if seg_result.status == QCStatus.FAIL:
@@ -253,7 +354,13 @@ class VaaniFlowPipeline:
                     log.info("ambient_remixed")
 
             # Stage 6.6: If input was a video file, multiplex video stream + new dubbed audio track
-            if input_path.suffix.lower() in {".mp4", ".webm", ".mkv", ".avi", ".mov"}:
+            if input_path.exists() and input_path.suffix.lower() in {
+                ".mp4",
+                ".webm",
+                ".mkv",
+                ".avi",
+                ".mov",
+            }:
                 output_path = await self.stitcher.merge_video_and_audio(
                     input_path, output_path, job.job_id
                 )
@@ -272,8 +379,8 @@ class VaaniFlowPipeline:
                         segments=tts_result.segments,
                         job_id=job.job_id,
                         dubbed_audio_path=output_path,
-                        source_language=str(job.config.source_language),
-                        target_language=str(job.config.target_language),
+                        source_language=effective_source,
+                        target_language=target_code,
                         total_duration_ms=transcription.total_duration_ms,
                         original_video_path=input_path,
                     )
@@ -297,23 +404,35 @@ class VaaniFlowPipeline:
             return output_path
 
         except Exception as e:
+            failed_stage = job.status.value if isinstance(job.status, Enum) else str(job.status)
             log.error(
                 "pipeline_failed",
-                stage=job.status,
+                stage=failed_stage,
                 error_type=type(e).__name__,
                 error=str(e),
             )
             job.status = JobStatus.FAILED
             job.error_message = str(e)
             JOBS_TOTAL.labels("failed").inc()
-            raise PipelineError(f"Pipeline failed at {job.status}: {e}") from e
+            raise PipelineError(f"Pipeline failed at {failed_stage}: {e}") from e
         finally:
+            if (
+                raw_audio_path is not None
+                and raw_audio_path != input_path
+                and raw_audio_path.exists()
+                and (
+                    raw_audio_path.parent == job_temp_dir
+                    or raw_audio_path.parent == Path(tempfile.gettempdir())
+                )
+            ):
+                raw_audio_path.unlink(missing_ok=True)
+            shutil.rmtree(job_temp_dir, ignore_errors=True)
             ACTIVE_JOBS.dec()
             clear_contextvars()
 
     async def _transcribe(self, audio_path: Path, config: DubbingJobConfig) -> TranscriptionResult:
         provider = self.transcription_provider
-        return await provider.transcribe(audio_path, config.source_language)
+        return await provider.transcribe(audio_path, _lang_code(config.source_language))
 
     async def _translate(
         self, transcription: TranscriptionResult, config: DubbingJobConfig
@@ -327,18 +446,12 @@ class VaaniFlowPipeline:
         cached_results = {}
 
         # Effective source language (use detected language if config is 'auto')
-        effective_source = (
-            transcription.source_language
-            if (
-                config.source_language == SupportedLanguage.AUTO or config.source_language == "auto"
-            )
-            and transcription.source_language
-            else config.source_language
-        )
+        effective_source = _resolve_source_language(config, transcription)
+        target_code = _lang_code(config.target_language)
 
         # Phase 1: Check cache for all segments
         for segment in transcription.segments:
-            cache_key = f"{effective_source}:{config.target_language}:{segment.original_text}"
+            cache_key = f"{effective_source}:{target_code}:{segment.original_text}"
             cached = await self.cache.get(cache_key)
 
             if cached:
@@ -358,7 +471,7 @@ class VaaniFlowPipeline:
                 translated = await provider.translate_batch(
                     list(texts),
                     effective_source,
-                    config.target_language,
+                    target_code,
                     speaker_gender=config.speaker_gender,
                     translation_mode=config.translation_mode,
                 )
@@ -377,7 +490,9 @@ class VaaniFlowPipeline:
                 translated = await fallback_trans.translate_batch(
                     list(texts),
                     effective_source,
-                    config.target_language,
+                    target_code,
+                    speaker_gender=config.speaker_gender,
+                    translation_mode=config.translation_mode,
                 )
 
             cost_tracker.record_translation_call(str(config.translation_provider.value), len(texts))
@@ -403,9 +518,9 @@ class VaaniFlowPipeline:
             for segment in translated_segments:
                 bt_score = await self.back_translation_scorer.score(
                     original_text=segment.original_text,
-                    translated_text=segment.translated_text,
-                    source_lang=str(config.source_language),
-                    target_lang=str(config.target_language),
+                    translated_text=segment.translated_text or "",
+                    source_lang=effective_source,
+                    target_lang=target_code,
                     translation_provider=provider,
                 )
                 BACK_TRANSLATION_SCORES.observe(bt_score.bleu_score)
@@ -427,8 +542,8 @@ class VaaniFlowPipeline:
                     try:
                         segment.translated_text = await alt_provider.translate(
                             segment.original_text,
-                            config.source_language,
-                            config.target_language,
+                            effective_source,
+                            target_code,
                             speaker_gender=config.speaker_gender,
                             translation_mode=config.translation_mode,
                         )
@@ -439,32 +554,59 @@ class VaaniFlowPipeline:
                             error=str(e),
                         )
 
+        resolved_source = (
+            SupportedLanguage(effective_source)
+            if effective_source in {m.value for m in SupportedLanguage}
+            else config.source_language
+        )
+
         return TranslationResult(
             segments=translated_segments,
-            source_language=config.source_language,
+            source_language=resolved_source,
             target_language=config.target_language,
             provider_used=config.translation_provider,
             cache_hits=cache_hits,
         )
 
+    def _resolve_tts_providers(
+        self, config: DubbingJobConfig
+    ) -> tuple[BaseTTSProvider, BaseTTSProvider]:
+        return (
+            self.tts_providers[config.tts_provider],
+            self.tts_providers[TTSProvider.GTTS],
+        )
+
     async def _synthesize(
-        self, translation: TranslationResult, config: DubbingJobConfig, raw_audio_path: Path
+        self,
+        translation: TranslationResult,
+        config: DubbingJobConfig,
+        raw_audio_path: Path,
+        source_language: str | None = None,
     ) -> TTSResult:
-        primary_provider = self.tts_providers[config.tts_provider]
-        fallback_provider = self.tts_providers[TTSProvider.GTTS]
+        primary_provider, fallback_provider = self._resolve_tts_providers(config)
+
+        effective_source = (
+            source_language
+            if source_language and source_language != "auto"
+            else (
+                _lang_code(translation.source_language)
+                if _lang_code(translation.source_language) != "auto"
+                else _lang_code(config.source_language)
+            )
+        )
 
         synthesized_segments = []
         total_bytes = 0
 
         # Phase 2: Pre-detect emotions for all segments from original audio in parallel
-        emotions = {}
+        emotions: dict[int, EmotionResult] = {}
         if translation.segments:
             segment_audios = await asyncio.gather(
                 *[self._extract_segment_audio(raw_audio_path, seg) for seg in translation.segments]
             )
             emotion_results = await asyncio.gather(
                 *[
-                    self.emotion_preserver.detect(audio, language=config.target_language.value)
+                    self.emotion_preserver.detect(audio, language=effective_source)
                     for audio in segment_audios
                 ]
             )
@@ -473,7 +615,12 @@ class VaaniFlowPipeline:
         # Synthesize all segments concurrently for speed
         tasks = [
             self._synthesize_segment(
-                segment, config, primary_provider, fallback_provider, emotions.get(segment.index)
+                segment,
+                config,
+                primary_provider,
+                fallback_provider,
+                emotions.get(segment.index),
+                source_language=effective_source,
             )
             for segment in translation.segments
         ]
@@ -490,7 +637,39 @@ class VaaniFlowPipeline:
             total_audio_bytes=total_bytes,
         )
 
-    async def _synthesize_segment(self, segment, config, primary, fallback, emotion) -> bytes:
+    async def _retry_qc_segment(
+        self,
+        segment: AudioSegment,
+        config: DubbingJobConfig,
+        raw_audio_path: Path,
+        effective_source: str,
+    ) -> bytes:
+        """Re-synthesize a single failed QC segment once."""
+        seg_audio = (
+            await self._extract_segment_audio(raw_audio_path, segment)
+            if raw_audio_path.exists()
+            else b""
+        )
+        emotion = await self.emotion_preserver.detect(seg_audio, language=effective_source)
+        primary, fallback = self._resolve_tts_providers(config)
+        return await self._synthesize_segment(
+            segment,
+            config,
+            primary,
+            fallback,
+            emotion,
+            source_language=effective_source,
+        )
+
+    async def _synthesize_segment(
+        self,
+        segment: AudioSegment,
+        config: DubbingJobConfig,
+        primary: BaseTTSProvider,
+        fallback: BaseTTSProvider,
+        emotion: EmotionResult | None,
+        source_language: str | None = None,
+    ) -> bytes:
         from vaaniflow.providers.tts.base import TTSSynthesisRequest
 
         # Phase 2: Pronunciation correction BEFORE TTS
@@ -507,17 +686,23 @@ class VaaniFlowPipeline:
 
         # Phase 2: Emotion detection from original audio is pre-calculated
         if emotion is None:
-            emotion = await self.emotion_preserver.detect(b"", language=config.target_language.value)
+            effective_source = (
+                source_language
+                if source_language and source_language != "auto"
+                else _lang_code(config.source_language)
+            )
+            emotion = await self.emotion_preserver.detect(b"", language=effective_source)
 
         EMOTION_DETECTIONS.labels(emotion=emotion.label.value).inc()
 
         request = TTSSynthesisRequest(
             text=text_for_tts,
-            language=config.target_language,
+            language=_lang_code(config.target_language),
             voice_id=config.voice_id,
             speaking_rate=emotion.speaking_rate,  # emotion-aware
             pitch=emotion.pitch_shift,  # emotion-aware
             loudness=config.loudness,  # job-level loudness setting
+            stability=emotion.tts_stability,
         )
 
         log.debug(
@@ -532,6 +717,12 @@ class VaaniFlowPipeline:
             TTS_AUDIO_BYTES.labels(provider=primary.provider_name).observe(len(result.audio_bytes))
             cost_tracker.record_tts_call(primary.provider_name)
             return result.audio_bytes
+        except AuthenticationError as e:
+            PROVIDER_ERRORS.labels(
+                provider=primary.provider_name,
+                error_type=type(e).__name__,
+            ).inc()
+            raise
         except Exception as e:
             log.warning(
                 "tts_primary_failed_using_fallback",
@@ -545,6 +736,30 @@ class VaaniFlowPipeline:
             result = await fallback.synthesize_with_logging(request)
             TTS_AUDIO_BYTES.labels(provider=fallback.provider_name).observe(len(result.audio_bytes))
             return result.audio_bytes
+
+    async def close(self) -> None:
+        """Close all provider sessions, transcription provider, and cache cleanly."""
+        resources: list[tuple[str, Any]] = [
+            *(
+                (f"tts:{getattr(p, 'provider_name', k)}", p)
+                for k, p in self.tts_providers.items()
+            ),
+            *(
+                (f"translation:{getattr(p, 'provider_name', k)}", p)
+                for k, p in self.translation_providers.items()
+            ),
+            ("transcription", self.transcription_provider),
+            ("cache", self.cache),
+        ]
+        for name, resource in resources:
+            close_fn = getattr(resource, "close", None)
+            if callable(close_fn):
+                try:
+                    res = close_fn()
+                    if inspect.isawaitable(res):
+                        await res
+                except Exception as e:
+                    log.warning("pipeline_resource_close_failed", resource=name, error=str(e))
 
     @staticmethod
     async def _update_status(job: DubbingJob, status: JobStatus, progress: float):

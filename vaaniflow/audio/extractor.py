@@ -31,6 +31,18 @@ def _resolve_ffprobe() -> str | None:
     return shutil.which("ffprobe")
 
 
+def _allocate_temp_wav(output_dir: Path | None = None) -> Path:
+    """Allocate a closed temporary WAV path to avoid Windows file-lock conflicts."""
+    if output_dir is not None:
+        output_dir.mkdir(parents=True, exist_ok=True)
+    with tempfile.NamedTemporaryFile(
+        suffix=".wav",
+        dir=str(output_dir) if output_dir else None,
+        delete=False,
+    ) as tmp:
+        return Path(tmp.name)
+
+
 class AudioExtractor:
     """
     Extract audio from video/audio files.
@@ -43,7 +55,7 @@ class AudioExtractor:
         """Check ffmpeg availability dynamically (not cached at init)."""
         return _resolve_ffmpeg() is not None
 
-    async def extract(self, input_path: Path) -> Path:
+    async def extract(self, input_path: Path, output_dir: Path | None = None) -> Path:
         """
         Extract audio from a video/audio file.
 
@@ -54,6 +66,7 @@ class AudioExtractor:
 
         Args:
             input_path: Path to input video/audio file.
+            output_dir: Optional directory for extracted WAV output.
 
         Returns:
             Path to extracted WAV audio file (16kHz mono).
@@ -75,15 +88,15 @@ class AudioExtractor:
 
         # Strategy 1: Use ffmpeg if available (handles everything)
         if self._has_ffmpeg:
-            return await self._extract_with_ffmpeg(input_path)
+            return await self._extract_with_ffmpeg(input_path, output_dir=output_dir)
 
         # Strategy 2: WAV files — use pure Python wave module
         if suffix == ".wav":
-            return await self._passthrough_wav(input_path)
+            return await self._passthrough_wav(input_path, output_dir=output_dir)
 
         # Strategy 3: Non-WAV audio files — try pydub
         if suffix in {".mp3", ".ogg", ".flac", ".m4a", ".aac", ".webm"}:
-            return await self._extract_with_pydub(input_path)
+            return await self._extract_with_pydub(input_path, output_dir=output_dir)
 
         # Strategy 4: Video files absolutely need ffmpeg
         if suffix in {".mp4", ".mkv", ".avi", ".mov"}:
@@ -99,11 +112,13 @@ class AudioExtractor:
             f"Install ffmpeg for full format support."
         )
 
-    async def _extract_with_ffmpeg(self, input_path: Path) -> Path:
+    async def _extract_with_ffmpeg(
+        self, input_path: Path, output_dir: Path | None = None
+    ) -> Path:
         """Extract audio using ffmpeg subprocess (preferred method)."""
-        output_path = Path(tempfile.mktemp(suffix=".wav"))
+        output_path = _allocate_temp_wav(output_dir)
 
-        def _run_ffmpeg():
+        def _run_ffmpeg() -> Path:
             import subprocess
 
             ffmpeg_path = _resolve_ffmpeg()
@@ -158,24 +173,30 @@ class AudioExtractor:
             return output_path
 
         except AudioProcessingError:
+            output_path.unlink(missing_ok=True)
             raise
-        except FileNotFoundError:
-            raise AudioProcessingError("ffmpeg not found. Install: winget install ffmpeg")
+        except FileNotFoundError as e:
+            output_path.unlink(missing_ok=True)
+            raise AudioProcessingError("ffmpeg not found. Install: winget install ffmpeg") from e
         except Exception as e:
-            raise AudioProcessingError(f"Audio extraction failed ({type(e).__name__}): {e}")
+            output_path.unlink(missing_ok=True)
+            raise AudioProcessingError(f"Audio extraction failed ({type(e).__name__}): {e}") from e
 
-    async def _extract_with_pydub(self, input_path: Path) -> Path:
+    async def _extract_with_pydub(
+        self, input_path: Path, output_dir: Path | None = None
+    ) -> Path:
         """
         Extract audio using pydub (requires ffmpeg for MP3/OGG decoding).
         This provides better error messages than raw subprocess.
         """
 
-        def _convert():
+        def _convert() -> Path:
             try:
                 from pydub import AudioSegment as PydubSegment
-            except ImportError:
-                raise AudioProcessingError("pydub is not installed. Run: pip install pydub")
+            except ImportError as e:
+                raise AudioProcessingError("pydub is not installed. Run: pip install pydub") from e
 
+            output_path: Path | None = None
             try:
                 audio = PydubSegment.from_file(str(input_path))
 
@@ -184,7 +205,7 @@ class AudioExtractor:
                 audio = audio.set_channels(TARGET_CHANNELS)
                 audio = audio.set_sample_width(2)  # 16-bit
 
-                output_path = Path(tempfile.mktemp(suffix=".wav"))
+                output_path = _allocate_temp_wav(output_dir)
                 audio.export(str(output_path), format="wav")
 
                 if not output_path.exists() or output_path.stat().st_size == 0:
@@ -193,8 +214,12 @@ class AudioExtractor:
                 return output_path
 
             except AudioProcessingError:
+                if output_path is not None:
+                    output_path.unlink(missing_ok=True)
                 raise
             except Exception as e:
+                if output_path is not None:
+                    output_path.unlink(missing_ok=True)
                 error_str = str(e).lower()
                 if "ffmpeg" in error_str or "ffprobe" in error_str or "errno" in error_str:
                     raise AudioProcessingError(
@@ -202,8 +227,8 @@ class AudioExtractor:
                         f"Install ffmpeg: winget install ffmpeg  OR  "
                         f"choco install ffmpeg  OR  download from "
                         f"https://ffmpeg.org/download.html and add to PATH."
-                    )
-                raise AudioProcessingError(f"pydub conversion failed: {e}")
+                    ) from e
+                raise AudioProcessingError(f"pydub conversion failed: {e}") from e
 
         output_path = await asyncio.to_thread(_convert)
         log.info(
@@ -214,14 +239,17 @@ class AudioExtractor:
         )
         return output_path
 
-    async def _passthrough_wav(self, input_path: Path) -> Path:
+    async def _passthrough_wav(
+        self, input_path: Path, output_dir: Path | None = None
+    ) -> Path:
         """
         Handle WAV files without ffmpeg.
         Checks if already 16kHz mono — if so, just copies.
         Otherwise resamples with pure Python (basic quality).
         """
 
-        def _process_wav():
+        def _process_wav() -> Path:
+            output_path: Path | None = None
             try:
                 with wave.open(str(input_path), "rb") as wav_in:
                     framerate = wav_in.getframerate()
@@ -231,10 +259,10 @@ class AudioExtractor:
 
                 # If already correct format, just copy
                 if framerate == TARGET_SAMPLE_RATE and channels == TARGET_CHANNELS:
-                    output_path = Path(tempfile.mktemp(suffix=".wav"))
-                    import shutil
-
+                    output_path = _allocate_temp_wav(output_dir)
                     shutil.copy2(str(input_path), str(output_path))
+                    if not output_path.exists() or output_path.stat().st_size == 0:
+                        raise AudioProcessingError("WAV passthrough produced empty output")
                     return output_path
 
                 # Basic resampling: convert to target format
@@ -261,17 +289,23 @@ class AudioExtractor:
                     frames = struct.pack(f"<{len(resampled)}h", *resampled)
                     framerate = TARGET_SAMPLE_RATE
 
-                output_path = Path(tempfile.mktemp(suffix=".wav"))
+                output_path = _allocate_temp_wav(output_dir)
                 with wave.open(str(output_path), "wb") as wav_out:
                     wav_out.setnchannels(TARGET_CHANNELS)
                     wav_out.setsampwidth(2)  # 16-bit
                     wav_out.setframerate(TARGET_SAMPLE_RATE)
                     wav_out.writeframes(frames)
 
+                if not output_path.exists() or output_path.stat().st_size == 0:
+                    raise AudioProcessingError("WAV passthrough produced empty output")
                 return output_path
 
             except Exception as e:
-                raise AudioProcessingError(f"WAV processing failed: {e}")
+                if output_path is not None:
+                    output_path.unlink(missing_ok=True)
+                if isinstance(e, AudioProcessingError):
+                    raise
+                raise AudioProcessingError(f"WAV processing failed: {e}") from e
 
         output_path = await asyncio.to_thread(_process_wav)
         log.info(
