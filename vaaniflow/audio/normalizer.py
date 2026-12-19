@@ -55,6 +55,9 @@ class AudioNormalizer:
         try:
             cmd = [
                 ffmpeg_path,
+                "-nostdin",
+                "-protocol_whitelist",
+                "file,pipe",
                 "-i",
                 str(input_path),
                 "-af",
@@ -118,6 +121,9 @@ class AudioNormalizer:
         try:
             cmd = [
                 ffmpeg_path,
+                "-nostdin",
+                "-protocol_whitelist",
+                "file,pipe",
                 "-i",
                 str(input_path),
                 "-ar",

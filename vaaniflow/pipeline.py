@@ -35,7 +35,12 @@ from vaaniflow.cost import cost_tracker
 # Phase 2 imports
 from vaaniflow.emotion.detector import EmotionResult
 from vaaniflow.emotion.neural_detector import NeuralEmotionPreserver
-from vaaniflow.exceptions import AuthenticationError, PipelineError, TTSError
+from vaaniflow.exceptions import (
+    AuthenticationError,
+    PipelineError,
+    TTSError,
+    sanitize_user_error,
+)
 from vaaniflow.lipsync import LipSyncExporter
 from vaaniflow.metrics import (
     ACTIVE_JOBS,
@@ -76,6 +81,7 @@ from vaaniflow.quality.back_translation import BackTranslationQualityScorer
 from vaaniflow.segmentation.boundary_optimizer import SmartSegmentBoundaryOptimizer
 from vaaniflow.subtitles import SubtitleGenerator
 from vaaniflow.utils.audio_io import read_audio_async, write_audio_async
+from vaaniflow.utils.logging import redact_sensitive_text
 
 log = structlog.get_logger(__name__)
 
@@ -218,7 +224,9 @@ class VaaniFlowPipeline:
             # Stage 4: Translate (batch + back-translation)
             await self._update_status(job, JobStatus.TRANSLATING, 35.0)
             with PIPELINE_STAGE_DURATION.labels("translate").time():
-                translation = await self._translate(transcription, job.config)
+                translation = await self._translate(
+                    transcription, job.config, tenant_id=job.tenant_id
+                )
             log.info(
                 "translation_completed",
                 segments=len(translation.segments),
@@ -409,10 +417,10 @@ class VaaniFlowPipeline:
                 "pipeline_failed",
                 stage=failed_stage,
                 error_type=type(e).__name__,
-                error=str(e),
+                error=redact_sensitive_text(str(e)),
             )
             job.status = JobStatus.FAILED
-            job.error_message = str(e)
+            job.error_message = sanitize_user_error(e, stage=failed_stage)
             JOBS_TOTAL.labels("failed").inc()
             raise PipelineError(f"Pipeline failed at {failed_stage}: {e}") from e
         finally:
@@ -435,7 +443,10 @@ class VaaniFlowPipeline:
         return await provider.transcribe(audio_path, _lang_code(config.source_language))
 
     async def _translate(
-        self, transcription: TranscriptionResult, config: DubbingJobConfig
+        self,
+        transcription: TranscriptionResult,
+        config: DubbingJobConfig,
+        tenant_id: str = "local",
     ) -> TranslationResult:
         """
         Phase 2: Batch translation with cache + back-translation scoring.
@@ -451,7 +462,12 @@ class VaaniFlowPipeline:
 
         # Phase 1: Check cache for all segments
         for segment in transcription.segments:
-            cache_key = f"{effective_source}:{target_code}:{segment.original_text}"
+            cache_key = self.cache.build_key(
+                effective_source,
+                target_code,
+                segment.original_text,
+                tenant_id=tenant_id,
+            )
             cached = await self.cache.get(cache_key)
 
             if cached:
@@ -479,7 +495,7 @@ class VaaniFlowPipeline:
                 log.warning(
                     "translation_provider_failed_using_fallback",
                     primary=provider.provider_name,
-                    error=str(e),
+                    error=redact_sensitive_text(str(e)),
                 )
                 fallback_enum = (
                     TranslationProvider.SARVAM
@@ -551,7 +567,7 @@ class VaaniFlowPipeline:
                         log.warning(
                             "back_translation_retry_failed",
                             segment=segment.index,
-                            error=str(e),
+                            error=redact_sensitive_text(str(e)),
                         )
 
         resolved_source = (
@@ -571,6 +587,10 @@ class VaaniFlowPipeline:
     def _resolve_tts_providers(
         self, config: DubbingJobConfig
     ) -> tuple[BaseTTSProvider, BaseTTSProvider]:
+        if config.tts_provider == TTSProvider.GTTS and (
+            settings.strict_privacy_mode or not settings.allow_unauthenticated_consumer_fallback
+        ):
+            raise TTSError("gTTS provider is blocked by STRICT_PRIVACY_MODE")
         return (
             self.tts_providers[config.tts_provider],
             self.tts_providers[TTSProvider.GTTS],
@@ -724,15 +744,23 @@ class VaaniFlowPipeline:
             ).inc()
             raise
         except Exception as e:
-            log.warning(
-                "tts_primary_failed_using_fallback",
-                segment=segment.index,
-                error=str(e),
-            )
             PROVIDER_ERRORS.labels(
                 provider=primary.provider_name,
                 error_type=type(e).__name__,
             ).inc()
+            if settings.strict_privacy_mode or not settings.allow_unauthenticated_consumer_fallback:
+                log.warning(
+                    "tts_primary_failed_no_consumer_fallback",
+                    segment=segment.index,
+                    provider=primary.provider_name,
+                    error=redact_sensitive_text(str(e)),
+                )
+                raise
+            log.warning(
+                "tts_primary_failed_using_fallback",
+                segment=segment.index,
+                error=redact_sensitive_text(str(e)),
+            )
             result = await fallback.synthesize_with_logging(request)
             TTS_AUDIO_BYTES.labels(provider=fallback.provider_name).observe(len(result.audio_bytes))
             return result.audio_bytes

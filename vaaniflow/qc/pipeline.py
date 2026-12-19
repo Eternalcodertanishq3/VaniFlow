@@ -231,8 +231,11 @@ class QualityController:
             res = subprocess.run(
                 [
                     ffmpeg_path,
+                    "-nostdin",
                     "-v",
                     "error",
+                    "-protocol_whitelist",
+                    "file,pipe",
                     "-i",
                     "pipe:0",
                     "-f",

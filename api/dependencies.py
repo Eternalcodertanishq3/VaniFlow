@@ -1,8 +1,11 @@
 """
 FastAPI dependency injection.
-Provides pipeline, cache, and settings as injectable dependencies.
+Provides pipeline, cache, settings, and authenticated principal as injectable dependencies.
 """
 
+from fastapi import HTTPException, Request
+
+from api.middleware.auth_middleware import AuthPrincipal
 from vaaniflow.cache.redis_cache import TranslationCache
 from vaaniflow.config import Settings, settings
 from vaaniflow.pipeline import VaaniFlowPipeline
@@ -15,6 +18,14 @@ _cache: TranslationCache | None = None
 def get_settings() -> Settings:
     """Dependency: inject application settings."""
     return settings
+
+
+def get_current_principal(request: Request) -> AuthPrincipal:
+    """Dependency: return authenticated principal from request state."""
+    principal = getattr(request.state, "principal", None)
+    if not isinstance(principal, AuthPrincipal):
+        raise HTTPException(status_code=401, detail="Authentication required")
+    return principal
 
 
 def get_pipeline() -> VaaniFlowPipeline:

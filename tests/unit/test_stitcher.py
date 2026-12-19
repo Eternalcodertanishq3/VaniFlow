@@ -7,6 +7,7 @@ import shutil
 import struct
 import subprocess
 import wave
+from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -187,3 +188,48 @@ class TestAudioStitcher:
                 await stitcher.merge_video_and_audio(video_path, audio_path, "failjob")
 
         assert not expected_out.exists()
+
+    @pytest.mark.asyncio
+    async def test_ffmpeg_and_ffprobe_commands_enforce_nostdin_and_protocol_whitelist(self, tmp_path):
+        """Every -i in stitch() and merge_video_and_audio() is preceded by -protocol_whitelist file,pipe."""
+        stitcher = AudioStitcher(output_dir=tmp_path)
+        segments = [
+            AudioSegment(index=0, start_ms=0, end_ms=1000, duration_ms=1000, original_text="a", audio_bytes=b"RIFF\x00\x00\x00\x00WAVEfmt "),
+            AudioSegment(index=1, start_ms=1000, end_ms=2000, duration_ms=1000, original_text="b", audio_bytes=b"ID3\x04\x00\x00"),
+        ]
+        captured_cmds: list[list[str]] = []
+
+        def fake_run(cmd, **kwargs):
+            captured_cmds.append(cmd)
+            if "ffmpeg" in cmd[0]:
+                Path(cmd[-1]).write_bytes(b"RIFF\x00\x00\x00\x00WAVEfmt ")
+            res = MagicMock()
+            res.returncode = 0
+            res.stdout = b"1.0\n"
+            res.stderr = b""
+            return res
+
+        with patch("vaaniflow.audio.stitcher._resolve_ffmpeg", return_value="ffmpeg"), \
+             patch("vaaniflow.audio.stitcher._resolve_ffprobe", return_value="ffprobe"), \
+             patch("subprocess.run", side_effect=fake_run):
+            dubbed = await stitcher.stitch(segments, total_duration_ms=2000.0, job_id="wljob")
+            video_in = tmp_path / "orig.mp4"
+            video_in.write_bytes(b"mp4")
+            await stitcher.merge_video_and_audio(video_in, dubbed, "wljob")
+
+        probe_cmds = [c for c in captured_cmds if "ffprobe" in c[0]]
+        ffmpeg_cmds = [c for c in captured_cmds if "ffmpeg" in c[0]]
+        assert len(probe_cmds) == 2
+        assert len(ffmpeg_cmds) == 2
+
+        for pc in probe_cmds:
+            wl_idx = pc.index("-protocol_whitelist")
+            assert pc[wl_idx + 1] == "file,pipe"
+            assert wl_idx < len(pc) - 1
+
+        for fc in ffmpeg_cmds:
+            assert fc[1] == "-nostdin"
+            i_indices = [idx for idx, tok in enumerate(fc) if tok == "-i"]
+            assert len(i_indices) == 2
+            for idx in i_indices:
+                assert fc[idx - 2 : idx] == ["-protocol_whitelist", "file,pipe"]

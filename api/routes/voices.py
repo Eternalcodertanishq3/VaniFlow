@@ -4,8 +4,10 @@ Voices API endpoint — list available voices for TTS providers.
 
 from typing import Optional
 
-from fastapi import APIRouter, Query
+from fastapi import APIRouter, Depends, Query
 
+from api.dependencies import get_current_principal
+from api.middleware.auth_middleware import AuthPrincipal
 from vaaniflow.models import TTSProvider
 
 router = APIRouter()
@@ -97,6 +99,7 @@ VOICES_CATALOG = {
 async def list_voices(
     provider: Optional[TTSProvider] = Query(default=None),
     gender: Optional[str] = Query(default=None),
+    principal: AuthPrincipal = Depends(get_current_principal),
 ):
     """
     List available voices per provider.
@@ -105,7 +108,6 @@ async def list_voices(
     if provider:
         voices = VOICES_CATALOG.get(provider, [])
     else:
-        # Return dict grouped by provider
         result = {}
         for prov, prov_voices in VOICES_CATALOG.items():
             if gender:

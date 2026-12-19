@@ -8,21 +8,36 @@ services:
     ports:
       - "8000:8000"
     environment:
-      - ENVIRONMENT=development
-      - LOG_LEVEL=INFO
-      - REDIS_URL=redis://redis:6379
-      - ELEVENLABS_API_KEY=${ELEVENLABS_API_KEY}
-      - SARVAM_API_KEY=${SARVAM_API_KEY}
-      - GOOGLE_TRANSLATE_API_KEY=${GOOGLE_TRANSLATE_API_KEY}
+      - ENVIRONMENT=${ENVIRONMENT:-production}
+      - LOG_LEVEL=${LOG_LEVEL:-INFO}
+      - VAANIFLOW_API_KEY=${VAANIFLOW_API_KEY:?set VAANIFLOW_API_KEY}
+      - REDIS_URL=redis://vaaniflow:${REDIS_PASSWORD:?set REDIS_PASSWORD}@redis:6379
+      - ELEVENLABS_API_KEY=${ELEVENLABS_API_KEY:-}
+      - SARVAM_API_KEY=${SARVAM_API_KEY:-}
+      - GOOGLE_TRANSLATE_API_KEY=${GOOGLE_TRANSLATE_API_KEY:-}
+      - STRICT_PRIVACY_MODE=${STRICT_PRIVACY_MODE:-true}
+      - CORS_ORIGINS=${CORS_ORIGINS:-http://localhost:8000,http://127.0.0.1:8000}
+      - ALLOWED_HOSTS=${ALLOWED_HOSTS:-localhost,127.0.0.1}
     depends_on:
-      - redis
+      redis:
+        condition: service_healthy
     volumes:
       - ../outputs:/app/outputs
 
   redis:
     image: redis:7-alpine
-    ports:
-      - "6379:6379"
+    environment:
+      - REDIS_PASSWORD=${REDIS_PASSWORD:?set REDIS_PASSWORD}
+    command:
+      - sh
+      - -c
+      - |
+        printf 'user default off\nuser vaaniflow on >%s ~vaaniflow:* +@all -@dangerous -FLUSHALL -FLUSHDB -CONFIG\n' "$$REDIS_PASSWORD" > /tmp/users.acl && exec redis-server --aclfile /tmp/users.acl --appendonly yes
+    healthcheck:
+      test: ["CMD-SHELL", "redis-cli --user vaaniflow --pass \"$$REDIS_PASSWORD\" ping | grep -q PONG"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
     volumes:
       - redis_data:/data
 

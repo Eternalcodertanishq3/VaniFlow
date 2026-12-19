@@ -20,6 +20,7 @@ from vaaniflow.exceptions import (
 )
 from vaaniflow.models import SupportedLanguage
 from vaaniflow.providers.translation.base import BaseTranslationProvider
+from vaaniflow.utils.logging import redact_sensitive_text
 from vaaniflow.utils.retry import no_retry_on_auth_error, retry_on_rate_limit, retry_on_server_error
 
 log = structlog.get_logger(__name__)
@@ -89,20 +90,25 @@ class GoogleTranslationProvider(BaseTranslationProvider):
             return text
 
         if not self.api_key:
+            if settings.strict_privacy_mode or not settings.allow_unauthenticated_consumer_fallback:
+                raise AuthenticationError(
+                    self.provider_name,
+                    "Google Translate API key missing and consumer gtx fallback disabled by STRICT_PRIVACY_MODE",
+                )
             log.info("google_translate_using_free_endpoint", text_length=len(text))
             return await self._translate_free_gtx(text, source, target)
 
-        params: dict[str, Any] = {
-            "key": self.api_key,
+        payload: dict[str, Any] = {
             "q": text,
             "source": source,
             "target": target,
             "format": "text",
         }
+        headers = {"X-Goog-Api-Key": self.api_key}
 
         session = await self._get_session()
         try:
-            async with session.post(GOOGLE_TRANSLATE_URL, params=params) as resp:
+            async with session.post(GOOGLE_TRANSLATE_URL, json=payload, headers=headers) as resp:
                 if resp.status == 429:
                     raise RateLimitError(self.provider_name, "Rate limited")
                 if resp.status in (401, 403):
@@ -135,6 +141,7 @@ class GoogleTranslationProvider(BaseTranslationProvider):
                 f"Request timed out after {settings.provider_timeout_seconds}s",
             )
 
+    @no_retry_on_auth_error
     @retry_on_rate_limit(max_attempts=3)
     @retry_on_server_error(max_attempts=2)
     async def translate_batch(
@@ -165,21 +172,26 @@ class GoogleTranslationProvider(BaseTranslationProvider):
             return texts
 
         if not self.api_key:
+            if settings.strict_privacy_mode or not settings.allow_unauthenticated_consumer_fallback:
+                raise AuthenticationError(
+                    self.provider_name,
+                    "Google Translate API key missing and consumer gtx fallback disabled by STRICT_PRIVACY_MODE",
+                )
             log.info("google_translate_batch_using_free_endpoint", count=len(texts))
             tasks = [self._translate_free_gtx(text, source, target) for text in texts]
             return await asyncio.gather(*tasks)
 
-        params: dict[str, Any] = {
-            "key": self.api_key,
+        payload: dict[str, Any] = {
+            "q": texts,
             "target": target,
             "source": source,
             "format": "text",
         }
+        headers = {"X-Goog-Api-Key": self.api_key}
 
         session = await self._get_session()
         try:
-            params["q"] = texts
-            async with session.post(GOOGLE_TRANSLATE_URL, params=params) as resp:
+            async with session.post(GOOGLE_TRANSLATE_URL, json=payload, headers=headers) as resp:
                 if resp.status == 429:
                     raise RateLimitError(self.provider_name, "Rate limited")
                 if resp.status in (401, 403):
@@ -202,6 +214,11 @@ class GoogleTranslationProvider(BaseTranslationProvider):
 
     async def _translate_free_gtx(self, text: str, source: str, target: str) -> str:
         """Free Google Translate endpoint — zero API keys required."""
+        if settings.strict_privacy_mode or not settings.allow_unauthenticated_consumer_fallback:
+            raise AuthenticationError(
+                self.provider_name,
+                "Consumer gtx endpoint is blocked by STRICT_PRIVACY_MODE",
+            )
         url = "https://translate.googleapis.com/translate_a/single"
         params: dict[str, Any] = {
             "client": "gtx",
@@ -218,7 +235,7 @@ class GoogleTranslationProvider(BaseTranslationProvider):
                 translated_text = "".join(item[0] for item in data[0] if item and item[0])
                 return translated_text or text
         except Exception as e:
-            log.warning("free_google_translate_failed", error=str(e))
+            log.warning("free_google_translate_failed", error=redact_sensitive_text(str(e)))
             raise TranslationError(f"Free Google translation failed: {e}") from e
 
     async def health_check(self) -> bool:

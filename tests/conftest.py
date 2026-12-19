@@ -1,19 +1,36 @@
 """
 Pytest fixtures. All external providers must be mocked in tests.
-Sarvam JD: "Experience writing tests and mocking external services"
 """
+
 from unittest.mock import AsyncMock, patch
 
 import pytest
 from fastapi.testclient import TestClient
 
 from api.main import app
+from api.middleware.auth_middleware import reset_ephemeral_dev_key
+from api.middleware.rate_limit import auth_failure_limiter, job_submission_limiter
+from vaaniflow.config import settings
 from vaaniflow.models import (
     AudioSegment,
     TranscriptionProvider,
     TranscriptionResult,
 )
 from vaaniflow.providers.tts.base import TTSSynthesisResponse
+from vaaniflow.utils.logging import setup_logging
+
+
+@pytest.fixture(autouse=True)
+def _reset_security_state(monkeypatch):
+    """Ensure deterministic auth, rate-limit, and logging state per test."""
+    setup_logging(settings.log_level)
+    job_submission_limiter.reset()
+    auth_failure_limiter.reset()
+    reset_ephemeral_dev_key()
+    yield
+    job_submission_limiter.reset()
+    auth_failure_limiter.reset()
+    reset_ephemeral_dev_key()
 
 
 @pytest.fixture
@@ -81,9 +98,17 @@ def mock_redis_cache():
 
 
 @pytest.fixture
-def api_client():
-    """TestClient fixture for FastAPI endpoints."""
-    return TestClient(app)
+def api_client(monkeypatch):
+    """Authenticated TestClient fixture for FastAPI endpoints on trusted localhost."""
+    test_key = "test-suite-api-key"
+    monkeypatch.setattr(settings, "environment", "development")
+    monkeypatch.setattr(settings, "api_key", test_key)
+    monkeypatch.setattr(settings, "api_keys", "")
+    return TestClient(
+        app,
+        base_url="http://localhost",
+        headers={"X-API-Key": test_key},
+    )
 
 
 @pytest.fixture
@@ -221,5 +246,7 @@ def mock_job_repo():
         mock.save = AsyncMock(return_value=True)
         mock.get = AsyncMock(return_value=None)
         mock.list_all = AsyncMock(return_value=[])
+        mock.list_by_owner = AsyncMock(return_value=[])
+        mock.count_active_jobs = AsyncMock(return_value=0)
         mock.delete = AsyncMock(return_value=True)
         yield mock

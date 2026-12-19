@@ -2,10 +2,12 @@
 Unit tests for providers.
 Tests language support, response parsing, and error mapping.
 """
-from unittest.mock import AsyncMock, MagicMock, create_autospec
+from unittest.mock import AsyncMock, MagicMock, create_autospec, patch
 
 import pytest
 
+from vaaniflow.config import settings
+from vaaniflow.exceptions import AuthenticationError, TTSError
 from vaaniflow.providers.transcription.assembly_provider import AssemblyAIProvider
 from vaaniflow.providers.transcription.whisper_provider import WhisperProvider
 from vaaniflow.providers.translation.google_provider import GoogleTranslationProvider
@@ -32,6 +34,32 @@ class TestGTTSProvider:
     def test_provider_name(self):
         provider = GTTSProvider()
         assert provider.provider_name == "gtts"
+
+    @pytest.mark.asyncio
+    async def test_synthesize_blocked_by_strict_privacy_mode(self, monkeypatch):
+        """Default STRICT_PRIVACY_MODE=True blocks gTTS before any executor/network call."""
+        monkeypatch.setattr(settings, "strict_privacy_mode", True)
+        monkeypatch.setattr(settings, "allow_unauthenticated_consumer_fallback", False)
+        provider = GTTSProvider()
+        req = TTSSynthesisRequest(text="Hello", language="en")
+
+        with patch.object(provider, "_synthesize_sync") as mock_sync:
+            with pytest.raises(TTSError, match="STRICT_PRIVACY_MODE"):
+                await provider.synthesize(req)
+        mock_sync.assert_not_called()
+
+    @pytest.mark.asyncio
+    async def test_synthesize_blocked_without_explicit_consumer_opt_in(self, monkeypatch):
+        """Even with strict_privacy_mode=False, allow_unauthenticated_consumer_fallback=False blocks gTTS."""
+        monkeypatch.setattr(settings, "strict_privacy_mode", False)
+        monkeypatch.setattr(settings, "allow_unauthenticated_consumer_fallback", False)
+        provider = GTTSProvider()
+        req = TTSSynthesisRequest(text="Hello", language="en")
+
+        with patch.object(provider, "_synthesize_sync") as mock_sync:
+            with pytest.raises(TTSError, match="STRICT_PRIVACY_MODE"):
+                await provider.synthesize(req)
+        mock_sync.assert_not_called()
 
 
 class TestElevenLabsProvider:
@@ -68,6 +96,21 @@ class TestElevenLabsProvider:
 
         _, kwargs = mock_session.post.call_args
         assert kwargs["json"]["voice_settings"]["stability"] == 0.4
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        "bad_voice_id",
+        ["../etc", "voice/1", "voice?key=1", "voice with space", "a" * 65],
+    )
+    async def test_invalid_voice_id_rejected_before_http_call(self, bad_voice_id):
+        """Invalid voice_id fails regex validation before formatting URL or opening HTTP session."""
+        provider = ElevenLabsProvider()
+        provider._get_session = AsyncMock()
+        req = TTSSynthesisRequest(text="Hello", language="en", voice_id=bad_voice_id)
+
+        with pytest.raises(TTSError, match="Invalid voice_id format"):
+            await provider.synthesize(req)
+        provider._get_session.assert_not_called()
 
 
 class TestSarvamTTSProvider:
@@ -175,6 +218,11 @@ class TestGoogleTranslationProvider:
             speaker_gender="Female",
             translation_mode="informal",
         )
+        single_call_args, single_call_kwargs = mock_session.post.call_args
+        assert single_call_kwargs["headers"]["X-Goog-Api-Key"] == "test-key"
+        assert "key" not in single_call_kwargs.get("params", {})
+        assert "key=" not in single_call_args[0]
+
         batch = await provider.translate_batch(
             ["Hello"],
             "en",
@@ -182,8 +230,43 @@ class TestGoogleTranslationProvider:
             speaker_gender="Female",
             translation_mode="informal",
         )
+        batch_call_args, batch_call_kwargs = mock_session.post.call_args
+        assert batch_call_kwargs["headers"]["X-Goog-Api-Key"] == "test-key"
+        assert "key" not in batch_call_kwargs.get("params", {})
+        assert "key=" not in batch_call_args[0]
         assert single == "नमस्ते"
         assert batch == ["नमस्ते"]
+
+    @pytest.mark.asyncio
+    async def test_missing_api_key_blocked_by_strict_privacy_mode(self, monkeypatch):
+        """Default STRICT_PRIVACY_MODE=True blocks consumer gtx endpoint across all Google entrypoints."""
+        monkeypatch.setattr(settings, "strict_privacy_mode", True)
+        monkeypatch.setattr(settings, "allow_unauthenticated_consumer_fallback", False)
+        provider = GoogleTranslationProvider()
+        provider.api_key = ""
+        provider._get_session = AsyncMock()
+
+        with pytest.raises(AuthenticationError, match="STRICT_PRIVACY_MODE"):
+            await provider.translate("Hello", "en", "hi")
+        with pytest.raises(AuthenticationError, match="STRICT_PRIVACY_MODE"):
+            await provider.translate_batch(["Hello"], "en", "hi")
+        with pytest.raises(AuthenticationError, match="STRICT_PRIVACY_MODE"):
+            await provider._translate_free_gtx("Hello", "en", "hi")
+
+        provider._get_session.assert_not_called()
+
+    @pytest.mark.asyncio
+    async def test_missing_api_key_blocked_without_consumer_opt_in(self, monkeypatch):
+        """allow_unauthenticated_consumer_fallback=False blocks gtx even when strict_privacy_mode=False."""
+        monkeypatch.setattr(settings, "strict_privacy_mode", False)
+        monkeypatch.setattr(settings, "allow_unauthenticated_consumer_fallback", False)
+        provider = GoogleTranslationProvider()
+        provider.api_key = ""
+        provider._get_session = AsyncMock()
+
+        with pytest.raises(AuthenticationError, match="STRICT_PRIVACY_MODE"):
+            await provider.translate("Hello", "en", "hi")
+        provider._get_session.assert_not_called()
 
 
 class TestSarvamTranslationProvider:

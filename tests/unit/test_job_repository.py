@@ -178,3 +178,88 @@ async def test_repository_close_resets_redis_client():
     repo._redis = failing_client
     await repo.close()
     assert repo._redis is None
+
+
+@pytest.mark.asyncio
+async def test_list_by_owner_filters_by_owner_and_tenant(repo):
+    """list_by_owner returns only jobs matching both owner_id and tenant_id."""
+    j1 = DubbingJob(
+        owner_id="alice",
+        tenant_id="acme",
+        config=DubbingJobConfig(target_language=SupportedLanguage.HINDI),
+    )
+    j2 = DubbingJob(
+        owner_id="bob",
+        tenant_id="acme",
+        config=DubbingJobConfig(target_language=SupportedLanguage.TAMIL),
+    )
+    j3 = DubbingJob(
+        owner_id="alice",
+        tenant_id="other",
+        config=DubbingJobConfig(target_language=SupportedLanguage.BENGALI),
+    )
+    for j in (j1, j2, j3):
+        await repo.save(j)
+
+    alice_acme = await repo.list_by_owner("alice", "acme")
+    assert [j.job_id for j in alice_acme] == [j1.job_id]
+
+    bob_acme = await repo.list_by_owner("bob", "acme")
+    assert [j.job_id for j in bob_acme] == [j2.job_id]
+
+
+@pytest.mark.asyncio
+async def test_count_active_jobs_counts_only_inflight_statuses(repo):
+    """count_active_jobs counts only active statuses globally or per tenant."""
+    statuses_t1 = [
+        JobStatus.PENDING,
+        JobStatus.TRANSCRIBING,
+        JobStatus.TRANSLATING,
+        JobStatus.COMPLETED,
+        JobStatus.FAILED,
+    ]
+    for st in statuses_t1:
+        await repo.save(
+            DubbingJob(
+                tenant_id="t1",
+                status=st,
+                config=DubbingJobConfig(target_language=SupportedLanguage.HINDI),
+            )
+        )
+    for st in (JobStatus.SYNTHESIZING, JobStatus.STITCHING):
+        await repo.save(
+            DubbingJob(
+                tenant_id="t2",
+                status=st,
+                config=DubbingJobConfig(target_language=SupportedLanguage.HINDI),
+            )
+        )
+
+    assert await repo.count_active_jobs() == 5
+    assert await repo.count_active_jobs(tenant_id="t1") == 3
+    assert await repo.count_active_jobs(tenant_id="t2") == 2
+    assert await repo.count_active_jobs(tenant_id="t3") == 0
+
+
+@pytest.mark.asyncio
+async def test_repo_redis_tls_kwargs_and_error_redaction(monkeypatch):
+    """DubbingJobRepository forwards rediss:// TLS kwargs and redacts Redis URLs/errors."""
+    monkeypatch.setattr(settings, "redis_url", "rediss://:repo_secret_pw@redis.local:6380")
+    monkeypatch.setattr(settings, "redis_ssl_ca_certs", "/ca/bundle.pem")
+    repo = DubbingJobRepository()
+
+    mock_client = MagicMock()
+    mock_client.ping = AsyncMock(
+        side_effect=ConnectionError("error on rediss://:repo_secret_pw@redis.local:6380")
+    )
+    mock_client.close = AsyncMock()
+
+    with patch("redis.asyncio.from_url", return_value=mock_client) as mock_from_url, \
+         patch("vaaniflow.repository.job_repository.log.warning") as mock_warn:
+        client = await repo._get_redis()
+
+    assert client is None
+    assert mock_from_url.call_args.kwargs["ssl_ca_certs"] == "/ca/bundle.pem"
+    warn_kwargs = mock_warn.call_args.kwargs
+    assert "repo_secret_pw" not in warn_kwargs["url"]
+    assert "repo_secret_pw" not in warn_kwargs["error"]

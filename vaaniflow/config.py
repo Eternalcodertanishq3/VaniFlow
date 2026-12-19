@@ -3,6 +3,8 @@ Application configuration using Pydantic Settings.
 Loads from environment variables / .env file.
 """
 
+from typing import Any
+
 from pydantic import Field
 from pydantic_settings import BaseSettings
 
@@ -72,9 +74,33 @@ class Settings(BaseSettings):
     )
     subtitle_generation_enabled: bool = Field(default=True, alias="SUBTITLE_GENERATION_ENABLED")
 
-    # API Security
+    # API Security & Auth
     api_key: str = Field(default="", alias="VAANIFLOW_API_KEY")
-    cors_origins: str = Field(default="*", alias="CORS_ORIGINS")
+    api_keys: str = Field(default="", alias="VAANIFLOW_API_KEYS")
+    oidc_issuer: str = Field(default="", alias="OIDC_ISSUER")
+    oidc_audience: str = Field(default="", alias="OIDC_AUDIENCE")
+    cors_origins: str = Field(
+        default="http://localhost:8000,http://127.0.0.1:8000",
+        alias="CORS_ORIGINS",
+    )
+    allowed_hosts: str = Field(default="localhost,127.0.0.1", alias="ALLOWED_HOSTS")
+    metrics_scrape_token: str = Field(default="", alias="METRICS_SCRAPE_TOKEN")
+
+    # Cache & Redis Security
+    cache_key_pepper: str = Field(default="", alias="CACHE_KEY_PEPPER")
+    redis_ssl_ca_certs: str = Field(default="", alias="REDIS_SSL_CA_CERTS")
+
+    # Privacy & Rate Limiting
+    strict_privacy_mode: bool = Field(default=True, alias="STRICT_PRIVACY_MODE")
+    allow_unauthenticated_consumer_fallback: bool = Field(
+        default=False, alias="ALLOW_UNAUTHENTICATED_CONSUMER_FALLBACK"
+    )
+    rate_limit_jobs_per_minute: int = Field(default=20, alias="RATE_LIMIT_JOBS_PER_MINUTE")
+    rate_limit_auth_failures_per_minute: int = Field(
+        default=20, alias="RATE_LIMIT_AUTH_FAILURES_PER_MINUTE"
+    )
+    max_concurrent_jobs_per_tenant: int = Field(default=5, alias="MAX_CONCURRENT_JOBS_PER_TENANT")
+    max_concurrent_jobs_global: int = Field(default=10, alias="MAX_CONCURRENT_JOBS_GLOBAL")
 
     # Upload limits
     max_upload_size_mb: int = Field(default=100, alias="MAX_UPLOAD_SIZE_MB")
@@ -98,3 +124,10 @@ class Settings(BaseSettings):
 
 # Singleton settings instance
 settings = Settings()
+
+
+def build_redis_kwargs(url: str) -> dict[str, Any]:
+    """Return TLS keyword arguments for rediss:// URLs when configured."""
+    if url.lower().startswith("rediss://") and settings.redis_ssl_ca_certs.strip():
+        return {"ssl_ca_certs": settings.redis_ssl_ca_certs.strip()}
+    return {}

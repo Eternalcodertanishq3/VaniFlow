@@ -3,12 +3,15 @@ All data models using Pydantic v2.
 Sarvam wants typed Python — every input/output/config must be typed.
 """
 
+import re
 import uuid
 from datetime import datetime, timezone
 from enum import StrEnum
 from typing import Literal, Optional
 
 from pydantic import BaseModel, Field, field_validator
+
+VOICE_ID_PATTERN = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
 
 
 class SupportedLanguage(StrEnum):
@@ -78,6 +81,15 @@ class DubbingJobConfig(BaseModel):
     max_retries: int = Field(default=3, ge=1, le=5)
     timeout_seconds: int = Field(default=30, ge=5, le=120)
 
+    @field_validator("voice_id")
+    @classmethod
+    def validate_voice_id(cls, v: Optional[str]) -> Optional[str]:
+        if v is None or v == "":
+            return None
+        if not VOICE_ID_PATTERN.fullmatch(v):
+            raise ValueError("voice_id must match ^[A-Za-z0-9_-]{1,64}$")
+        return v
+
     @field_validator("target_language")
     @classmethod
     def source_and_target_must_differ(cls, v, info):
@@ -135,6 +147,8 @@ class DubbingJob(BaseModel):
     """Full dubbing job state — stored in Redis."""
 
     job_id: str = Field(default_factory=lambda: str(uuid.uuid4()))
+    owner_id: str = Field(default="local_admin")
+    tenant_id: str = Field(default="local")
     status: JobStatus = JobStatus.PENDING
     config: DubbingJobConfig
     created_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
@@ -161,6 +175,15 @@ class DubbingJobRequest(BaseModel):
     preserve_ambient: bool = Field(
         default=True, description="Preserve background music/ambient audio"
     )
+
+    @field_validator("voice_id")
+    @classmethod
+    def validate_voice_id(cls, v: Optional[str]) -> Optional[str]:
+        if v is None or v == "":
+            return None
+        if not VOICE_ID_PATTERN.fullmatch(v):
+            raise ValueError("voice_id must match ^[A-Za-z0-9_-]{1,64}$")
+        return v
 
     def to_config(self) -> DubbingJobConfig:
         """Convert API request to internal job config."""

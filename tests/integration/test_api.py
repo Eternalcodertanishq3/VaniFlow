@@ -1,30 +1,76 @@
 """
-Integration tests for the FastAPI API.
-Tests endpoints with mocked pipeline.
+Integration tests for the FastAPI API: job lifecycle, BOLA ownership,
+UUIDv4 validation, path containment, privacy mode, and error sanitization.
 """
+
+import io
+import struct
+from pathlib import Path
 from unittest.mock import AsyncMock, patch
+
+from fastapi.testclient import TestClient
+
+from api.main import app
+from api.routes.jobs import job_repo, run_pipeline_task
+from vaaniflow.config import settings
+from vaaniflow.models import DubbingJob, DubbingJobConfig, JobStatus, SupportedLanguage
+
+
+def _make_valid_wav_bytes() -> bytes:
+    """Create minimal valid PCM WAV bytes with RIFF/WAVEfmt header."""
+    pcm_data = b"\x00\x00" * 400
+    data_size = len(pcm_data)
+    fmt_chunk = struct.pack("<4sIHHIIHH", b"fmt ", 16, 1, 1, 16000, 32000, 2, 16)
+    data_chunk = struct.pack("<4sI", b"data", data_size) + pcm_data
+    riff_size = 4 + len(fmt_chunk) + len(data_chunk)
+    return struct.pack("<4sI4s", b"RIFF", riff_size, b"WAVE") + fmt_chunk + data_chunk
 
 
 def test_health_endpoint(api_client):
-    """Health endpoint should return 200 with status."""
-    response = api_client.get("/health/")
-    assert response.status_code == 200
-    data = response.json()
-    assert data["status"] == "healthy"
-    assert "version" in data
+    """Minimal public liveness endpoints return 200 with status ok."""
+    for path in ("/health", "/health/"):
+        response = api_client.get(path)
+        assert response.status_code == 200
+        assert response.json() == {"status": "ok"}
 
 
-def test_get_nonexistent_job(api_client):
-    """Getting a nonexistent job should return 404."""
-    response = api_client.get("/jobs/nonexistent-uuid")
-    assert response.status_code == 404
+def test_get_nonexistent_and_invalid_job_id(api_client):
+    """Non-UUID job_id returns 422; nonexistent valid UUIDv4 returns 404."""
+    invalid_resp = api_client.get("/jobs/nonexistent-uuid")
+    assert invalid_resp.status_code == 422
+
+    traversal_resp = api_client.get("/jobs/..%2F..%2F.env")
+    assert traversal_resp.status_code in (404, 422)
+
+    missing_uuid_resp = api_client.get("/jobs/00000000-0000-4000-8000-000000000000")
+    assert missing_uuid_resp.status_code == 404
 
 
 def test_create_job(api_client):
-    """Creating a job should return 202 with job_id."""
-    import io
+    """Creating a job with valid WAV and non-consumer provider returns 202 with job_id."""
+    fake_audio = io.BytesIO(_make_valid_wav_bytes())
 
-    fake_audio = io.BytesIO(b"fake_audio_content" * 100)
+    with patch("api.routes.jobs.run_pipeline_task", new_callable=AsyncMock):
+        response = api_client.post(
+            "/jobs/",
+            files={"file": ("test.wav", fake_audio, "audio/wav")},
+            data={
+                "target_language": "hi",
+                "source_language": "en",
+                "tts_provider": "sarvam",
+            },
+        )
+
+    assert response.status_code == 202
+    data = response.json()
+    assert "job_id" in data
+    assert data["status"] == "pending"
+    assert data["progress_pct"] == 0.0
+
+
+def test_create_job_blocks_gtts_in_strict_privacy_mode(api_client):
+    """POST /jobs/ with tts_provider=gtts is rejected when STRICT_PRIVACY_MODE=True."""
+    fake_audio = io.BytesIO(_make_valid_wav_bytes())
 
     with patch("api.routes.jobs.run_pipeline_task", new_callable=AsyncMock):
         response = api_client.post(
@@ -37,18 +83,48 @@ def test_create_job(api_client):
             },
         )
 
-    assert response.status_code == 202
-    data = response.json()
-    assert "job_id" in data
-    assert data["status"] == "pending"
-    assert data["progress_pct"] == 0.0
+    assert response.status_code == 400
+    assert "STRICT_PRIVACY_MODE" in response.json()["detail"]
+
+
+def test_create_job_rejects_invalid_voice_id_with_422(api_client, monkeypatch):
+    """Invalid voice_id fails FastAPI Form validation (422) before consuming rate-limit slots."""
+    from api.middleware.rate_limit import job_submission_limiter
+
+    monkeypatch.setattr(settings, "rate_limit_jobs_per_minute", 1)
+    job_submission_limiter.reset()
+    fake_audio = io.BytesIO(_make_valid_wav_bytes())
+
+    with patch("api.routes.jobs.run_pipeline_task", new_callable=AsyncMock):
+        bad_resp = api_client.post(
+            "/jobs/",
+            files={"file": ("test.wav", fake_audio, "audio/wav")},
+            data={
+                "target_language": "hi",
+                "source_language": "en",
+                "tts_provider": "elevenlabs",
+                "voice_id": "../etc/passwd",
+            },
+        )
+        assert bad_resp.status_code == 422
+
+        # Rate-limit slot was NOT consumed by the invalid voice_id request; empty string normalizes to None
+        ok_resp = api_client.post(
+            "/jobs/",
+            files={"file": ("test.wav", io.BytesIO(_make_valid_wav_bytes()), "audio/wav")},
+            data={
+                "target_language": "hi",
+                "source_language": "en",
+                "tts_provider": "sarvam",
+                "voice_id": "",
+            },
+        )
+        assert ok_resp.status_code == 202
 
 
 def test_create_and_get_job(api_client):
     """Create a job then retrieve its status."""
-    import io
-
-    fake_audio = io.BytesIO(b"fake_audio_content" * 100)
+    fake_audio = io.BytesIO(_make_valid_wav_bytes())
 
     with patch("api.routes.jobs.run_pipeline_task", new_callable=AsyncMock):
         create_response = api_client.post(
@@ -57,9 +133,11 @@ def test_create_and_get_job(api_client):
             data={
                 "target_language": "ta",
                 "source_language": "en",
+                "tts_provider": "sarvam",
             },
         )
 
+    assert create_response.status_code == 202
     job_id = create_response.json()["job_id"]
 
     get_response = api_client.get(f"/jobs/{job_id}")
@@ -71,9 +149,7 @@ def test_create_and_get_job(api_client):
 
 def test_download_before_completion(api_client):
     """Downloading before job completes should return 400."""
-    import io
-
-    fake_audio = io.BytesIO(b"fake_audio_content" * 100)
+    fake_audio = io.BytesIO(_make_valid_wav_bytes())
 
     with patch("api.routes.jobs.run_pipeline_task", new_callable=AsyncMock):
         create_response = api_client.post(
@@ -82,9 +158,11 @@ def test_download_before_completion(api_client):
             data={
                 "target_language": "bn",
                 "source_language": "en",
+                "tts_provider": "sarvam",
             },
         )
 
+    assert create_response.status_code == 202
     job_id = create_response.json()["job_id"]
 
     download_response = api_client.get(f"/jobs/{job_id}/download")
@@ -96,3 +174,137 @@ def test_list_jobs(api_client):
     response = api_client.get("/jobs/")
     assert response.status_code == 200
     assert isinstance(response.json(), list)
+
+
+def test_two_principal_bola_isolation(monkeypatch):
+    """User B cannot read, cancel, download, or list User A's jobs."""
+    monkeypatch.setattr(settings, "environment", "development")
+    monkeypatch.setattr(settings, "api_key", "")
+    monkeypatch.setattr(
+        settings,
+        "api_keys",
+        '{"alice@acme": "alice-key-123", "bob@beta": "bob-key-456"}',
+    )
+
+    alice_client = TestClient(
+        app,
+        base_url="http://localhost",
+        headers={"X-API-Key": "alice-key-123"},
+    )
+    bob_client = TestClient(
+        app,
+        base_url="http://localhost",
+        headers={"X-API-Key": "bob-key-456"},
+    )
+
+    fake_audio = io.BytesIO(_make_valid_wav_bytes())
+    with patch("api.routes.jobs.run_pipeline_task", new_callable=AsyncMock):
+        create_resp = alice_client.post(
+            "/jobs/",
+            files={"file": ("test.wav", fake_audio, "audio/wav")},
+            data={
+                "target_language": "hi",
+                "source_language": "en",
+                "tts_provider": "sarvam",
+            },
+        )
+    assert create_resp.status_code == 202
+    job_id = create_resp.json()["job_id"]
+
+    # Bob's job list must not include Alice's job
+    bob_list = bob_client.get("/jobs/")
+    assert bob_list.status_code == 200
+    assert all(j["job_id"] != job_id for j in bob_list.json())
+
+    # Cross-owner access attempts must return 403
+    assert bob_client.get(f"/jobs/{job_id}").status_code == 403
+    assert bob_client.delete(f"/jobs/{job_id}").status_code == 403
+    assert bob_client.get(f"/jobs/{job_id}/download").status_code == 403
+    assert bob_client.get(f"/jobs/{job_id}/subtitles/srt").status_code == 403
+
+    # Alice can still access her own job
+    assert alice_client.get(f"/jobs/{job_id}").status_code == 200
+
+
+async def test_download_path_containment_and_subtitles(api_client, tmp_path, monkeypatch):
+    """Paths escaping output_dir return 403; empty/missing paths return 404; valid paths return 200."""
+    out_dir = tmp_path / "outputs"
+    out_dir.mkdir()
+    outside_file = tmp_path / "secret.wav"
+    outside_file.write_bytes(_make_valid_wav_bytes())
+    inside_file = out_dir / "dubbed_ok.wav"
+    inside_file.write_bytes(_make_valid_wav_bytes())
+
+    monkeypatch.setattr(settings, "output_dir", str(out_dir))
+
+    # 1. Empty output_path -> 404 (not resolved to cwd)
+    job_empty = DubbingJob(
+        owner_id="local_admin",
+        tenant_id="local",
+        status=JobStatus.COMPLETED,
+        config=DubbingJobConfig(target_language=SupportedLanguage.HINDI),
+        output_path="",
+    )
+    await job_repo.save(job_empty)
+    assert api_client.get(f"/jobs/{job_empty.job_id}/download").status_code == 404
+
+    # 2. Path outside output_dir -> 403
+    job_outside = DubbingJob(
+        owner_id="local_admin",
+        tenant_id="local",
+        status=JobStatus.COMPLETED,
+        config=DubbingJobConfig(target_language=SupportedLanguage.HINDI),
+        output_path=str(outside_file),
+    )
+    await job_repo.save(job_outside)
+    assert api_client.get(f"/jobs/{job_outside.job_id}/download").status_code == 403
+
+    # 3. Valid path inside output_dir -> 200
+    job_valid = DubbingJob(
+        owner_id="local_admin",
+        tenant_id="local",
+        status=JobStatus.COMPLETED,
+        config=DubbingJobConfig(target_language=SupportedLanguage.HINDI),
+        output_path=str(inside_file),
+    )
+    await job_repo.save(job_valid)
+    ok_resp = api_client.get(f"/jobs/{job_valid.job_id}/download")
+    assert ok_resp.status_code == 200
+
+    # 4. Subtitles inside output_dir
+    srt_file = out_dir / f"{job_valid.job_id}.srt"
+    srt_file.write_text("1\n00:00:00,000 --> 00:00:01,000\nHello\n", encoding="utf-8")
+    assert api_client.get(f"/jobs/{job_valid.job_id}/subtitles/srt").status_code == 200
+    assert api_client.get(f"/jobs/{job_valid.job_id}/subtitles/vtt").status_code == 404
+    assert api_client.get(f"/jobs/{job_valid.job_id}/subtitles/ass").status_code == 400
+
+
+async def test_run_pipeline_task_sanitizes_error_message(tmp_path):
+    """Background failure stores sanitized user error without tracebacks, paths, or secrets."""
+    tmp_input = Path(tmp_path / "in.wav")
+    tmp_input.write_bytes(_make_valid_wav_bytes())
+
+    job = DubbingJob(
+        owner_id="local_admin",
+        tenant_id="local",
+        config=DubbingJobConfig(target_language=SupportedLanguage.HINDI),
+    )
+
+    with patch(
+        "api.routes.jobs.pipeline.run",
+        new=AsyncMock(
+            side_effect=RuntimeError(
+                "Traceback (most recent call last):\n"
+                r'  File "C:\Users\dev\secret.py", line 10'
+                "\nredis://:supersecret@redis:6379"
+            )
+        ),
+    ):
+        await run_pipeline_task(job, tmp_input)
+
+    assert job.status == JobStatus.FAILED
+    assert job.error_message is not None
+    assert "Traceback" not in job.error_message
+    assert "supersecret" not in job.error_message
+    assert "C:\\Users" not in job.error_message
+    assert not tmp_input.exists()

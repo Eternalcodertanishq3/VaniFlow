@@ -3,25 +3,34 @@ Redis-backed job repository.
 Replaces in-memory dict — jobs survive server restarts.
 """
 
-import re
 import time
 from collections import OrderedDict
 from typing import Any, Optional
 
 import structlog
 
-from vaaniflow.config import settings
-from vaaniflow.models import DubbingJob
+from vaaniflow.config import build_redis_kwargs, settings
+from vaaniflow.models import DubbingJob, JobStatus
+from vaaniflow.utils.logging import redact_sensitive_text
 
 log = structlog.get_logger(__name__)
 
 JOB_KEY_PREFIX = "vaaniflow:job:"
 JOB_TTL_SECONDS = 86400 * 7  # 7 days
+ACTIVE_JOB_STATUSES = frozenset(
+    {
+        JobStatus.PENDING,
+        JobStatus.TRANSCRIBING,
+        JobStatus.TRANSLATING,
+        JobStatus.SYNTHESIZING,
+        JobStatus.STITCHING,
+    }
+)
 
 
 def _redact_redis_url(url: str) -> str:
     """Mask user:password credentials in Redis URLs before logging."""
-    return re.sub(r"://([^:/@]*):([^/@]+)@", "://***:***@", url)
+    return redact_sensitive_text(url)
 
 
 class DubbingJobRepository:
@@ -63,7 +72,10 @@ class DubbingJobRepository:
             import redis.asyncio as aioredis
 
             client = aioredis.from_url(
-                settings.redis_url, decode_responses=True, socket_connect_timeout=1
+                settings.redis_url,
+                decode_responses=True,
+                socket_connect_timeout=1,
+                **build_redis_kwargs(settings.redis_url),
             )
             await client.ping()
             self._redis = client
@@ -76,7 +88,7 @@ class DubbingJobRepository:
             log.warning(
                 "job_repo_redis_unavailable",
                 url=_redact_redis_url(settings.redis_url),
-                error=str(e),
+                error=redact_sensitive_text(str(e)),
             )
             return None
 
@@ -88,7 +100,7 @@ class DubbingJobRepository:
                 await redis.set(key, job.model_dump_json(), ex=JOB_TTL_SECONDS)
                 return True
             except Exception as e:
-                log.warning("job_save_failed", job_id=job.job_id, error=str(e))
+                log.warning("job_save_failed", job_id=job.job_id, error=redact_sensitive_text(str(e)))
                 await self._close_client_safely(redis)
                 self._enter_fallback_cooldown()
 
@@ -107,7 +119,7 @@ class DubbingJobRepository:
                 if raw:
                     return DubbingJob.model_validate_json(raw)
             except Exception as e:
-                log.warning("job_get_failed", job_id=job_id, error=str(e))
+                log.warning("job_get_failed", job_id=job_id, error=redact_sensitive_text(str(e)))
                 await self._close_client_safely(redis)
                 self._enter_fallback_cooldown()
         return self._fallback.get(job_id)
@@ -122,10 +134,29 @@ class DubbingJobRepository:
                 values = await redis.mget(*keys)
                 return [DubbingJob.model_validate_json(v) for v in values if v is not None]
             except Exception as e:
-                log.warning("job_list_failed", error=str(e))
+                log.warning("job_list_failed", error=redact_sensitive_text(str(e)))
                 await self._close_client_safely(redis)
                 self._enter_fallback_cooldown()
         return list(self._fallback.values())
+
+    async def list_by_owner(self, owner_id: str, tenant_id: str) -> list[DubbingJob]:
+        """List jobs belonging to a specific owner and tenant."""
+        all_jobs = await self.list_all()
+        return [
+            job
+            for job in all_jobs
+            if job.owner_id == owner_id and job.tenant_id == tenant_id
+        ]
+
+    async def count_active_jobs(self, tenant_id: str | None = None) -> int:
+        """Count currently active (in-flight) jobs, optionally scoped to a tenant."""
+        all_jobs = await self.list_all()
+        return sum(
+            1
+            for job in all_jobs
+            if job.status in ACTIVE_JOB_STATUSES
+            and (tenant_id is None or job.tenant_id == tenant_id)
+        )
 
     async def delete(self, job_id: str) -> bool:
         redis = await self._get_redis()
@@ -133,7 +164,7 @@ class DubbingJobRepository:
             try:
                 await redis.delete(f"{JOB_KEY_PREFIX}{job_id}")
             except Exception as e:
-                log.warning("job_delete_failed", job_id=job_id, error=str(e))
+                log.warning("job_delete_failed", job_id=job_id, error=redact_sensitive_text(str(e)))
                 await self._close_client_safely(redis)
                 self._enter_fallback_cooldown()
         self._fallback.pop(job_id, None)
@@ -145,6 +176,6 @@ class DubbingJobRepository:
             try:
                 await self._redis.close()
             except Exception as e:
-                log.warning("job_repo_close_failed", error=str(e))
+                log.warning("job_repo_close_failed", error=redact_sensitive_text(str(e)))
             finally:
                 self._redis = None

@@ -32,6 +32,23 @@ def _format_vtt_timestamp(ms: float) -> str:
     return f"{hours:02d}:{minutes:02d}:{seconds:02d}.{millis:03d}"
 
 
+def escape_ffmpeg_filter_path(path: Path | str) -> str:
+    """
+    Escape a filesystem path for FFmpeg's libavfilter filtergraph syntax.
+    Normalizes backslashes to forward slashes first, then applies FFmpeg's
+    multi-level filtergraph escaping for :, ', ,, [, ], ;, =, and spaces so
+    that unquoted `subtitles=<escaped>` handles Windows drive colons and
+    special characters safely.
+    """
+    normalized = str(path).replace("\\", "/")
+    # Level 1 + 2 filtergraph escaping for ':' and '\'' (av_get_token + av_opt)
+    normalized = normalized.replace(":", "\\\\:")
+    normalized = normalized.replace("'", "\\\\\\'")
+    for ch in (",", "[", "]", ";", "=", " "):
+        normalized = normalized.replace(ch, f"\\{ch}")
+    return normalized
+
+
 class SubtitleGenerator:
     """Generates SRT and WebVTT subtitle files, and burns subtitles into video."""
 
@@ -95,21 +112,34 @@ class SubtitleGenerator:
         if not ffmpeg_path:
             raise AudioProcessingError("ffmpeg not found in PATH")
 
-        srt_escaped = str(srt_path).replace("\\", "/").replace(":", "\\:")
+        video_resolved = video_path.resolve()
+        srt_resolved = srt_path.resolve()
+        output_resolved = output_path.resolve()
+
+        srt_escaped = escape_ffmpeg_filter_path(srt_resolved.name)
         cmd = [
             ffmpeg_path,
+            "-nostdin",
             "-y",
+            "-protocol_whitelist",
+            "file,pipe",
             "-i",
-            str(video_path),
+            str(video_resolved),
             "-vf",
-            f"subtitles='{srt_escaped}'",
+            f"subtitles={srt_escaped}",
             "-c:a",
             "copy",
-            str(output_path),
+            str(output_resolved),
         ]
 
         def _run():
-            res = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=120)
+            res = subprocess.run(
+                cmd,
+                cwd=str(srt_resolved.parent),
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                timeout=120,
+            )
             if res.returncode != 0:
                 err = res.stderr.decode(errors="replace") if res.stderr else "Unknown error"
                 raise AudioProcessingError(f"Subtitle burn-in failed: {err[:500]}")

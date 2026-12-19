@@ -9,6 +9,7 @@ import io
 
 import structlog
 
+from vaaniflow.config import settings
 from vaaniflow.exceptions import TTSError
 from vaaniflow.providers.tts.base import BaseTTSProvider, TTSSynthesisRequest, TTSSynthesisResponse
 
@@ -46,6 +47,9 @@ class GTTSProvider(BaseTTSProvider):
         Synthesize speech using gTTS.
         Runs in executor to avoid blocking the event loop (gTTS is synchronous).
         """
+        if settings.strict_privacy_mode or not settings.allow_unauthenticated_consumer_fallback:
+            raise TTSError("gTTS consumer endpoint is blocked by STRICT_PRIVACY_MODE")
+
         try:
             loop = asyncio.get_event_loop()
             audio_bytes = await loop.run_in_executor(

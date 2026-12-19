@@ -230,9 +230,9 @@ class AudioStitcher:
                 filtergraph = ";".join(filter_parts)
 
                 # Construct FFmpeg command using full resolved executable path
-                cmd = [ffmpeg_path, "-y"]
+                cmd = [ffmpeg_path, "-nostdin", "-y"]
                 for inp in inputs:
-                    cmd.extend(["-i", inp])
+                    cmd.extend(["-protocol_whitelist", "file,pipe", "-i", inp])
 
                 cmd.extend(
                     [
@@ -296,9 +296,14 @@ class AudioStitcher:
         def _run_merge() -> Path:
             cmd = [
                 ffmpeg_path,
+                "-nostdin",
                 "-y",
+                "-protocol_whitelist",
+                "file,pipe",
                 "-i",
                 str(original_video_path),
+                "-protocol_whitelist",
+                "file,pipe",
                 "-i",
                 str(dubbed_audio_path),
                 "-map",
@@ -347,6 +352,8 @@ class AudioStitcher:
                 ffprobe_path,
                 "-v",
                 "error",
+                "-protocol_whitelist",
+                "file,pipe",
                 "-show_entries",
                 "format=duration",
                 "-of",

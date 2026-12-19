@@ -1,37 +1,37 @@
 """
-Health check endpoints — liveness, readiness, and dependency diagnostics.
+Health check endpoints — public minimal liveness and auth-gated readiness diagnostics.
 """
 
 import shutil
 from typing import Any
 
 import structlog
-from fastapi import APIRouter
+from fastapi import APIRouter, Depends
 
-from vaaniflow.config import settings
+from api.dependencies import get_current_principal
+from api.middleware.auth_middleware import AuthPrincipal
+from vaaniflow.config import build_redis_kwargs, settings
+from vaaniflow.utils.logging import redact_sensitive_text
 
 router = APIRouter()
 log = structlog.get_logger(__name__)
 
 
+@router.get("", include_in_schema=False)
 @router.get("/")
 async def health_check():
     """
-    Basic liveness probe.
-    Returns 200 if the service is running.
+    Basic public liveness probe.
+    Returns minimal status without leaking environment or dependency metadata.
     """
-    return {
-        "status": "healthy",
-        "version": "2.0.0",
-        "environment": settings.environment,
-    }
+    return {"status": "ok"}
 
 
 @router.get("/ready")
-async def readiness_check():
+async def readiness_check(principal: AuthPrincipal = Depends(get_current_principal)):
     """
-    Readiness probe — checks all dependencies.
-    Returns 200 always, but clearly marks what's available and what's missing.
+    Auth-gated readiness probe — checks all dependencies.
+    Returns 200 always when authorized, marking available and missing dependencies.
     """
     ffmpeg_ok = shutil.which("ffmpeg") is not None
     redis_ok = await _check_redis()
@@ -63,15 +63,12 @@ async def readiness_check():
         },
     }
 
-    # System is "ready" if core components work (whisper)
-    # ffmpeg and redis are optional (graceful degradation)
     all_critical_ready: bool = whisper_ok
 
     supported_formats = [".wav"]
     if ffmpeg_ok:
         supported_formats.extend([".mp3", ".mp4", ".ogg", ".flac", ".m4a", ".webm", ".mkv"])
     else:
-        # pydub might work for some formats even without ffmpeg
         supported_formats.extend([".mp3 (needs ffmpeg)", ".mp4 (needs ffmpeg)"])
 
     return {
@@ -107,12 +104,16 @@ async def _check_redis() -> bool:
     try:
         import redis.asyncio as aioredis
 
-        r = aioredis.from_url(settings.redis_url, socket_connect_timeout=1)
+        r = aioredis.from_url(
+            settings.redis_url,
+            socket_connect_timeout=1,
+            **build_redis_kwargs(settings.redis_url),
+        )
         await r.ping()
         await r.close()
         return True
     except Exception as e:
-        log.debug("redis_health_check_failed", error=str(e))
+        log.debug("redis_health_check_failed", error=redact_sensitive_text(str(e)))
         return False
 
 

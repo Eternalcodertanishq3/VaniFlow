@@ -1,7 +1,16 @@
+import shutil
+import subprocess
+from unittest.mock import MagicMock, patch
+
 import pytest
 
 from vaaniflow.models import AudioSegment
-from vaaniflow.subtitles.generator import SubtitleGenerator, _format_srt_timestamp, _format_vtt_timestamp
+from vaaniflow.subtitles.generator import (
+    SubtitleGenerator,
+    _format_srt_timestamp,
+    _format_vtt_timestamp,
+    escape_ffmpeg_filter_path,
+)
 
 
 @pytest.fixture
@@ -46,3 +55,81 @@ def test_use_original_text(segments, tmp_path):
     path = gen.generate_srt(segments, job_id="orig-test", use_translated=False)
     content = path.read_text(encoding="utf-8")
     assert "Hello world" in content
+
+
+def test_escape_ffmpeg_filter_path_escapes_all_metacharacters():
+    raw = r"C:\dir name\sub'test,[1];k=v.srt"
+    escaped = escape_ffmpeg_filter_path(raw)
+    assert escaped == r"C\\:/dir\ name/sub\\\'test\,\[1\]\;k\=v.srt"
+
+
+@pytest.mark.asyncio
+async def test_burn_subtitles_mocked_command_sanitization(tmp_path):
+    vid = tmp_path / "in.mp4"
+    srt = tmp_path / "sub'test,[1];a=b.srt"
+    out = tmp_path / "out.mp4"
+    vid.write_bytes(b"mp4")
+    srt.write_text("1\n00:00:00,000 --> 00:00:01,000\nhi\n", encoding="utf-8")
+
+    captured: dict = {}
+
+    def fake_run(cmd, **kwargs):
+        captured["cmd"] = cmd
+        captured["cwd"] = kwargs.get("cwd")
+        res = MagicMock()
+        res.returncode = 0
+        res.stderr = b""
+        return res
+
+    gen = SubtitleGenerator(enabled=True, output_dir=str(tmp_path))
+    with patch("shutil.which", return_value="ffmpeg"), \
+         patch("subprocess.run", side_effect=fake_run):
+        await gen.burn_subtitles(vid, srt, out)
+
+    cmd = captured["cmd"]
+    assert cmd[1] == "-nostdin"
+    i_idx = cmd.index("-i")
+    assert cmd[i_idx - 2 : i_idx] == ["-protocol_whitelist", "file,pipe"]
+    assert captured["cwd"] == str(srt.resolve().parent)
+    vf_arg = cmd[cmd.index("-vf") + 1]
+    assert vf_arg == r"subtitles=sub\\\'test\,\[1\]\;a\=b.srt"
+
+
+@pytest.mark.asyncio
+async def test_burn_subtitles_real_ffmpeg_with_special_characters(tmp_path):
+    """Real ffmpeg burn-in succeeds with quotes, commas, brackets, semicolons, and spaces in SRT filename."""
+    ffmpeg_bin = shutil.which("ffmpeg")
+    if not ffmpeg_bin:
+        pytest.skip("ffmpeg not available on PATH")
+
+    vid = tmp_path / "input.mp4"
+    srt = tmp_path / "sub'test,[1];name=1 .srt"
+    out = tmp_path / "burned.mp4"
+
+    subprocess.run(
+        [
+            ffmpeg_bin,
+            "-nostdin",
+            "-y",
+            "-f",
+            "lavfi",
+            "-i",
+            "color=c=black:s=160x120:d=1",
+            "-f",
+            "lavfi",
+            "-i",
+            "anullsrc=r=44100:cl=mono:d=1",
+            "-shortest",
+            str(vid),
+        ],
+        check=True,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        timeout=30,
+    )
+    srt.write_text("1\n00:00:00,000 --> 00:00:00,800\nHello world\n\n", encoding="utf-8")
+
+    gen = SubtitleGenerator(enabled=True, output_dir=str(tmp_path))
+    result = await gen.burn_subtitles(vid, srt, out)
+    assert result.exists()
+    assert result.stat().st_size > 0

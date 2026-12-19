@@ -2,7 +2,7 @@
 $Host.UI.RawUI.WindowTitle = "VaaniFlow Launcher"
 
 Write-Host "========================================================" -ForegroundColor Cyan
-Write-Host "              🎙️  Launching VaaniFlow  🎙️              " -ForegroundColor BrightGreen
+Write-Host "              VaaniFlow Local Launcher                  " -ForegroundColor Green
 Write-Host "========================================================" -ForegroundColor Cyan
 Write-Host ""
 
@@ -28,9 +28,18 @@ if ($LASTEXITCODE -ne 0) {
     python -m spacy download en_core_web_sm
 }
 
-# 5. Open browser
-Write-Host "[*] Starting server at http://localhost:8000/ui ..." -ForegroundColor Green
-Start-Process "http://localhost:8000/ui"
+# 5. Ensure VAANIFLOW_API_KEY is set for fail-closed local auth
+if ([string]::IsNullOrWhiteSpace($env:VAANIFLOW_API_KEY)) {
+    $env:VAANIFLOW_API_KEY = python -c "import secrets; print(secrets.token_urlsafe(32))"
+    Write-Host "[*] Generated ephemeral session VAANIFLOW_API_KEY: $env:VAANIFLOW_API_KEY" -ForegroundColor Yellow
+    Write-Host "[*] Paste this key into Advanced Controls > API Key in the Web UI or pass X-API-Key header." -ForegroundColor Yellow
+} else {
+    Write-Host "[*] Using configured VAANIFLOW_API_KEY from environment." -ForegroundColor Cyan
+}
 
-# 6. Run server
-python -m uvicorn api.main:app --reload --port 8000
+# 6. Open browser
+Write-Host "[*] Starting server at http://127.0.0.1:8000/ui ..." -ForegroundColor Green
+Start-Process "http://127.0.0.1:8000/ui"
+
+# 7. Run server (bound strictly to loopback)
+python -m uvicorn api.main:app --reload --host 127.0.0.1 --port 8000

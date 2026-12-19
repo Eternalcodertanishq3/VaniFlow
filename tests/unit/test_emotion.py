@@ -212,3 +212,32 @@ async def test_neural_preserver_emits_warning_on_rule_based_fallback(neural_pres
     assert isinstance(result, EmotionResult)
     warn_events = [call.args[0] for call in mock_warn.call_args_list if call.args]
     assert "neural_emotion_fallback_to_rule_based" in warn_events
+
+
+def test_decode_mono_16k_ffmpeg_enforces_nostdin_and_protocol_whitelist():
+    """_decode_mono_16k ffmpeg pipe invocation includes -nostdin and -protocol_whitelist file,pipe before -i."""
+    from unittest.mock import MagicMock
+
+    from vaaniflow.emotion.detector import _decode_mono_16k
+
+    captured: list[list[str]] = []
+
+    def fake_run(cmd, **kwargs):
+        captured.append(cmd)
+        res = MagicMock()
+        res.returncode = 0
+        res.stdout = b"\x00\x01" * 100
+        res.stderr = b""
+        return res
+
+    with patch("vaaniflow.emotion.detector.shutil.which", return_value="ffmpeg"), \
+         patch("vaaniflow.emotion.detector.subprocess.run", side_effect=fake_run):
+        decoded = _decode_mono_16k(b"ID3\x04\x00" + b"\x00" * 64, use_librosa=False)
+
+    assert decoded is not None
+    assert len(captured) == 1
+    cmd = captured[0]
+    assert cmd[1] == "-nostdin"
+    i_idx = cmd.index("-i")
+    assert cmd[i_idx - 2 : i_idx] == ["-protocol_whitelist", "file,pipe"]
+    assert cmd[i_idx + 1] == "pipe:0"

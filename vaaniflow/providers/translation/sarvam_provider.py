@@ -20,6 +20,7 @@ from vaaniflow.exceptions import (
 )
 from vaaniflow.models import SupportedLanguage
 from vaaniflow.providers.translation.base import BaseTranslationProvider
+from vaaniflow.utils.logging import redact_sensitive_text
 from vaaniflow.utils.retry import no_retry_on_auth_error, retry_on_rate_limit, retry_on_server_error
 
 log = structlog.get_logger(__name__)
@@ -142,7 +143,7 @@ class SarvamTranslationProvider(BaseTranslationProvider):
                         self.provider_name, f"Sarvam server error: {resp.status}"
                     )
                 if resp.status == 400:
-                    err_msg = await resp.text()
+                    err_msg = redact_sensitive_text(await resp.text())
                     log.warning("sarvam_translate_bad_request", error=err_msg, source=source, target=target)
                     raise TranslationError(f"Sarvam translation bad request (HTTP 400): {err_msg}")
 

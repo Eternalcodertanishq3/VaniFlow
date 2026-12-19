@@ -94,8 +94,11 @@ def _decode_audio_to_float32(
         res = subprocess.run(
             [
                 ffmpeg_path,
+                "-nostdin",
                 "-v",
                 "error",
+                "-protocol_whitelist",
+                "file,pipe",
                 "-i",
                 "pipe:0",
                 "-f",

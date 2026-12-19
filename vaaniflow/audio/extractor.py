@@ -20,6 +20,24 @@ log = structlog.get_logger(__name__)
 TARGET_SAMPLE_RATE = 16000
 TARGET_CHANNELS = 1
 
+# Demuxers blocked during ffprobe preflight (playlist / network / image-sequence SSRF vectors)
+BLOCKED_DEMUXERS = frozenset(
+    {
+        "hls",
+        "applehttp",
+        "concat",
+        "subfile",
+        "tty",
+        "http",
+        "https",
+        "rtp",
+        "rtsp",
+        "sdp",
+        "image2",
+        "image2pipe",
+    }
+)
+
 
 def _resolve_ffmpeg() -> str | None:
     """Resolve ffmpeg to its full path. Returns None if not found."""
@@ -124,8 +142,48 @@ class AudioExtractor:
             ffmpeg_path = _resolve_ffmpeg()
             if not ffmpeg_path:
                 raise AudioProcessingError("ffmpeg not found in PATH")
+
+            ffprobe_path = _resolve_ffprobe()
+            if ffprobe_path:
+                probe_cmd = [
+                    ffprobe_path,
+                    "-v",
+                    "error",
+                    "-protocol_whitelist",
+                    "file,pipe",
+                    "-show_entries",
+                    "format=format_name",
+                    "-of",
+                    "default=noprint_wrappers=1:nokey=1",
+                    str(input_path),
+                ]
+                probe_res = subprocess.run(
+                    probe_cmd,
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.PIPE,
+                    timeout=30,
+                )
+                if probe_res.returncode != 0:
+                    probe_err = (
+                        probe_res.stderr.decode(errors="replace")
+                        if probe_res.stderr
+                        else "ffprobe preflight failed"
+                    )
+                    raise AudioProcessingError(
+                        f"ffprobe preflight rejected input (code {probe_res.returncode}): {probe_err[:500]}"
+                    )
+                format_name = probe_res.stdout.decode(errors="replace").strip().lower()
+                demuxers = {tok.strip() for tok in format_name.split(",") if tok.strip()}
+                if not demuxers or (demuxers & BLOCKED_DEMUXERS):
+                    raise AudioProcessingError(
+                        f"Blocked or unsupported media demuxer: '{format_name}'"
+                    )
+
             cmd = [
                 ffmpeg_path,  # use full resolved path (Windows compat)
+                "-nostdin",
+                "-protocol_whitelist",
+                "file,pipe",
                 "-i",
                 str(input_path),
                 "-vn",  # no video
@@ -358,6 +416,8 @@ class AudioExtractor:
                 ffprobe_path,  # use full resolved path (Windows compat)
                 "-v",
                 "error",
+                "-protocol_whitelist",
+                "file,pipe",
                 "-show_entries",
                 "format=duration",
                 "-of",

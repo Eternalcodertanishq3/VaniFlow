@@ -15,7 +15,7 @@ import pytest
 import vaaniflow
 from vaaniflow.config import settings
 from vaaniflow.emotion.detector import EmotionLabel, EmotionResult
-from vaaniflow.exceptions import AuthenticationError, PipelineError
+from vaaniflow.exceptions import AuthenticationError, PipelineError, TTSError
 from vaaniflow.models import (
     AudioSegment,
     DubbingJob,
@@ -63,7 +63,7 @@ def dubbing_job():
     config = DubbingJobConfig(
         source_language=SupportedLanguage.ENGLISH,
         target_language=SupportedLanguage.HINDI,
-        tts_provider=TTSProvider.GTTS,
+        tts_provider=TTSProvider.SARVAM,
         translation_provider=TranslationProvider.GOOGLE,
     )
     return DubbingJob(config=config)
@@ -209,7 +209,7 @@ async def test_auto_source_language_propagates_detected_lang_to_cache_bt_and_lip
         config=DubbingJobConfig(
             source_language=SupportedLanguage.AUTO,
             target_language=SupportedLanguage.HINDI,
-            tts_provider=TTSProvider.GTTS,
+            tts_provider=TTSProvider.SARVAM,
             translation_provider=TranslationProvider.GOOGLE,
         )
     )
@@ -251,10 +251,10 @@ async def test_auto_source_language_propagates_detected_lang_to_cache_bt_and_lip
              ),
          ) as mock_bt_score, \
          patch.object(
-             pipeline.tts_providers[TTSProvider.GTTS],
+             pipeline.tts_providers[TTSProvider.SARVAM],
              "synthesize_with_logging",
              return_value=TTSSynthesisResponse(
-                 audio_bytes=_make_wav_bytes(), duration_ms=1000.0, provider="gtts"
+                 audio_bytes=_make_wav_bytes(), duration_ms=1000.0, provider="sarvam"
              ),
          ), \
          patch.object(pipeline.stitcher, "stitch", return_value=Path("/tmp/output.wav")), \
@@ -266,6 +266,8 @@ async def test_auto_source_language_propagates_detected_lang_to_cache_bt_and_lip
     cache_key = mock_cache_get.call_args.args[0]
     assert cache_key.startswith("en:hi:")
     assert "SupportedLanguage" not in cache_key
+    assert "Hello world" not in cache_key
+    assert len(cache_key.split(":", 2)[2]) == 64
 
     bt_kwargs = mock_bt_score.call_args.kwargs
     assert bt_kwargs["source_lang"] == "en"
@@ -332,7 +334,7 @@ async def test_emotion_routed_by_effective_source_language_and_stability_forward
         config=DubbingJobConfig(
             source_language=config_src,
             target_language=config_tgt,
-            tts_provider=TTSProvider.GTTS,
+            tts_provider=TTSProvider.SARVAM,
             translation_provider=TranslationProvider.GOOGLE,
         )
     )
@@ -365,10 +367,10 @@ async def test_emotion_routed_by_effective_source_language_and_stability_forward
              pipeline.emotion_preserver, "detect", return_value=excited_emotion
          ) as mock_detect, \
          patch.object(
-             pipeline.tts_providers[TTSProvider.GTTS],
+             pipeline.tts_providers[TTSProvider.SARVAM],
              "synthesize_with_logging",
              return_value=TTSSynthesisResponse(
-                 audio_bytes=_make_wav_bytes(), duration_ms=1000.0, provider="gtts"
+                 audio_bytes=_make_wav_bytes(), duration_ms=1000.0, provider="sarvam"
              ),
          ) as mock_synth, \
          patch.object(pipeline.stitcher, "stitch", return_value=Path("/tmp/output.wav")):
@@ -397,7 +399,7 @@ async def test_bounded_qc_retry_succeeds_on_valid_retry(monkeypatch):
         config=DubbingJobConfig(
             source_language=SupportedLanguage.ENGLISH,
             target_language=SupportedLanguage.HINDI,
-            tts_provider=TTSProvider.GTTS,
+            tts_provider=TTSProvider.SARVAM,
             translation_provider=TranslationProvider.GOOGLE,
         )
     )
@@ -419,11 +421,11 @@ async def test_bounded_qc_retry_succeeds_on_valid_retry(monkeypatch):
          patch.object(pipeline.transcription_provider, "transcribe", return_value=transcription), \
          patch.object(pipeline.cache, "get", return_value="नमस्ते"), \
          patch.object(
-             pipeline.tts_providers[TTSProvider.GTTS],
+             pipeline.tts_providers[TTSProvider.SARVAM],
              "synthesize_with_logging",
              side_effect=[
-                 TTSSynthesisResponse(audio_bytes=silent_wav, duration_ms=2000.0, provider="gtts"),
-                 TTSSynthesisResponse(audio_bytes=valid_wav, duration_ms=1000.0, provider="gtts"),
+                 TTSSynthesisResponse(audio_bytes=silent_wav, duration_ms=2000.0, provider="sarvam"),
+                 TTSSynthesisResponse(audio_bytes=valid_wav, duration_ms=1000.0, provider="sarvam"),
              ],
          ) as mock_synth, \
          patch.object(pipeline.stitcher, "stitch", return_value=Path("/tmp/output.wav")):
@@ -450,7 +452,7 @@ async def test_bounded_qc_retry_fails_when_retry_still_silent(monkeypatch):
         config=DubbingJobConfig(
             source_language=SupportedLanguage.ENGLISH,
             target_language=SupportedLanguage.HINDI,
-            tts_provider=TTSProvider.GTTS,
+            tts_provider=TTSProvider.SARVAM,
             translation_provider=TranslationProvider.GOOGLE,
         )
     )
@@ -471,10 +473,10 @@ async def test_bounded_qc_retry_fails_when_retry_still_silent(monkeypatch):
          patch.object(pipeline.transcription_provider, "transcribe", return_value=transcription), \
          patch.object(pipeline.cache, "get", return_value="नमस्ते"), \
          patch.object(
-             pipeline.tts_providers[TTSProvider.GTTS],
+             pipeline.tts_providers[TTSProvider.SARVAM],
              "synthesize_with_logging",
              return_value=TTSSynthesisResponse(
-                 audio_bytes=silent_wav, duration_ms=2000.0, provider="gtts"
+                 audio_bytes=silent_wav, duration_ms=2000.0, provider="sarvam"
              ),
          ) as mock_synth:
         with pytest.raises(PipelineError):
@@ -561,7 +563,7 @@ async def test_pipeline_cleans_up_temp_wavs_on_completion_and_failure(
         config=DubbingJobConfig(
             source_language=SupportedLanguage.ENGLISH,
             target_language=SupportedLanguage.HINDI,
-            tts_provider=TTSProvider.GTTS,
+            tts_provider=TTSProvider.SARVAM,
             translation_provider=TranslationProvider.GOOGLE,
         )
     )
@@ -579,10 +581,10 @@ async def test_pipeline_cleans_up_temp_wavs_on_completion_and_failure(
     with patch.object(pipeline.transcription_provider, "transcribe", return_value=transcription), \
          patch.object(pipeline.cache, "get", return_value="नमस्ते"), \
          patch.object(
-             pipeline.tts_providers[TTSProvider.GTTS],
+             pipeline.tts_providers[TTSProvider.SARVAM],
              "synthesize_with_logging",
              return_value=TTSSynthesisResponse(
-                 audio_bytes=_make_wav_bytes(), duration_ms=1000.0, provider="gtts"
+                 audio_bytes=_make_wav_bytes(), duration_ms=1000.0, provider="sarvam"
              ),
          ), \
          patch.object(pipeline.stitcher, "stitch", return_value=tmp_path / "out.wav"):
@@ -596,7 +598,7 @@ async def test_pipeline_cleans_up_temp_wavs_on_completion_and_failure(
         config=DubbingJobConfig(
             source_language=SupportedLanguage.ENGLISH,
             target_language=SupportedLanguage.HINDI,
-            tts_provider=TTSProvider.GTTS,
+            tts_provider=TTSProvider.SARVAM,
             translation_provider=TranslationProvider.GOOGLE,
         )
     )
@@ -646,3 +648,159 @@ def test_package_version_and_root_hygiene():
     assert vaaniflow.__version__ == "2.0.0"
     assert not (repo_root / "test_exception.py").exists()
     assert not (repo_root / "test_extract.py").exists()
+
+
+@pytest.mark.asyncio
+async def test_strict_privacy_mode_blocks_gtts_provider_selection(monkeypatch):
+    """Default STRICT_PRIVACY_MODE=True blocks TTSProvider.GTTS at _resolve_tts_providers."""
+    from vaaniflow.pipeline import VaaniFlowPipeline
+
+    monkeypatch.setattr(settings, "strict_privacy_mode", True)
+    monkeypatch.setattr(settings, "allow_unauthenticated_consumer_fallback", False)
+
+    pipeline = VaaniFlowPipeline()
+    cfg = DubbingJobConfig(
+        source_language=SupportedLanguage.ENGLISH,
+        target_language=SupportedLanguage.HINDI,
+        tts_provider=TTSProvider.GTTS,
+    )
+    with pytest.raises(TTSError, match="STRICT_PRIVACY_MODE"):
+        pipeline._resolve_tts_providers(cfg)
+
+
+@pytest.mark.asyncio
+async def test_strict_privacy_mode_blocks_gtts_fallback_on_primary_failure(monkeypatch):
+    """When primary TTS fails with non-auth error under STRICT_PRIVACY_MODE=True, gTTS fallback is blocked."""
+    from vaaniflow.pipeline import VaaniFlowPipeline
+
+    monkeypatch.setattr(settings, "strict_privacy_mode", True)
+    monkeypatch.setattr(settings, "allow_unauthenticated_consumer_fallback", False)
+    monkeypatch.setattr(settings, "ambient_separation_enabled", False)
+    monkeypatch.setattr(settings, "emotion_detection_enabled", False)
+    monkeypatch.setattr(settings, "subtitle_generation_enabled", False)
+    monkeypatch.setattr(settings, "lipsync_export_enabled", False)
+    monkeypatch.setattr(settings, "boundary_optimization_enabled", False)
+    monkeypatch.setattr(settings, "back_translation_enabled", False)
+
+    job = DubbingJob(
+        config=DubbingJobConfig(
+            source_language=SupportedLanguage.ENGLISH,
+            target_language=SupportedLanguage.HINDI,
+            tts_provider=TTSProvider.SARVAM,
+            translation_provider=TranslationProvider.SARVAM,
+        )
+    )
+    transcription = TranscriptionResult(
+        segments=[
+            AudioSegment(index=0, start_ms=0, end_ms=1000, duration_ms=1000, original_text="Hello")
+        ],
+        source_language="en",
+        total_duration_ms=1000,
+        provider_used=TranscriptionProvider.WHISPER,
+    )
+
+    pipeline = VaaniFlowPipeline()
+    with patch.object(pipeline.extractor, "extract", return_value=Path("/tmp/extracted.wav")), \
+         patch.object(pipeline.transcription_provider, "transcribe", return_value=transcription), \
+         patch.object(pipeline.cache, "get", return_value="नमस्ते"), \
+         patch.object(
+             pipeline.tts_providers[TTSProvider.SARVAM],
+             "synthesize_with_logging",
+             side_effect=TTSError("sarvam temporary error"),
+         ), \
+         patch.object(
+             pipeline.tts_providers[TTSProvider.GTTS],
+             "synthesize_with_logging",
+         ) as mock_gtts:
+        with pytest.raises(PipelineError) as exc_info:
+            await pipeline.run(job, Path("/tmp/input.mp4"))
+
+    assert isinstance(exc_info.value.__cause__, TTSError)
+    mock_gtts.assert_not_called()
+    assert job.error_message == "Speech synthesis failed"
+
+    # Explicit opt-in allows fallback
+    monkeypatch.setattr(settings, "strict_privacy_mode", False)
+    monkeypatch.setattr(settings, "allow_unauthenticated_consumer_fallback", True)
+    job2 = DubbingJob(config=job.config)
+    with patch.object(pipeline.extractor, "extract", return_value=Path("/tmp/extracted.wav")), \
+         patch.object(pipeline.transcription_provider, "transcribe", return_value=transcription), \
+         patch.object(pipeline.cache, "get", return_value="नमस्ते"), \
+         patch.object(
+             pipeline.tts_providers[TTSProvider.SARVAM],
+             "synthesize_with_logging",
+             side_effect=TTSError("sarvam temporary error"),
+         ), \
+         patch.object(
+             pipeline.tts_providers[TTSProvider.GTTS],
+             "synthesize_with_logging",
+             return_value=TTSSynthesisResponse(
+                 audio_bytes=_make_wav_bytes(), duration_ms=1000.0, provider="gtts"
+             ),
+         ) as mock_gtts_optin, \
+         patch.object(pipeline.stitcher, "stitch", return_value=Path("/tmp/out.wav")), \
+         patch.object(pipeline.qc_controller, "validate_pipeline_output", return_value=MagicMock(segments=[], retry_segments=[], overall_status=QCStatus.PASS, pass_count=1, warn_count=0, fail_count=0)):
+        await pipeline.run(job2, Path("/tmp/input.mp4"))
+    mock_gtts_optin.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_pipeline_sanitizes_job_error_message_and_scopes_cache_by_tenant(monkeypatch):
+    """job.error_message strips paths/tracebacks/secrets, and _translate scopes cache key by tenant_id."""
+    from vaaniflow.pipeline import VaaniFlowPipeline
+
+    monkeypatch.setattr(settings, "ambient_separation_enabled", False)
+    monkeypatch.setattr(settings, "emotion_detection_enabled", False)
+    monkeypatch.setattr(settings, "subtitle_generation_enabled", False)
+    monkeypatch.setattr(settings, "lipsync_export_enabled", False)
+    monkeypatch.setattr(settings, "boundary_optimization_enabled", False)
+    monkeypatch.setattr(settings, "back_translation_enabled", False)
+
+    pipeline = VaaniFlowPipeline()
+    secret_job = DubbingJob(
+        tenant_id="tenant_a",
+        config=DubbingJobConfig(
+            source_language=SupportedLanguage.ENGLISH,
+            target_language=SupportedLanguage.HINDI,
+            tts_provider=TTSProvider.SARVAM,
+            translation_provider=TranslationProvider.SARVAM,
+        ),
+    )
+
+    leaked_msg = (
+        "Traceback (most recent call last):\n"
+        r"  File 'C:\Users\admin\secret.py', line 1: "
+        "redis://:topsecret@redis:6379 AIzaSyDummyKey123456789012345 /tmp/input.mp4"
+    )
+    with patch.object(pipeline.extractor, "extract", side_effect=RuntimeError(leaked_msg)):
+        with pytest.raises(PipelineError):
+            await pipeline.run(secret_job, Path("/tmp/input.mp4"))
+
+    assert secret_job.error_message == "Dubbing pipeline failed at stage 'transcribing'"
+    assert "Traceback" not in secret_job.error_message
+    assert "topsecret" not in secret_job.error_message
+    assert "AIza" not in secret_job.error_message
+    assert "/tmp/" not in secret_job.error_message
+    assert "C:\\Users" not in secret_job.error_message
+
+    transcription = TranscriptionResult(
+        segments=[
+            AudioSegment(index=0, start_ms=0, end_ms=1000, duration_ms=1000, original_text="Confidential")
+        ],
+        source_language="en",
+        total_duration_ms=1000,
+        provider_used=TranscriptionProvider.WHISPER,
+    )
+    seen_keys: list[str] = []
+
+    async def capture_get(key: str):
+        seen_keys.append(key)
+        return "गोपनीय"
+
+    with patch.object(pipeline.cache, "get", side_effect=capture_get):
+        await pipeline._translate(transcription, secret_job.config, tenant_id="tenant_a")
+        await pipeline._translate(transcription, secret_job.config, tenant_id="tenant_b")
+
+    assert len(seen_keys) == 2
+    assert seen_keys[0] != seen_keys[1]
+    assert "Confidential" not in seen_keys[0]

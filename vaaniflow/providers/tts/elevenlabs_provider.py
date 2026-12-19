@@ -14,7 +14,9 @@ from vaaniflow.exceptions import (
     ProviderServerError,
     ProviderTimeoutError,
     RateLimitError,
+    TTSError,
 )
+from vaaniflow.models import VOICE_ID_PATTERN
 from vaaniflow.providers.tts.base import BaseTTSProvider, TTSSynthesisRequest, TTSSynthesisResponse
 from vaaniflow.utils.retry import no_retry_on_auth_error, retry_on_rate_limit, retry_on_server_error
 
@@ -50,6 +52,8 @@ class ElevenLabsProvider(BaseTTSProvider):
     @retry_on_server_error(max_attempts=2)
     async def synthesize(self, request: TTSSynthesisRequest) -> TTSSynthesisResponse:
         voice_id = request.voice_id or DEFAULT_VOICE_ID
+        if not VOICE_ID_PATTERN.fullmatch(voice_id):
+            raise TTSError("Invalid voice_id format")
         url = ELEVENLABS_TTS_URL.format(voice_id=voice_id)
         payload = {
             "text": request.text,

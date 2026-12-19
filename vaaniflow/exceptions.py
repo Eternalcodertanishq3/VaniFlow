@@ -5,6 +5,33 @@ different failure types — rate limits vs auth errors vs server failures.
 Every external API call must raise the right exception type.
 """
 
+import re
+
+from vaaniflow.utils.logging import redact_sensitive_text
+
+_TRACEBACK_BLOCK_RE = re.compile(
+    r"Traceback\s*\(most recent call last\):(?:\r?\n[ \t]+.*)*",
+    re.IGNORECASE,
+)
+_TRACEBACK_WORD_RE = re.compile(r"Traceback", re.IGNORECASE)
+_FILE_URI_RE = re.compile(r"file://[^\s'\"<>|]+", re.IGNORECASE)
+_WIN_PATH_RE = re.compile(r"(?<![A-Za-z0-9_])[A-Za-z]:(?:\\|/(?!/))[^\s'\"<>|]*")
+_UNIX_PATH_RE = re.compile(
+    r"(?<![:/A-Za-z0-9_])/(?:tmp|var|app|home|Users|etc|opt|usr|mnt|root)(?:/[^\s'\"<>|]*)?"
+)
+
+
+def _scrub_error_text(text: str) -> str:
+    """Strip stack traces, local filesystem paths, and secret patterns from text."""
+    cleaned = _TRACEBACK_BLOCK_RE.sub("", text)
+    cleaned = _TRACEBACK_WORD_RE.sub("", cleaned)
+    cleaned = redact_sensitive_text(cleaned)
+    cleaned = _FILE_URI_RE.sub("[path]", cleaned)
+    cleaned = _WIN_PATH_RE.sub("[path]", cleaned)
+    cleaned = _UNIX_PATH_RE.sub("[path]", cleaned)
+    cleaned = re.sub(r"\s+", " ", cleaned).strip()
+    return cleaned
+
 
 class VaaniFlowError(Exception):
     """Base exception for all VaaniFlow errors."""
@@ -83,3 +110,37 @@ class ConfigurationError(VaaniFlowError):
     """Invalid configuration provided."""
 
     pass
+
+
+def sanitize_user_error(exc: Exception | str, stage: str | None = None) -> str:
+    """Return a safe, user-facing error message without stack traces, paths, or secrets."""
+    if isinstance(exc, AuthenticationError):
+        return "Upstream provider authentication failed"
+    if isinstance(exc, RateLimitError):
+        return "Upstream provider rate limit exceeded"
+    if isinstance(exc, ProviderTimeoutError):
+        return "Upstream provider request timed out"
+    if isinstance(exc, (ProviderServerError, ProviderUnavailableError)):
+        return "Upstream provider temporarily unavailable"
+    if isinstance(exc, ConfigurationError):
+        reason = _scrub_error_text(str(exc))
+        return reason or "Invalid configuration"
+    if isinstance(exc, (AudioStitchingError, AudioProcessingError)):
+        return "Media processing failed"
+    if isinstance(exc, TranscriptionError):
+        return "Speech transcription failed"
+    if isinstance(exc, TranslationError):
+        return "Translation failed"
+    if isinstance(exc, TTSError):
+        return "Speech synthesis failed"
+
+    if isinstance(exc, str):
+        scrubbed = _scrub_error_text(exc)
+        if scrubbed:
+            return scrubbed
+
+    if stage:
+        safe_stage = _scrub_error_text(stage)
+        if safe_stage:
+            return f"Dubbing pipeline failed at stage '{safe_stage}'"
+    return "Dubbing pipeline failed"

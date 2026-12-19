@@ -3,21 +3,23 @@ Async Redis cache for translation and TTS results.
 Reduces API costs by caching repeated translations.
 """
 
-import re
+import hashlib
+import hmac
 import time
 from collections import OrderedDict
 from typing import Any, Optional
 
 import structlog
 
-from vaaniflow.config import settings
+from vaaniflow.config import build_redis_kwargs, settings
+from vaaniflow.utils.logging import redact_sensitive_text
 
 log = structlog.get_logger(__name__)
 
 
 def _redact_redis_url(url: str) -> str:
     """Mask user:password credentials in Redis URLs before logging."""
-    return re.sub(r"://([^:/@]*):([^/@]+)@", "://***:***@", url)
+    return redact_sensitive_text(url)
 
 
 class TranslationCache:
@@ -46,6 +48,29 @@ class TranslationCache:
         self._using_fallback = True
         self._next_retry_ts = time.monotonic() + self._retry_cooldown_seconds
 
+    @staticmethod
+    def _get_cache_pepper() -> bytes:
+        """Resolve HMAC key for tenant-scoped cache key hashing."""
+        if settings.cache_key_pepper.strip():
+            return settings.cache_key_pepper.strip().encode("utf-8")
+        if settings.api_key.strip():
+            return hashlib.sha256(
+                f"vaaniflow-cache-pepper:{settings.api_key.strip()}".encode("utf-8")
+            ).digest()
+        return b"vaaniflow-local-cache"
+
+    def build_key(
+        self,
+        source_lang: str,
+        target_lang: str,
+        text: str,
+        tenant_id: str = "local",
+    ) -> str:
+        """Build a tenant-scoped HMAC-SHA256 cache key without plaintext transcript."""
+        payload = f"{tenant_id}\x00{source_lang}\x00{target_lang}\x00{text}".encode("utf-8")
+        digest = hmac.new(self._get_cache_pepper(), payload, hashlib.sha256).hexdigest()
+        return f"{source_lang}:{target_lang}:{digest}"
+
     async def _get_redis(self) -> Any:
         """Lazy-initialize Redis connection with failure cooldown."""
         if self._redis is not None:
@@ -63,6 +88,7 @@ class TranslationCache:
                 settings.redis_url,
                 decode_responses=True,
                 socket_connect_timeout=1,
+                **build_redis_kwargs(settings.redis_url),
             )
             # Test connection
             await client.ping()
@@ -77,7 +103,7 @@ class TranslationCache:
             log.warning(
                 "redis_unavailable_using_fallback",
                 url=_redact_redis_url(settings.redis_url),
-                error=str(e),
+                error=redact_sensitive_text(str(e)),
                 fallback="in_memory_dict",
             )
             return None
@@ -101,7 +127,7 @@ class TranslationCache:
                     log.debug("cache_hit", key=key[:50])
                 return result
             except Exception as e:
-                log.warning("cache_get_error", error=str(e))
+                log.warning("cache_get_error", error=redact_sensitive_text(str(e)))
                 await self._close_client_safely(redis)
                 self._enter_fallback_cooldown()
 
@@ -132,7 +158,7 @@ class TranslationCache:
                 log.debug("cache_set", key=key[:50], ttl=ttl)
                 return True
             except Exception as e:
-                log.warning("cache_set_error", error=str(e))
+                log.warning("cache_set_error", error=redact_sensitive_text(str(e)))
                 await self._close_client_safely(redis)
                 self._enter_fallback_cooldown()
 
@@ -152,7 +178,7 @@ class TranslationCache:
                 await redis.delete(f"vaaniflow:translation:{key}")
                 return True
             except Exception as e:
-                log.warning("cache_invalidate_error", error=str(e))
+                log.warning("cache_invalidate_error", error=redact_sensitive_text(str(e)))
                 await self._close_client_safely(redis)
                 self._enter_fallback_cooldown()
 
@@ -173,7 +199,7 @@ class TranslationCache:
                 log.info("cache_cleared", keys_removed=len(keys))
                 return True
             except Exception as e:
-                log.warning("cache_clear_error", error=str(e))
+                log.warning("cache_clear_error", error=redact_sensitive_text(str(e)))
                 await self._close_client_safely(redis)
                 self._enter_fallback_cooldown()
 
@@ -186,7 +212,7 @@ class TranslationCache:
             try:
                 await self._redis.close()
             except Exception as e:
-                log.warning("redis_close_error", error=str(e))
+                log.warning("redis_close_error", error=redact_sensitive_text(str(e)))
             finally:
                 self._redis = None
             log.info("redis_connection_closed")
