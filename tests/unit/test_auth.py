@@ -71,7 +71,7 @@ class TestAPIKeyAuth:
 
     def test_auth_exempt_rules_have_no_prefix_bypass(self):
         assert AUTH_EXEMPT_PREFIXES == ()
-        assert AUTH_EXEMPT_EXACT == frozenset({"/", "/ui", "/health", "/health/"})
+        assert AUTH_EXEMPT_EXACT == frozenset({"/", "/ui", "/favicon.ico", "/health", "/health/"})
 
     def test_fail_closed_in_dev_when_no_key_configured(self, monkeypatch):
         """Empty VAANIFLOW_API_KEY in development still rejects unauthenticated requests."""

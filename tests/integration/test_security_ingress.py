@@ -176,6 +176,31 @@ class TestIngressAndStartupSecurity:
         )
         assert resp.headers["Strict-Transport-Security"] == "max-age=63072000; includeSubDomains"
 
+    def test_favicon_served_without_auth_with_security_headers(self):
+        client = TestClient(app, base_url="http://localhost")
+        resp = client.get("/favicon.ico")
+        assert resp.status_code == 200
+        assert resp.headers["content-type"].startswith("image/svg+xml")
+        assert "<svg" in resp.text
+        assert resp.headers["X-Content-Type-Options"] == "nosniff"
+        assert resp.headers["X-Frame-Options"] == "DENY"
+        assert "public" in resp.headers.get("Cache-Control", "")
+
+    def test_ui_index_p2_12_fixes_present(self):
+        ui_html = Path("ui/index.html").read_text(encoding="utf-8")
+        assert '<link rel="icon" type="image/svg+xml" href="/favicon.ico">' in ui_html
+        assert "${window.location.hostname}:8000" not in ui_html
+        assert 'window.location.protocol.startsWith("http")' in ui_html
+        assert 'id="videoPlayer"' in ui_html
+        assert 'id="downloadSrtBtn"' in ui_html
+        assert 'id="downloadVttBtn"' in ui_html
+        assert 'id="translationProvider"' in ui_html
+        assert "URL.createObjectURL(blob)" in ui_html
+        assert "URL.revokeObjectURL" in ui_html
+        assert "alert(" not in ui_html
+        assert 'data.status === "cancelled"' in ui_html
+        assert "loadVoices(" in ui_html and "headers" in ui_html
+
 
 class TestRateAndConcurrencyLimits:
     """Tests for P0-12 sliding-window job/auth rate limits and concurrent job caps."""

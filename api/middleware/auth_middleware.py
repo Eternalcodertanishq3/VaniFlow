@@ -22,7 +22,7 @@ from vaaniflow.utils.logging import redact_sensitive_text
 log = structlog.get_logger(__name__)
 
 # Exact paths that bypass authentication (no prefix exemptions)
-AUTH_EXEMPT_EXACT: frozenset[str] = frozenset({"/", "/ui", "/health", "/health/"})
+AUTH_EXEMPT_EXACT: frozenset[str] = frozenset({"/", "/ui", "/favicon.ico", "/health", "/health/"})
 AUTH_EXEMPT_PREFIXES: tuple[str, ...] = ()
 SCRAPE_TOKEN_PATHS: frozenset[str] = frozenset({"/metrics", "/health/ready"})
 

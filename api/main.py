@@ -9,7 +9,7 @@ import structlog
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.middleware.trustedhost import TrustedHostMiddleware
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, JSONResponse, Response
 
 from api.middleware.auth_middleware import APIKeyAuthMiddleware, validate_startup_security
 from api.middleware.logging_middleware import LoggingMiddleware
@@ -21,6 +21,19 @@ from vaaniflow.utils.logging import redact_sensitive_text, setup_logging
 log = structlog.get_logger(__name__)
 
 UI_INDEX_PATH = Path(__file__).resolve().parent.parent / "ui" / "index.html"
+
+_FAVICON_SVG = (
+    '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">'
+    "<defs>"
+    '<radialGradient id="g" cx="32%" cy="28%" r="72%">'
+    '<stop offset="0%" stop-color="#8B7FF0"/>'
+    '<stop offset="100%" stop-color="#4F46E5"/>'
+    "</radialGradient>"
+    "</defs>"
+    '<circle cx="16" cy="16" r="15" fill="url(#g)"/>'
+    '<circle cx="11" cy="10" r="3.5" fill="#fff" fill-opacity="0.55"/>'
+    "</svg>"
+)
 
 
 def _build_lifespan(app_settings: Settings | None = None):
@@ -99,6 +112,15 @@ def create_app(app_settings: Settings | None = None) -> FastAPI:
         if UI_INDEX_PATH.exists():
             return FileResponse(str(UI_INDEX_PATH))
         return JSONResponse({"message": "VaaniFlow API v2.0.0. UI not found."})
+
+    @application.get("/favicon.ico", include_in_schema=False)
+    async def serve_favicon():
+        """Serve inline SVG favicon matching the VaaniFlow brand mark."""
+        return Response(
+            content=_FAVICON_SVG,
+            media_type="image/svg+xml",
+            headers={"Cache-Control": "public, max-age=86400"},
+        )
 
     @application.exception_handler(Exception)
     async def global_exception_handler(request: Request, exc: Exception):
