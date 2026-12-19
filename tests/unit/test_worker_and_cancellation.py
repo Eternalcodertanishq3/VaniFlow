@@ -1,0 +1,396 @@
+"""
+Tests for P1-02 (worker, leases, crash recovery), P1-03 (DI composition root & --workers 1),
+P1-04 (real cooperative CancellationToken & process-tree termination), and
+P1-05 (atomic writes, ArtifactGC, and wired DubbingJobConfig fields).
+"""
+
+from __future__ import annotations
+
+import ast
+import asyncio
+import io
+import os
+import struct
+import sys
+import time
+import wave
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+from unittest.mock import AsyncMock, patch
+
+import pytest
+from fastapi.testclient import TestClient
+
+from api.main import create_app
+from vaaniflow.audio.stitcher import AudioStitcher
+from vaaniflow.cancellation import CancellationToken, JobCancelledError
+from vaaniflow.config import Settings
+from vaaniflow.db.engine import DatabaseManager
+from vaaniflow.exceptions import AuthenticationError, RateLimitError
+from vaaniflow.models import (
+    AudioSegment,
+    DubbingJob,
+    DubbingJobConfig,
+    JobStatus,
+    SupportedLanguage,
+    TranscriptionProvider,
+    TranscriptionResult,
+)
+from vaaniflow.pipeline import PipelineDependencies, VaaniFlowPipeline
+from vaaniflow.repository.sql_job_repository import SQLJobRepository
+from vaaniflow.storage.artifact_store import ArtifactStore, write_bytes_atomic
+from vaaniflow.utils.subprocess_utils import run_subprocess_cancellable
+from vaaniflow.worker.gc import ArtifactGC
+from vaaniflow.worker.reconciler import CrashReconciler
+from vaaniflow.worker.runner import WorkerRunner
+
+
+def _make_wav_bytes(duration_ms: int = 1000, sr: int = 16000) -> bytes:
+    buf = io.BytesIO()
+    with wave.open(buf, "wb") as wf:
+        wf.setnchannels(1)
+        wf.setsampwidth(2)
+        wf.setframerate(sr)
+        n = int(sr * duration_ms / 1000.0)
+        wf.writeframes(struct.pack("<" + "h" * n, *([5000] * n)))
+    return buf.getvalue()
+
+
+@pytest.mark.asyncio
+async def test_cancellation_token_terminates_real_subprocess_under_2s():
+    token = CancellationToken()
+    cmd = [sys.executable, "-c", "import time; time.sleep(30)"]
+
+    async def _cancel_soon():
+        await asyncio.sleep(0.2)
+        token.cancel("Cancelled by test")
+
+    t0 = time.monotonic()
+    cancel_task = asyncio.create_task(_cancel_soon())
+    with pytest.raises(JobCancelledError):
+        await run_subprocess_cancellable(cmd, timeout=15.0, cancellation_token=token)
+    await cancel_task
+    elapsed = time.monotonic() - t0
+    assert elapsed < 2.5
+
+
+@pytest.mark.asyncio
+async def test_worker_executes_queued_job_and_handles_mid_flight_cancel(tmp_path):
+    db = DatabaseManager(f"sqlite+aiosqlite:///{(tmp_path / 'worker.db').as_posix()}")
+    repo = SQLJobRepository(db)
+    store = ArtifactStore(data_dir=tmp_path / "data", output_dir=tmp_path / "outputs")
+    try:
+        # Case 1: Successful execution
+        in_path, sha = store.save_input("job-ok", _make_wav_bytes(), ".wav")
+        job_ok = DubbingJob(
+            job_id="job-ok",
+            status=JobStatus.QUEUED,
+            config=DubbingJobConfig(target_language=SupportedLanguage.HINDI),
+            input_path=str(in_path),
+            input_sha256=sha,
+        )
+        await repo.save(job_ok)
+
+        out_file = tmp_path / "outputs" / "dubbed_job-ok.wav"
+        out_file.parent.mkdir(parents=True, exist_ok=True)
+        out_file.write_bytes(_make_wav_bytes())
+
+        mock_pipeline = AsyncMock()
+        mock_pipeline.run = AsyncMock(return_value=out_file)
+
+        runner = WorkerRunner(job_repo=repo, pipeline=mock_pipeline, artifact_store=store)
+        processed = await runner.run_once()
+        assert processed is True
+
+        loaded = await repo.get("job-ok")
+        assert loaded is not None
+        assert loaded.status == JobStatus.COMPLETED
+        assert loaded.progress_pct == 100.0
+        assert not in_path.exists()
+
+        # Case 2: Cancelled mid-flight — must stay permanently CANCELLED
+        in_path2, sha2 = store.save_input("job-cancel", _make_wav_bytes(), ".wav")
+        job_cancel = DubbingJob(
+            job_id="job-cancel",
+            status=JobStatus.QUEUED,
+            config=DubbingJobConfig(target_language=SupportedLanguage.HINDI),
+            input_path=str(in_path2),
+            input_sha256=sha2,
+        )
+        await repo.save(job_cancel)
+
+        async def _slow_pipeline(job, input_path, *, cancellation_token, job_repo):
+            for _ in range(40):
+                cancellation_token.raise_if_cancelled()
+                await asyncio.sleep(0.05)
+            return out_file
+
+        mock_pipeline.run = AsyncMock(side_effect=_slow_pipeline)
+        worker_task = asyncio.create_task(runner.run_once())
+        await asyncio.sleep(0.15)
+        await repo.request_cancel("job-cancel")
+        await asyncio.wait_for(worker_task, timeout=3.0)
+
+        cancelled = await repo.get("job-cancel")
+        assert cancelled is not None
+        assert cancelled.status == JobStatus.CANCELLED
+        assert cancelled.cancel_requested is True
+        assert not in_path2.exists()
+    finally:
+        await repo.close()
+
+
+@pytest.mark.asyncio
+async def test_crash_reconciler_recovers_expired_leases_preserving_checkpoints(tmp_path):
+    db = DatabaseManager(f"sqlite+aiosqlite:///{(tmp_path / 'reconcile.db').as_posix()}")
+    repo = SQLJobRepository(db)
+    try:
+        expired_ts = datetime.now(timezone.utc) - timedelta(seconds=120)
+
+        j_retry = DubbingJob(
+            job_id="j-retry",
+            status=JobStatus.TRANSLATING,
+            worker_id="dead-worker",
+            lease_expires_at=expired_ts,
+            attempt_count=1,
+            config=DubbingJobConfig(target_language=SupportedLanguage.HINDI),
+        )
+        j_maxed = DubbingJob(
+            job_id="j-maxed",
+            status=JobStatus.SYNTHESIZING,
+            worker_id="dead-worker",
+            lease_expires_at=expired_ts,
+            attempt_count=3,
+            config=DubbingJobConfig(target_language=SupportedLanguage.HINDI),
+        )
+        j_cancelled = DubbingJob(
+            job_id="j-cancelled",
+            status=JobStatus.CANCELLING,
+            worker_id="dead-worker",
+            lease_expires_at=expired_ts,
+            cancel_requested=True,
+            attempt_count=1,
+            config=DubbingJobConfig(target_language=SupportedLanguage.HINDI),
+        )
+        for j in (j_retry, j_maxed, j_cancelled):
+            await repo.save(j)
+        await repo.save_stage("j-retry", "transcribe", "completed", 30.0)
+
+        reconciler = CrashReconciler(repo, max_attempts=3)
+        res = await reconciler.reconcile()
+        assert res["requeued"] == ["j-retry"]
+        assert res["failed"] == ["j-maxed"]
+        assert res["cancelled"] == ["j-cancelled"]
+
+        # Committed stage survives crash recovery
+        stages = await repo.get_stages("j-retry")
+        assert len(stages) == 1
+        assert stages[0]["stage_name"] == "transcribe"
+
+        assert (await repo.get("j-retry")).status == JobStatus.QUEUED
+        assert (await repo.get("j-maxed")).status == JobStatus.FAILED
+        assert (await repo.get("j-cancelled")).status == JobStatus.CANCELLED
+    finally:
+        await repo.close()
+
+
+def test_atomic_write_leaves_zero_partial_or_temp_on_failure(tmp_path):
+    target = tmp_path / "important.wav"
+    target.write_bytes(b"original-good-data")
+
+    with patch("vaaniflow.storage.artifact_store.os.replace", side_effect=OSError("disk full")):
+        with pytest.raises(OSError, match="disk full"):
+            write_bytes_atomic(target, b"partial-new-data")
+
+    assert target.read_bytes() == b"original-good-data"
+    assert list(tmp_path.glob("*.tmp.*")) == []
+
+
+@pytest.mark.asyncio
+async def test_artifact_gc_purges_expired_artifacts_and_orphan_temps(tmp_path):
+    db = DatabaseManager(f"sqlite+aiosqlite:///{(tmp_path / 'gc.db').as_posix()}")
+    repo = SQLJobRepository(db)
+    store = ArtifactStore(data_dir=tmp_path / "data", output_dir=tmp_path / "outputs")
+    try:
+        job = DubbingJob(
+            job_id="gc-job",
+            status=JobStatus.COMPLETED,
+            config=DubbingJobConfig(target_language=SupportedLanguage.HINDI),
+        )
+        await repo.save(job)
+        expired_file, _ = store.save_artifact_bytes("gc-job", "old.wav", b"old")
+        outside_file = tmp_path / "do_not_delete.wav"
+        outside_file.write_bytes(b"keep")
+
+        past = datetime.now(timezone.utc) - timedelta(hours=2)
+        await repo.register_artifact(
+            job_id="gc-job", kind="audio", storage_path=str(expired_file), expires_at=past
+        )
+        await repo.register_artifact(
+            job_id="gc-job", kind="audio", storage_path=str(outside_file), expires_at=past
+        )
+
+        # Create an old orphan temp file
+        orphan = store.artifact_dir("gc-job") / "x.wav.tmp.123.deadbeef"
+        orphan.write_bytes(b"tmp")
+        old_mtime = time.time() - 7200
+        os.utime(orphan, (old_mtime, old_mtime))
+
+        gc = ArtifactGC(repo, store, retention_seconds=86400, tmp_orphan_max_age_seconds=3600)
+        summary = await gc.run_once()
+        assert summary["expired_artifacts_deleted"] == 2
+        assert summary["orphan_temps_deleted"] == 1
+        assert not expired_file.exists()
+        assert outside_file.exists()  # Containment refused deletion outside managed roots!
+        assert not orphan.exists()
+    finally:
+        await repo.close()
+
+
+@pytest.mark.asyncio
+async def test_dubbing_job_config_ignored_fields_are_wired(tmp_path):
+    """Verify transcription_provider, preserve_timing, timeout_seconds, and max_retries are honored."""
+    # 1. transcription_provider=ASSEMBLY routes to AssemblyAI, not Whisper
+    whisper = AsyncMock()
+    assembly = AsyncMock()
+    assembly.transcribe = AsyncMock(
+        return_value=TranscriptionResult(
+            segments=[
+                AudioSegment(index=0, start_ms=0, end_ms=500, duration_ms=500, original_text="hi")
+            ],
+            source_language="en",
+            total_duration_ms=500,
+            provider_used=TranscriptionProvider.ASSEMBLY,
+        )
+    )
+    pipeline = VaaniFlowPipeline(
+        deps=PipelineDependencies(
+            transcription_providers={
+                TranscriptionProvider.WHISPER: whisper,
+                TranscriptionProvider.ASSEMBLY: assembly,
+            },
+            transcription_provider=whisper,
+        )
+    )
+    cfg = DubbingJobConfig(
+        target_language=SupportedLanguage.HINDI,
+        transcription_provider=TranscriptionProvider.ASSEMBLY,
+        max_retries=2,
+        timeout_seconds=10,
+    )
+    await pipeline._transcribe(tmp_path / "a.wav", cfg)
+    assembly.transcribe.assert_awaited_once()
+    whisper.transcribe.assert_not_awaited()
+
+    # 2. max_retries retries transient RateLimitError; does NOT retry AuthenticationError
+    calls = 0
+
+    async def _flaky():
+        nonlocal calls
+        calls += 1
+        if calls < 3:
+            raise RateLimitError("sarvam", "429")
+        return "ok"
+
+    assert await pipeline._call_with_retry(_flaky, max_retries=3, timeout_seconds=5) == "ok"
+    assert calls == 3
+
+    auth_calls = 0
+
+    async def _bad_auth():
+        nonlocal auth_calls
+        auth_calls += 1
+        raise AuthenticationError("sarvam", "401")
+
+    with pytest.raises(AuthenticationError):
+        await pipeline._call_with_retry(_bad_auth, max_retries=3, timeout_seconds=5)
+    assert auth_calls == 1
+
+    # 3. timeout_seconds triggers TimeoutError
+    async def _hang():
+        await asyncio.sleep(5.0)
+
+    with pytest.raises(asyncio.TimeoutError):
+        await pipeline._call_with_retry(_hang, max_retries=1, timeout_seconds=0.1)  # type: ignore[arg-type]
+
+    # 4. preserve_timing=False disables atempo filtergraph insertion in AudioStitcher
+    stitcher = AudioStitcher(output_dir=tmp_path)
+    captured_cmds: list[list[str]] = []
+
+    async def fake_run(cmd, **kwargs):
+        captured_cmds.append(cmd)
+        Path(cmd[-1]).write_bytes(b"RIFF\x00\x00\x00\x00WAVEfmt ")
+        return (0, b"", b"")
+
+    seg = AudioSegment(
+        index=0, start_ms=0, end_ms=500, duration_ms=500, original_text="a", audio_bytes=_make_wav_bytes(1000)
+    )
+    with patch("vaaniflow.audio.stitcher._resolve_ffmpeg", return_value="ffmpeg"), \
+         patch.object(stitcher, "_get_duration", return_value=1.0), \
+         patch("vaaniflow.audio.stitcher.run_subprocess_cancellable", side_effect=fake_run):
+        await stitcher.stitch([seg], total_duration_ms=500.0, job_id="notime", preserve_timing=False)
+    filtergraph = captured_cmds[0][captured_cmds[0].index("-filter_complex") + 1]
+    assert "atempo" not in filtergraph
+
+
+def test_api_jobs_route_has_no_module_level_pipeline_or_repo_and_dockerfile_single_worker():
+    root = Path(__file__).resolve().parent.parent.parent
+    jobs_src = (root / "api" / "routes" / "jobs.py").read_text(encoding="utf-8")
+    tree = ast.parse(jobs_src)
+    for node in tree.body:
+        if isinstance(node, ast.Assign) and isinstance(node.value, ast.Call):
+            fn = node.value.func
+            name = fn.id if isinstance(fn, ast.Name) else getattr(fn, "attr", "")
+            assert name not in {"VaaniFlowPipeline", "DubbingJobRepository", "SQLJobRepository"}, (
+                f"Module-level {name}() instantiation forbidden in api/routes/jobs.py"
+            )
+
+    dockerfile = (root / "docker" / "Dockerfile").read_text(encoding="utf-8")
+    assert '"--workers", "1"' in dockerfile
+    assert '"--workers", "4"' not in dockerfile
+
+
+@pytest.mark.asyncio
+async def test_stats_and_readiness_persist_across_app_restart(tmp_path):
+    data_dir = tmp_path / "data"
+    out_dir = tmp_path / "outputs"
+    data_dir.mkdir()
+    out_dir.mkdir()
+    db_url = f"sqlite+aiosqlite:///{(data_dir / 'stats.db').as_posix()}"
+
+    db = DatabaseManager(db_url)
+    repo = SQLJobRepository(db)
+    await repo.record_cost_event(
+        job_id=None, tenant_id="local", provider="sarvam", operation="translation", units=5
+    )
+    await repo.record_cost_event(
+        job_id=None, tenant_id="local", provider="pipeline", operation="job_completed", units=2
+    )
+    await repo.close()
+
+    cfg = Settings(
+        _env_file=None,  # type: ignore[call-arg]
+        ENVIRONMENT="development",
+        VAANIFLOW_API_KEY="stats-key",
+        DATA_DIR=str(data_dir),
+        OUTPUT_DIR=str(out_dir),
+        DATABASE_URL=db_url,
+    )
+    app_instance = create_app(cfg)
+    with TestClient(
+        app_instance,
+        base_url="http://localhost",
+        headers={"X-API-Key": "stats-key"},
+    ) as client:
+        stats = client.get("/stats")
+        assert stats.status_code == 200
+        body = stats.json()
+        assert body["source"] == "database"
+        assert body["cost_optimization"]["translation_api_calls_made"] == 5
+        assert body["operations"]["total_jobs_completed"] == 2
+
+        ready = client.get("/health/ready")
+        assert ready.status_code == 200
+        rbody = ready.json()
+        assert rbody["checks"]["database"]["available"] is True
+        assert rbody["checks"]["database"]["backend"] == "sqlite_wal"

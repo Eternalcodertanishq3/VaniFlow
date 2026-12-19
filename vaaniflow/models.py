@@ -49,10 +49,13 @@ class TranscriptionProvider(StrEnum):
 
 class JobStatus(StrEnum):
     PENDING = "pending"
+    QUEUED = "queued"
     TRANSCRIBING = "transcribing"
     TRANSLATING = "translating"
     SYNTHESIZING = "synthesizing"
     STITCHING = "stitching"
+    CANCELLING = "cancelling"
+    CANCELLED = "cancelled"
     COMPLETED = "completed"
     FAILED = "failed"
 
@@ -144,7 +147,7 @@ class TTSResult(BaseModel):
 
 
 class DubbingJob(BaseModel):
-    """Full dubbing job state — stored in Redis."""
+    """Full dubbing job state — persisted in SQLite WAL / PostgreSQL (or optional Redis)."""
 
     job_id: str = Field(default_factory=lambda: str(uuid.uuid4()))
     owner_id: str = Field(default="local_admin")
@@ -154,7 +157,15 @@ class DubbingJob(BaseModel):
     created_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
     updated_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
     error_message: Optional[str] = None
+    error_code: Optional[str] = None
     output_path: Optional[str] = None
+    input_path: Optional[str] = None
+    input_sha256: Optional[str] = None
+    current_stage: Optional[str] = None
+    cancel_requested: bool = False
+    worker_id: Optional[str] = None
+    lease_expires_at: Optional[datetime] = None
+    attempt_count: int = 0
     progress_pct: float = 0.0
 
 

@@ -4,12 +4,16 @@ and optionally burn them into the output video via ffmpeg.
 """
 
 import asyncio
+import os
 from pathlib import Path
 
 import structlog
 
+from vaaniflow.cancellation import CancellationToken, JobCancelledError
 from vaaniflow.exceptions import AudioProcessingError
 from vaaniflow.models import AudioSegment
+from vaaniflow.storage.artifact_store import make_atomic_temp_path, write_text_atomic
+from vaaniflow.utils.subprocess_utils import run_subprocess_cancellable
 
 log = structlog.get_logger(__name__)
 
@@ -74,7 +78,7 @@ class SubtitleGenerator:
             lines.append(text)
             lines.append("")
 
-        srt_path.write_text("\n".join(lines), encoding="utf-8")
+        write_text_atomic(srt_path, "\n".join(lines), encoding="utf-8")
         log.info("srt_generated", path=str(srt_path), segments=len(segments))
         return srt_path
 
@@ -95,13 +99,22 @@ class SubtitleGenerator:
             lines.append(text)
             lines.append("")
 
-        vtt_path.write_text("\n".join(lines), encoding="utf-8")
+        write_text_atomic(vtt_path, "\n".join(lines), encoding="utf-8")
         log.info("vtt_generated", path=str(vtt_path), segments=len(segments))
         return vtt_path
 
-    async def burn_subtitles(self, video_path: Path, srt_path: Path, output_path: Path) -> Path:
+    async def burn_subtitles(
+        self,
+        video_path: Path,
+        srt_path: Path,
+        output_path: Path,
+        *,
+        cancellation_token: CancellationToken | None = None,
+    ) -> Path:
         import shutil
-        import subprocess
+
+        if cancellation_token is not None:
+            cancellation_token.raise_if_cancelled()
 
         if not video_path.exists():
             raise AudioProcessingError(f"Video file not found: {video_path}")
@@ -115,6 +128,16 @@ class SubtitleGenerator:
         video_resolved = video_path.resolve()
         srt_resolved = srt_path.resolve()
         output_resolved = output_path.resolve()
+        output_resolved.parent.mkdir(parents=True, exist_ok=True)
+        tmp_output = make_atomic_temp_path(output_resolved)
+        ext = output_resolved.suffix.lower() or ".mp4"
+        mux_fmt_map = {
+            ".mp4": "mp4",
+            ".mov": "mov",
+            ".mkv": "matroska",
+            ".webm": "webm",
+            ".avi": "avi",
+        }
 
         srt_escaped = escape_ffmpeg_filter_path(srt_resolved.name)
         cmd = [
@@ -129,22 +152,28 @@ class SubtitleGenerator:
             f"subtitles={srt_escaped}",
             "-c:a",
             "copy",
-            str(output_resolved),
         ]
+        if ext in mux_fmt_map:
+            cmd.extend(["-f", mux_fmt_map[ext]])
+        cmd.append(str(tmp_output))
 
-        def _run():
-            res = subprocess.run(
+        try:
+            rc, _stdout, stderr = await run_subprocess_cancellable(
                 cmd,
                 cwd=str(srt_resolved.parent),
-                stdout=subprocess.PIPE,
-                stderr=subprocess.PIPE,
-                timeout=120,
+                timeout=120.0,
+                cancellation_token=cancellation_token,
             )
-            if res.returncode != 0:
-                err = res.stderr.decode(errors="replace") if res.stderr else "Unknown error"
+            if rc != 0:
+                err = stderr.decode(errors="replace") if stderr else "Unknown error"
                 raise AudioProcessingError(f"Subtitle burn-in failed: {err[:500]}")
-
-        await asyncio.to_thread(_run)
+            await asyncio.to_thread(os.replace, tmp_output, output_resolved)
+        except (AudioProcessingError, JobCancelledError):
+            tmp_output.unlink(missing_ok=True)
+            raise
+        except Exception:
+            tmp_output.unlink(missing_ok=True)
+            raise
 
         log.info("subtitles_burned", output=str(output_path))
         return output_path

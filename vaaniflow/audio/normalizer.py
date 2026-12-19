@@ -3,14 +3,14 @@ Audio normalization utilities.
 Volume leveling and sample rate conversion.
 """
 
-import asyncio
 import shutil
-import subprocess
 from pathlib import Path
 
 import structlog
 
+from vaaniflow.cancellation import CancellationToken, JobCancelledError
 from vaaniflow.exceptions import AudioProcessingError
+from vaaniflow.utils.subprocess_utils import run_subprocess_cancellable
 
 log = structlog.get_logger(__name__)
 
@@ -30,6 +30,8 @@ class AudioNormalizer:
         input_path: Path,
         output_path: Path | None = None,
         target_lufs: float = -16.0,
+        *,
+        cancellation_token: CancellationToken | None = None,
     ) -> Path:
         """
         Normalize audio volume using EBU R128 loudness normalization.
@@ -70,15 +72,14 @@ class AudioNormalizer:
                 str(output_path),
             ]
 
-            def _run():
-                res = subprocess.run(
-                    cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=60
-                )
-                if res.returncode != 0:
-                    err = res.stderr.decode(errors="replace") if res.stderr else "Unknown error"
-                    raise AudioProcessingError(f"Volume normalization failed: {err[:500]}")
-
-            await asyncio.to_thread(_run)
+            rc, _stdout, stderr = await run_subprocess_cancellable(
+                cmd,
+                timeout=60.0,
+                cancellation_token=cancellation_token,
+            )
+            if rc != 0:
+                err = stderr.decode(errors="replace") if stderr else "Unknown error"
+                raise AudioProcessingError(f"Volume normalization failed: {err[:500]}")
 
             log.info(
                 "volume_normalized",
@@ -89,7 +90,7 @@ class AudioNormalizer:
 
             return output_path
 
-        except AudioProcessingError:
+        except (AudioProcessingError, JobCancelledError):
             raise
         except Exception as e:
             raise AudioProcessingError(f"Volume normalization failed ({type(e).__name__}): {e}")
@@ -99,6 +100,8 @@ class AudioNormalizer:
         input_path: Path,
         output_path: Path | None = None,
         target_rate: int = 16000,
+        *,
+        cancellation_token: CancellationToken | None = None,
     ) -> Path:
         """
         Convert audio sample rate.
@@ -134,14 +137,13 @@ class AudioNormalizer:
                 str(output_path),
             ]
 
-            def _run():
-                res = subprocess.run(
-                    cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=60
-                )
-                if res.returncode != 0:
-                    raise AudioProcessingError("Sample rate conversion failed")
-
-            await asyncio.to_thread(_run)
+            rc, _stdout, _stderr = await run_subprocess_cancellable(
+                cmd,
+                timeout=60.0,
+                cancellation_token=cancellation_token,
+            )
+            if rc != 0:
+                raise AudioProcessingError("Sample rate conversion failed")
 
             log.info(
                 "sample_rate_converted",
@@ -152,7 +154,7 @@ class AudioNormalizer:
 
             return output_path
 
-        except AudioProcessingError:
+        except (AudioProcessingError, JobCancelledError):
             raise
         except Exception as e:
             raise AudioProcessingError(f"Sample rate conversion failed ({type(e).__name__}): {e}")

@@ -5,7 +5,6 @@ Integration tests for P0-07, P0-09, P0-10 (Compose), and P0-12 (API rate/concurr
 import io
 import struct
 from pathlib import Path
-from unittest.mock import AsyncMock, patch
 
 import pytest
 from fastapi.testclient import TestClient
@@ -187,50 +186,49 @@ class TestRateAndConcurrencyLimits:
         monkeypatch.setattr(settings, "max_concurrent_jobs_global", 100)
         job_submission_limiter.reset()
 
-        with patch("api.routes.jobs.run_pipeline_task", new_callable=AsyncMock):
-            for _ in range(2):
-                resp = api_client.post(
-                    "/jobs/",
-                    files={"file": ("test.wav", io.BytesIO(_make_valid_wav_bytes()), "audio/wav")},
-                    data={"target_language": "hi", "source_language": "en", "tts_provider": "sarvam"},
-                )
-                assert resp.status_code == 202
-
-            flood_resp = api_client.post(
+        for _ in range(2):
+            resp = api_client.post(
                 "/jobs/",
                 files={"file": ("test.wav", io.BytesIO(_make_valid_wav_bytes()), "audio/wav")},
                 data={"target_language": "hi", "source_language": "en", "tts_provider": "sarvam"},
             )
-            assert flood_resp.status_code == 429
-            assert "Retry-After" in flood_resp.headers
-            assert flood_resp.headers["X-Frame-Options"] == "DENY"
+            assert resp.status_code == 202
+
+        flood_resp = api_client.post(
+            "/jobs/",
+            files={"file": ("test.wav", io.BytesIO(_make_valid_wav_bytes()), "audio/wav")},
+            data={"target_language": "hi", "source_language": "en", "tts_provider": "sarvam"},
+        )
+        assert flood_resp.status_code == 429
+        assert "Retry-After" in flood_resp.headers
+        assert flood_resp.headers["X-Frame-Options"] == "DENY"
 
     async def test_concurrent_job_cap_returns_429(self, api_client, monkeypatch):
-        from api.routes.jobs import job_repo
+        from api.dependencies import get_or_create_container
 
         monkeypatch.setattr(settings, "rate_limit_jobs_per_minute", 50)
         monkeypatch.setattr(settings, "max_concurrent_jobs_per_tenant", 1)
         monkeypatch.setattr(settings, "max_concurrent_jobs_global", 10)
 
+        repo = get_or_create_container(app).job_repo
         active_job = DubbingJob(
             owner_id="local_admin",
             tenant_id="local",
             status=JobStatus.SYNTHESIZING,
             config=DubbingJobConfig(target_language=SupportedLanguage.HINDI),
         )
-        await job_repo.save(active_job)
+        await repo.save(active_job)
 
         try:
-            with patch("api.routes.jobs.run_pipeline_task", new_callable=AsyncMock):
-                resp = api_client.post(
-                    "/jobs/",
-                    files={"file": ("test.wav", io.BytesIO(_make_valid_wav_bytes()), "audio/wav")},
-                    data={"target_language": "hi", "source_language": "en", "tts_provider": "sarvam"},
-                )
+            resp = api_client.post(
+                "/jobs/",
+                files={"file": ("test.wav", io.BytesIO(_make_valid_wav_bytes()), "audio/wav")},
+                data={"target_language": "hi", "source_language": "en", "tts_provider": "sarvam"},
+            )
             assert resp.status_code == 429
             assert resp.headers["Retry-After"] == "5"
         finally:
-            await job_repo.delete(active_job.job_id)
+            await repo.delete(active_job.job_id)
 
     def test_auth_failure_rate_limit_returns_429(self, monkeypatch):
         monkeypatch.setattr(settings, "api_key", "real-secret")
@@ -258,3 +256,4 @@ def test_docker_compose_hardening_invariants():
     assert "REDIS_PASSWORD:?set REDIS_PASSWORD" in content
     assert "--aclfile /tmp/users.acl" in content
     assert "service_healthy" in content
+    assert "vaaniflow.worker" in content

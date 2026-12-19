@@ -26,8 +26,9 @@ build/
 .DS_Store
 Thumbs.db
 
-# Outputs
+# Outputs & local runtime data
 outputs/
+data/
 *.wav
 *.mp3
 

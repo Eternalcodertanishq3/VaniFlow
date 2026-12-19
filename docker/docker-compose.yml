@@ -11,6 +11,9 @@ services:
       - ENVIRONMENT=${ENVIRONMENT:-production}
       - LOG_LEVEL=${LOG_LEVEL:-INFO}
       - VAANIFLOW_API_KEY=${VAANIFLOW_API_KEY:?set VAANIFLOW_API_KEY}
+      - DATA_DIR=/app/data
+      - OUTPUT_DIR=/app/outputs
+      - DATABASE_URL=${DATABASE_URL:-sqlite+aiosqlite:////app/data/vaaniflow.db}
       - REDIS_URL=redis://vaaniflow:${REDIS_PASSWORD:?set REDIS_PASSWORD}@redis:6379
       - ELEVENLABS_API_KEY=${ELEVENLABS_API_KEY:-}
       - SARVAM_API_KEY=${SARVAM_API_KEY:-}
@@ -23,6 +26,33 @@ services:
         condition: service_healthy
     volumes:
       - ../outputs:/app/outputs
+      - vaaniflow_data:/app/data
+
+  worker:
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile
+    command: ["python", "-m", "vaaniflow.worker"]
+    environment:
+      - ENVIRONMENT=${ENVIRONMENT:-production}
+      - LOG_LEVEL=${LOG_LEVEL:-INFO}
+      - DATA_DIR=/app/data
+      - OUTPUT_DIR=/app/outputs
+      - DATABASE_URL=${DATABASE_URL:-sqlite+aiosqlite:////app/data/vaaniflow.db}
+      - REDIS_URL=redis://vaaniflow:${REDIS_PASSWORD:?set REDIS_PASSWORD}@redis:6379
+      - ELEVENLABS_API_KEY=${ELEVENLABS_API_KEY:-}
+      - SARVAM_API_KEY=${SARVAM_API_KEY:-}
+      - GOOGLE_TRANSLATE_API_KEY=${GOOGLE_TRANSLATE_API_KEY:-}
+      - STRICT_PRIVACY_MODE=${STRICT_PRIVACY_MODE:-true}
+      - WORKER_LEASE_SECONDS=${WORKER_LEASE_SECONDS:-60}
+      - WORKER_HEARTBEAT_SECONDS=${WORKER_HEARTBEAT_SECONDS:-15}
+      - WORKER_MAX_ATTEMPTS=${WORKER_MAX_ATTEMPTS:-3}
+    depends_on:
+      redis:
+        condition: service_healthy
+    volumes:
+      - ../outputs:/app/outputs
+      - vaaniflow_data:/app/data
 
   redis:
     image: redis:7-alpine
@@ -43,3 +73,4 @@ services:
 
 volumes:
   redis_data:
+  vaaniflow_data:

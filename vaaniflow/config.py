@@ -37,8 +37,21 @@ class Settings(BaseSettings):
     provider_timeout_seconds: int = Field(default=30, alias="PROVIDER_TIMEOUT_SECONDS")
     max_retries: int = Field(default=3, alias="MAX_RETRIES")
 
-    # Output
+    # Output & Durable Data Storage
     output_dir: str = Field(default="outputs", alias="OUTPUT_DIR")
+    data_dir: str = Field(default="data", alias="DATA_DIR")
+    database_url: str = Field(default="", alias="DATABASE_URL")
+    job_storage_backend: str = Field(default="db", alias="JOB_STORAGE_BACKEND")
+
+    # Worker & Retention GC
+    worker_id: str = Field(default="", alias="WORKER_ID")
+    worker_lease_seconds: int = Field(default=60, alias="WORKER_LEASE_SECONDS")
+    worker_heartbeat_seconds: int = Field(default=15, alias="WORKER_HEARTBEAT_SECONDS")
+    worker_poll_interval_seconds: float = Field(default=1.0, alias="WORKER_POLL_INTERVAL_SECONDS")
+    worker_max_attempts: int = Field(default=3, alias="WORKER_MAX_ATTEMPTS")
+    artifact_retention_seconds: int = Field(default=86400 * 7, alias="ARTIFACT_RETENTION_SECONDS")
+    tmp_orphan_max_age_seconds: int = Field(default=3600, alias="TMP_ORPHAN_MAX_AGE_SECONDS")
+    gc_interval_seconds: float = Field(default=300.0, alias="GC_INTERVAL_SECONDS")
 
     # Whisper model
     whisper_model_size: str = Field(default="base", alias="WHISPER_MODEL_SIZE")
@@ -131,3 +144,16 @@ def build_redis_kwargs(url: str) -> dict[str, Any]:
     if url.lower().startswith("rediss://") and settings.redis_ssl_ca_certs.strip():
         return {"ssl_ca_certs": settings.redis_ssl_ca_certs.strip()}
     return {}
+
+
+def resolve_database_url(cfg: Settings | None = None) -> str:
+    """Resolve DATABASE_URL, defaulting to zero-daemon SQLite WAL under DATA_DIR."""
+    active = cfg if cfg is not None else settings
+    configured = active.database_url.strip()
+    if configured:
+        return configured
+    from pathlib import Path
+
+    db_path = Path(active.data_dir).resolve() / "vaaniflow.db"
+    db_path.parent.mkdir(parents=True, exist_ok=True)
+    return f"sqlite+aiosqlite:///{db_path.as_posix()}"

@@ -13,6 +13,7 @@ import structlog
 
 from vaaniflow.config import settings
 from vaaniflow.exceptions import AudioProcessingError
+from vaaniflow.storage.artifact_store import write_bytes_atomic
 
 log = structlog.get_logger(__name__)
 
@@ -49,11 +50,10 @@ async def read_audio_async(path: Path) -> bytes:
 
 async def write_audio_async(path: Path, data: bytes) -> None:
     """
-    Write audio data to file asynchronously.
+    Write audio data to file asynchronously using atomic temp -> fsync -> os.replace.
 
     Uses asyncio.to_thread to avoid blocking the event loop
     during large file writes (e.g. 50MB+ dubbed audio output).
     """
-    path.parent.mkdir(parents=True, exist_ok=True)
-    await asyncio.to_thread(path.write_bytes, data)
+    await asyncio.to_thread(write_bytes_atomic, path, data)
     log.debug("audio_written_async", path=str(path), size_bytes=len(data))

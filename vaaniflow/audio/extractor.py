@@ -12,7 +12,9 @@ from pathlib import Path
 
 import structlog
 
+from vaaniflow.cancellation import CancellationToken, JobCancelledError
 from vaaniflow.exceptions import AudioProcessingError
+from vaaniflow.utils.subprocess_utils import run_subprocess_cancellable
 
 log = structlog.get_logger(__name__)
 
@@ -73,7 +75,13 @@ class AudioExtractor:
         """Check ffmpeg availability dynamically (not cached at init)."""
         return _resolve_ffmpeg() is not None
 
-    async def extract(self, input_path: Path, output_dir: Path | None = None) -> Path:
+    async def extract(
+        self,
+        input_path: Path,
+        output_dir: Path | None = None,
+        *,
+        cancellation_token: CancellationToken | None = None,
+    ) -> Path:
         """
         Extract audio from a video/audio file.
 
@@ -85,13 +93,18 @@ class AudioExtractor:
         Args:
             input_path: Path to input video/audio file.
             output_dir: Optional directory for extracted WAV output.
+            cancellation_token: Optional cooperative cancellation token.
 
         Returns:
             Path to extracted WAV audio file (16kHz mono).
 
         Raises:
             AudioProcessingError on failure.
+            JobCancelledError if cancelled.
         """
+        if cancellation_token is not None:
+            cancellation_token.raise_if_cancelled()
+
         if not input_path.exists():
             raise AudioProcessingError(f"Input file not found: {input_path}")
 
@@ -106,7 +119,9 @@ class AudioExtractor:
 
         # Strategy 1: Use ffmpeg if available (handles everything)
         if self._has_ffmpeg:
-            return await self._extract_with_ffmpeg(input_path, output_dir=output_dir)
+            return await self._extract_with_ffmpeg(
+                input_path, output_dir=output_dir, cancellation_token=cancellation_token
+            )
 
         # Strategy 2: WAV files — use pure Python wave module
         if suffix == ".wav":
@@ -131,14 +146,16 @@ class AudioExtractor:
         )
 
     async def _extract_with_ffmpeg(
-        self, input_path: Path, output_dir: Path | None = None
+        self,
+        input_path: Path,
+        output_dir: Path | None = None,
+        *,
+        cancellation_token: CancellationToken | None = None,
     ) -> Path:
-        """Extract audio using ffmpeg subprocess (preferred method)."""
+        """Extract audio using cancellable async ffmpeg subprocess (preferred method)."""
         output_path = _allocate_temp_wav(output_dir)
 
-        def _run_ffmpeg() -> Path:
-            import subprocess
-
+        try:
             ffmpeg_path = _resolve_ffmpeg()
             if not ffmpeg_path:
                 raise AudioProcessingError("ffmpeg not found in PATH")
@@ -157,22 +174,21 @@ class AudioExtractor:
                     "default=noprint_wrappers=1:nokey=1",
                     str(input_path),
                 ]
-                probe_res = subprocess.run(
+                probe_rc, probe_stdout, probe_stderr = await run_subprocess_cancellable(
                     probe_cmd,
-                    stdout=subprocess.PIPE,
-                    stderr=subprocess.PIPE,
-                    timeout=30,
+                    timeout=30.0,
+                    cancellation_token=cancellation_token,
                 )
-                if probe_res.returncode != 0:
+                if probe_rc != 0:
                     probe_err = (
-                        probe_res.stderr.decode(errors="replace")
-                        if probe_res.stderr
+                        probe_stderr.decode(errors="replace")
+                        if probe_stderr
                         else "ffprobe preflight failed"
                     )
                     raise AudioProcessingError(
-                        f"ffprobe preflight rejected input (code {probe_res.returncode}): {probe_err[:500]}"
+                        f"ffprobe preflight rejected input (code {probe_rc}): {probe_err[:500]}"
                     )
-                format_name = probe_res.stdout.decode(errors="replace").strip().lower()
+                format_name = probe_stdout.decode(errors="replace").strip().lower()
                 demuxers = {tok.strip() for tok in format_name.split(",") if tok.strip()}
                 if not demuxers or (demuxers & BLOCKED_DEMUXERS):
                     raise AudioProcessingError(
@@ -197,30 +213,20 @@ class AudioExtractor:
                 str(output_path),
             ]
 
-            result = subprocess.run(
+            rc, _stdout, stderr = await run_subprocess_cancellable(
                 cmd,
-                stdout=subprocess.PIPE,
-                stderr=subprocess.PIPE,
-                timeout=120,
+                timeout=120.0,
+                cancellation_token=cancellation_token,
             )
 
-            if result.returncode != 0:
-                error_msg = (
-                    result.stderr.decode(errors="replace")
-                    if result.stderr
-                    else "Unknown ffmpeg error"
-                )
+            if rc != 0:
+                error_msg = stderr.decode(errors="replace") if stderr else "Unknown ffmpeg error"
                 raise AudioProcessingError(
-                    f"ffmpeg extraction failed (code {result.returncode}): {error_msg[:500]}"
+                    f"ffmpeg extraction failed (code {rc}): {error_msg[:500]}"
                 )
 
             if not output_path.exists() or output_path.stat().st_size == 0:
                 raise AudioProcessingError("ffmpeg produced empty output file")
-
-            return output_path
-
-        try:
-            output_path = await asyncio.to_thread(_run_ffmpeg)
 
             log.info(
                 "audio_extraction_completed",
@@ -230,7 +236,7 @@ class AudioExtractor:
             )
             return output_path
 
-        except AudioProcessingError:
+        except (AudioProcessingError, JobCancelledError):
             output_path.unlink(missing_ok=True)
             raise
         except FileNotFoundError as e:
@@ -403,43 +409,41 @@ class AudioExtractor:
 
         return await asyncio.to_thread(_read_duration)
 
-    async def _get_duration_ffprobe(self, audio_path: Path) -> float:
-        """Get duration using ffprobe."""
-
-        def _run():
-            import subprocess
-
-            ffprobe_path = _resolve_ffprobe()
-            if not ffprobe_path:
-                raise AudioProcessingError("ffprobe not found in PATH")
-            cmd = [
-                ffprobe_path,  # use full resolved path (Windows compat)
-                "-v",
-                "error",
-                "-protocol_whitelist",
-                "file,pipe",
-                "-show_entries",
-                "format=duration",
-                "-of",
-                "default=noprint_wrappers=1:nokey=1",
-                str(audio_path),
-            ]
-
-            result = subprocess.run(
-                cmd,
-                stdout=subprocess.PIPE,
-                stderr=subprocess.PIPE,
-                timeout=30,
-            )
-
-            if result.returncode != 0:
-                raise AudioProcessingError("ffprobe failed")
-
-            duration_s = float(result.stdout.decode().strip())
-            return duration_s * 1000
+    async def _get_duration_ffprobe(
+        self,
+        audio_path: Path,
+        *,
+        cancellation_token: CancellationToken | None = None,
+    ) -> float:
+        """Get duration using cancellable async ffprobe."""
+        ffprobe_path = _resolve_ffprobe()
+        if not ffprobe_path:
+            raise AudioProcessingError("ffprobe not found in PATH")
+        cmd = [
+            ffprobe_path,  # use full resolved path (Windows compat)
+            "-v",
+            "error",
+            "-protocol_whitelist",
+            "file,pipe",
+            "-show_entries",
+            "format=duration",
+            "-of",
+            "default=noprint_wrappers=1:nokey=1",
+            str(audio_path),
+        ]
 
         try:
-            return await asyncio.to_thread(_run)
+            rc, stdout, _stderr = await run_subprocess_cancellable(
+                cmd,
+                timeout=30.0,
+                cancellation_token=cancellation_token,
+            )
+            if rc != 0:
+                raise AudioProcessingError("ffprobe failed")
+            duration_s = float(stdout.decode().strip())
+            return duration_s * 1000
+        except JobCancelledError:
+            raise
         except (ValueError, AudioProcessingError) as e:
             raise AudioProcessingError(f"Failed to get audio duration: {e}")
 

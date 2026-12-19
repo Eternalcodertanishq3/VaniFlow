@@ -98,17 +98,39 @@ def mock_redis_cache():
 
 
 @pytest.fixture
-def api_client(monkeypatch):
-    """Authenticated TestClient fixture for FastAPI endpoints on trusted localhost."""
+def api_client(monkeypatch, tmp_path):
+    """Authenticated TestClient fixture backed by an isolated scratch SQLite WAL DB."""
+    from api.dependencies import build_app_container
+
     test_key = "test-suite-api-key"
+    data_dir = tmp_path / "data"
+    out_dir = tmp_path / "outputs"
+    data_dir.mkdir(parents=True, exist_ok=True)
+    out_dir.mkdir(parents=True, exist_ok=True)
+
     monkeypatch.setattr(settings, "environment", "development")
     monkeypatch.setattr(settings, "api_key", test_key)
     monkeypatch.setattr(settings, "api_keys", "")
-    return TestClient(
+    monkeypatch.setattr(settings, "data_dir", str(data_dir))
+    monkeypatch.setattr(settings, "output_dir", str(out_dir))
+    monkeypatch.setattr(
+        settings,
+        "database_url",
+        f"sqlite+aiosqlite:///{(data_dir / 'test_vaaniflow.db').as_posix()}",
+    )
+
+    container = build_app_container(settings)
+    app.state.settings = settings
+    app.state.container = container
+
+    with TestClient(
         app,
         base_url="http://localhost",
         headers={"X-API-Key": test_key},
-    )
+    ) as client:
+        yield client
+
+    app.state.container = None
 
 
 @pytest.fixture
@@ -241,12 +263,39 @@ def mock_back_translation_scorer():
 
 @pytest.fixture
 def mock_job_repo():
-    """Mock DubbingJobRepository for API tests."""
-    with patch("api.routes.jobs.job_repo") as mock:
-        mock.save = AsyncMock(return_value=True)
-        mock.get = AsyncMock(return_value=None)
-        mock.list_all = AsyncMock(return_value=[])
-        mock.list_by_owner = AsyncMock(return_value=[])
-        mock.count_active_jobs = AsyncMock(return_value=0)
-        mock.delete = AsyncMock(return_value=True)
+    """Mock SQLJobRepository injected via FastAPI dependency_overrides."""
+    from api.dependencies import get_job_repo
+
+    mock = AsyncMock()
+    mock.save = AsyncMock(return_value=True)
+    mock.get = AsyncMock(return_value=None)
+    mock.list_all = AsyncMock(return_value=[])
+    mock.list_by_owner = AsyncMock(return_value=[])
+    mock.count_active_jobs = AsyncMock(return_value=0)
+    mock.delete = AsyncMock(return_value=True)
+    mock.request_cancel = AsyncMock(return_value=None)
+    mock.register_artifact = AsyncMock(return_value="art-1")
+    mock.get_artifacts = AsyncMock(return_value=[])
+    mock.get_cost_snapshot = AsyncMock(
+        return_value={
+            "cost_optimization": {
+                "translation_api_calls_made": 0,
+                "translation_api_calls_avoided_via_cache": 0,
+                "cache_hit_rate_pct": 0.0,
+                "estimated_translation_savings_usd": 0.0,
+                "estimated_translation_spent_usd": 0.0,
+            },
+            "tts_costs": {},
+            "operations": {
+                "total_jobs_completed": 0,
+                "total_segments_processed": 0,
+                "uptime_seconds": 0,
+            },
+            "provider_call_breakdown": {},
+        }
+    )
+    app.dependency_overrides[get_job_repo] = lambda: mock
+    try:
         yield mock
+    finally:
+        app.dependency_overrides.pop(get_job_repo, None)

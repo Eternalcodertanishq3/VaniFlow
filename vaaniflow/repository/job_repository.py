@@ -20,10 +20,12 @@ JOB_TTL_SECONDS = 86400 * 7  # 7 days
 ACTIVE_JOB_STATUSES = frozenset(
     {
         JobStatus.PENDING,
+        JobStatus.QUEUED,
         JobStatus.TRANSCRIBING,
         JobStatus.TRANSLATING,
         JobStatus.SYNTHESIZING,
         JobStatus.STITCHING,
+        JobStatus.CANCELLING,
     }
 )
 

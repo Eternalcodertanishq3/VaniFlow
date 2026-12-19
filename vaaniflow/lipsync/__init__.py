@@ -20,6 +20,7 @@ import structlog
 
 from vaaniflow.lipsync.musetalk_generator import MuseTalkGenerator
 from vaaniflow.models import AudioSegment
+from vaaniflow.storage.artifact_store import write_text_atomic
 
 log = structlog.get_logger(__name__)
 
@@ -201,6 +202,6 @@ class LipSyncExporter:
 
     @staticmethod
     def _write_manifest(path: Path, manifest: LipSyncManifest):
-        """Write manifest to disk (runs in thread pool)."""
-        with open(path, "w", encoding="utf-8") as f:
-            json.dump(manifest.to_dict(), f, indent=2, ensure_ascii=False)
+        """Atomically write manifest JSON to disk (runs in thread pool)."""
+        payload = json.dumps(manifest.to_dict(), indent=2, ensure_ascii=False)
+        write_text_atomic(path, payload, encoding="utf-8")

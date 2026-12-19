@@ -5,16 +5,19 @@ Uses native FFmpeg filtergraphs for highly efficient stream processing.
 
 import asyncio
 import math
+import os
 import shutil
-import subprocess
 import tempfile
 from pathlib import Path
 
 import structlog
 
+from vaaniflow.cancellation import CancellationToken, JobCancelledError
 from vaaniflow.config import settings
 from vaaniflow.exceptions import AudioProcessingError, AudioStitchingError
 from vaaniflow.models import AudioSegment
+from vaaniflow.storage.artifact_store import make_atomic_temp_path
+from vaaniflow.utils.subprocess_utils import run_subprocess_cancellable
 
 log = structlog.get_logger(__name__)
 
@@ -59,27 +62,38 @@ class AudioStitcher:
         segments: list[AudioSegment],
         total_duration_ms: float,
         job_id: str,
+        *,
+        preserve_timing: bool = True,
+        cancellation_token: CancellationToken | None = None,
     ) -> Path:
         """
-        Stitch all TTS segments into a single audio file with original timing.
+        Stitch all TTS segments into a single audio file atomically.
 
         Args:
             segments: List of AudioSegments with audio_bytes populated.
             total_duration_ms: Total duration of the original audio.
             job_id: Job ID for output filename.
+            preserve_timing: When False, disables atempo speedup/clamping and trailing padding.
+            cancellation_token: Optional cooperative cancellation token.
 
         Returns:
             Path to the stitched output audio file.
         """
+        if cancellation_token is not None:
+            cancellation_token.raise_if_cancelled()
+
         log.info(
             "stitching_started_ffmpeg",
             segments=len(segments),
             total_duration_ms=total_duration_ms,
             job_id=job_id,
+            preserve_timing=preserve_timing,
         )
 
         self.last_segment_timings = []
+        self.output_dir.mkdir(parents=True, exist_ok=True)
         output_path = self.output_dir / f"dubbed_{job_id}.wav"
+        tmp_output_path = make_atomic_temp_path(output_path)
 
         ffmpeg_path = _resolve_ffmpeg()
         if not ffmpeg_path:
@@ -97,6 +111,9 @@ class AudioStitcher:
                 input_idx = 0
 
                 for i, segment in enumerate(segments):
+                    if cancellation_token is not None:
+                        cancellation_token.raise_if_cancelled()
+
                     if not segment.audio_bytes:
                         log.warning("segment_missing_audio", index=segment.index)
                         continue
@@ -104,7 +121,7 @@ class AudioStitcher:
                     # Pre-silence / overlap handling based on cumulative cursor_ms
                     gap_ms = segment.start_ms - cursor_ms
                     overlap_ms = 0.0
-                    if gap_ms > 0.5:
+                    if preserve_timing and gap_ms > 0.5:
                         gap_sec = gap_ms / 1000.0
                         silence_label = f"silence{i}"
                         filter_parts.append(
@@ -113,7 +130,7 @@ class AudioStitcher:
                         concat_inputs.append(f"[{silence_label}]")
                         cursor_ms += gap_ms
                         log.debug("gap_silence_added", index=i, gap_ms=round(gap_ms, 1))
-                    elif gap_ms < -0.5:
+                    elif preserve_timing and gap_ms < -0.5:
                         overlap_ms = -gap_ms
                         log.warning(
                             "segment_overlap_shift",
@@ -130,7 +147,9 @@ class AudioStitcher:
                     inputs.append(str(seg_file))
 
                     # Get actual duration to determine time-fit adjustments
-                    duration_sec = await self._get_duration(seg_file)
+                    duration_sec = await self._get_duration(
+                        seg_file, cancellation_token=cancellation_token
+                    )
                     actual_ms = duration_sec * 1000.0
                     expected_ms = max(0.0, segment.end_ms - segment.start_ms)
 
@@ -138,7 +157,14 @@ class AudioStitcher:
                     overflow_ms = 0.0
                     placed_ms = 0.0
 
-                    if expected_ms > 0 and actual_ms > expected_ms + 1.0:
+                    if not preserve_timing:
+                        filter_parts.append(
+                            f"[{input_idx}:a]aformat=sample_rates=44100:channel_layouts=mono[{audio_label}]"
+                        )
+                        concat_inputs.append(f"[{audio_label}]")
+                        placed_ms = actual_ms if actual_ms > 0 else expected_ms
+                        cursor_ms += placed_ms
+                    elif expected_ms > 0 and actual_ms > expected_ms + 1.0:
                         ratio = actual_ms / expected_ms
                         if ratio <= 1.5:
                             filter_parts.append(
@@ -206,8 +232,8 @@ class AudioStitcher:
                     )
                     input_idx += 1
 
-                # Add final padding to match total duration
-                if concat_inputs and total_duration_ms > cursor_ms + 0.5:
+                # Add final padding to match total duration when preserve_timing is enabled
+                if preserve_timing and concat_inputs and total_duration_ms > cursor_ms + 0.5:
                     pad_ms = total_duration_ms - cursor_ms
                     pad_sec = pad_ms / 1000.0
                     filter_parts.append(
@@ -229,7 +255,7 @@ class AudioStitcher:
 
                 filtergraph = ";".join(filter_parts)
 
-                # Construct FFmpeg command using full resolved executable path
+                # Construct FFmpeg command writing to sibling atomic temp file first
                 cmd = [ffmpeg_path, "-nostdin", "-y"]
                 for inp in inputs:
                     cmd.extend(["-protocol_whitelist", "file,pipe", "-i", inp])
@@ -246,26 +272,28 @@ class AudioStitcher:
                         "44100",
                         "-c:a",
                         "pcm_s16le",
-                        str(output_path),
+                        "-f",
+                        "wav",
+                        str(tmp_output_path),
                     ]
                 )
 
                 log.debug("ffmpeg_stitching_cmd", command=" ".join(cmd))
 
-                def _run_stitch() -> None:
-                    res = subprocess.run(
-                        cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=120
-                    )
-                    if res.returncode != 0:
-                        err = res.stderr.decode(errors="replace") if res.stderr else "Unknown error"
-                        log.error("ffmpeg_stitching_failed", stderr=err[:500])
-                        raise AudioProcessingError(f"FFmpeg stitching failed: {err[:500]}")
+                rc, _stdout, stderr = await run_subprocess_cancellable(
+                    cmd,
+                    timeout=120.0,
+                    cancellation_token=cancellation_token,
+                )
+                if rc != 0:
+                    err = stderr.decode(errors="replace") if stderr else "Unknown error"
+                    log.error("ffmpeg_stitching_failed", stderr=err[:500])
+                    raise AudioProcessingError(f"FFmpeg stitching failed: {err[:500]}")
 
-                await asyncio.to_thread(_run_stitch)
-
-                # Output validation
-                if not output_path.exists():
+                if not tmp_output_path.exists():
                     raise AudioProcessingError("FFmpeg completed but output file is missing")
+
+                await asyncio.to_thread(os.replace, tmp_output_path, output_path)
 
                 log.info(
                     "stitching_completed",
@@ -275,16 +303,36 @@ class AudioStitcher:
 
                 return output_path
 
-        except AudioProcessingError:
+        except (AudioProcessingError, JobCancelledError):
+            tmp_output_path.unlink(missing_ok=True)
             raise
         except Exception as e:
+            tmp_output_path.unlink(missing_ok=True)
             raise AudioProcessingError(f"Audio stitching failed ({type(e).__name__}): {e}")
 
     async def merge_video_and_audio(
-        self, original_video_path: Path, dubbed_audio_path: Path, job_id: str
+        self,
+        original_video_path: Path,
+        dubbed_audio_path: Path,
+        job_id: str,
+        *,
+        cancellation_token: CancellationToken | None = None,
     ) -> Path:
-        """Combine original video stream with new dubbed audio track into a video file."""
-        output_video_path = self.output_dir / f"dubbed_video_{job_id}{original_video_path.suffix}"
+        """Combine original video stream with new dubbed audio track atomically."""
+        if cancellation_token is not None:
+            cancellation_token.raise_if_cancelled()
+
+        self.output_dir.mkdir(parents=True, exist_ok=True)
+        ext = original_video_path.suffix.lower() or ".mp4"
+        output_video_path = self.output_dir / f"dubbed_video_{job_id}{ext}"
+        tmp_video_path = make_atomic_temp_path(output_video_path)
+        mux_fmt_map = {
+            ".mp4": "mp4",
+            ".mov": "mov",
+            ".mkv": "matroska",
+            ".webm": "webm",
+            ".avi": "avi",
+        }
         ffmpeg_path = _resolve_ffmpeg()
         if not ffmpeg_path:
             raise AudioStitchingError("ffmpeg not found in PATH")
@@ -293,79 +341,93 @@ class AudioStitcher:
         if not dubbed_audio_path.exists():
             raise AudioStitchingError(f"Dubbed audio not found: {dubbed_audio_path}")
 
-        def _run_merge() -> Path:
-            cmd = [
-                ffmpeg_path,
-                "-nostdin",
-                "-y",
-                "-protocol_whitelist",
-                "file,pipe",
-                "-i",
-                str(original_video_path),
-                "-protocol_whitelist",
-                "file,pipe",
-                "-i",
-                str(dubbed_audio_path),
-                "-map",
-                "0:v:0",
-                "-map",
-                "1:a:0",
-                "-c:v",
-                "copy",
-                "-c:a",
-                "aac",
-                "-shortest",
-                str(output_video_path),
-            ]
-            try:
-                res = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=120)
-            except (subprocess.SubprocessError, OSError) as e:
-                output_video_path.unlink(missing_ok=True)
-                log.error("video_audio_merge_failed", error=str(e), output=str(output_video_path))
-                raise AudioStitchingError(f"FFmpeg video/audio merge failed: {e}") from e
+        cmd = [
+            ffmpeg_path,
+            "-nostdin",
+            "-y",
+            "-protocol_whitelist",
+            "file,pipe",
+            "-i",
+            str(original_video_path),
+            "-protocol_whitelist",
+            "file,pipe",
+            "-i",
+            str(dubbed_audio_path),
+            "-map",
+            "0:v:0",
+            "-map",
+            "1:a:0",
+            "-c:v",
+            "copy",
+            "-c:a",
+            "aac",
+            "-shortest",
+        ]
+        if ext in mux_fmt_map:
+            cmd.extend(["-f", mux_fmt_map[ext]])
+        cmd.append(str(tmp_video_path))
 
-            if res.returncode == 0 and output_video_path.exists():
-                log.info("video_audio_merged", output=str(output_video_path))
-                return output_video_path
-
-            err = res.stderr.decode(errors="replace") if res.stderr else "Unknown error"
-            output_video_path.unlink(missing_ok=True)
-            log.error(
-                "video_audio_merge_failed",
-                returncode=res.returncode,
-                stderr=err[:500],
+        try:
+            rc, _stdout, stderr = await run_subprocess_cancellable(
+                cmd,
+                timeout=120.0,
+                cancellation_token=cancellation_token,
             )
-            raise AudioStitchingError(
-                f"FFmpeg video/audio merge failed (code {res.returncode}): {err[:500]}"
-            )
+        except JobCancelledError:
+            tmp_video_path.unlink(missing_ok=True)
+            raise
+        except Exception as e:
+            tmp_video_path.unlink(missing_ok=True)
+            log.error("video_audio_merge_failed", error=str(e), output=str(output_video_path))
+            raise AudioStitchingError(f"FFmpeg video/audio merge failed: {e}") from e
 
-        return await asyncio.to_thread(_run_merge)
+        if rc == 0 and tmp_video_path.exists():
+            await asyncio.to_thread(os.replace, tmp_video_path, output_video_path)
+            log.info("video_audio_merged", output=str(output_video_path))
+            return output_video_path
 
-    async def _get_duration(self, file_path: Path) -> float:
-        """Get audio file duration using ffprobe."""
+        err = stderr.decode(errors="replace") if stderr else "Unknown error"
+        tmp_video_path.unlink(missing_ok=True)
+        log.error(
+            "video_audio_merge_failed",
+            returncode=rc,
+            stderr=err[:500],
+        )
+        raise AudioStitchingError(f"FFmpeg video/audio merge failed (code {rc}): {err[:500]}")
+
+    async def _get_duration(
+        self,
+        file_path: Path,
+        *,
+        cancellation_token: CancellationToken | None = None,
+    ) -> float:
+        """Get audio file duration using cancellable async ffprobe."""
         ffprobe_path = _resolve_ffprobe()
         if not ffprobe_path:
             return 0.0
 
-        def _run_ffprobe():
-            cmd = [
-                ffprobe_path,
-                "-v",
-                "error",
-                "-protocol_whitelist",
-                "file,pipe",
-                "-show_entries",
-                "format=duration",
-                "-of",
-                "default=noprint_wrappers=1:nokey=1",
-                str(file_path),
-            ]
-            res = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=30)
-            if res.returncode == 0:
-                try:
-                    return float(res.stdout.decode().strip())
-                except ValueError:
-                    pass
-            return 0.0
-
-        return await asyncio.to_thread(_run_ffprobe)
+        cmd = [
+            ffprobe_path,
+            "-v",
+            "error",
+            "-protocol_whitelist",
+            "file,pipe",
+            "-show_entries",
+            "format=duration",
+            "-of",
+            "default=noprint_wrappers=1:nokey=1",
+            str(file_path),
+        ]
+        try:
+            rc, stdout, _stderr = await run_subprocess_cancellable(
+                cmd,
+                timeout=30.0,
+                cancellation_token=cancellation_token,
+            )
+            if rc == 0:
+                return float(stdout.decode().strip())
+        except JobCancelledError:
+            raise
+        except Exception:
+            pass
+        return 0.0

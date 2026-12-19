@@ -71,9 +71,12 @@ class CostTracker:
                     cls._instance._initialized = False
         return cls._instance
 
-    def __init__(self):
+    def __init__(self) -> None:
         if self._initialized:
             return
+        self._init_state()
+
+    def _init_state(self) -> None:
         self._initialized = True
         self._lock = Lock()
 
@@ -86,20 +89,35 @@ class CostTracker:
 
         # Provider-level tracking
         self.provider_call_counts: dict[str, int] = {}
+        self._translation_spent_usd: float = 0.0
+        self._translation_savings_usd: float = 0.0
 
         # Timing
         self.started_at: float = time.time()
 
+    @classmethod
+    def create_isolated(cls) -> "CostTracker":
+        """Create a non-singleton CostTracker instance for DI / per-app isolation."""
+        instance = object.__new__(cls)
+        instance._init_state()
+        return instance
+
     def record_translation_call(self, provider: str, count: int = 1):
-        """Record actual API translation calls made."""
+        """Record actual API translation calls made with provider-specific unit cost."""
+        rate = PROVIDER_COSTS.get(provider)
+        unit_cost = rate.cost_per_translation_call if rate else 0.003
         with self._lock:
             self.total_translation_api_calls += count
             self.provider_call_counts[provider] = self.provider_call_counts.get(provider, 0) + count
+            self._translation_spent_usd += count * unit_cost
 
-    def record_cache_hit(self, count: int = 1):
-        """Record translation cache hits (API calls avoided)."""
+    def record_cache_hit(self, count: int = 1, provider: str | None = None):
+        """Record translation cache hits (API calls avoided) using provider rate when supplied."""
+        rate = PROVIDER_COSTS.get(provider) if provider else None
+        unit_cost = rate.cost_per_translation_call if rate else 0.003
         with self._lock:
             self.total_translation_cache_hits += count
+            self._translation_savings_usd += count * unit_cost
 
     def record_tts_call(self, provider: str, count: int = 1):
         """Record TTS API calls made."""
@@ -129,10 +147,9 @@ class CostTracker:
             total_possible = self.total_translation_api_calls + calls_avoided
             hit_rate = (calls_avoided / total_possible * 100) if total_possible > 0 else 0.0
 
-            # Estimate cost savings (using average provider cost)
-            avg_cost_per_call = 0.003  # weighted average
-            estimated_savings_usd = calls_avoided * avg_cost_per_call
-            estimated_spent_usd = self.total_translation_api_calls * avg_cost_per_call
+            # Provider-accurate translation cost & savings
+            estimated_savings_usd = self._translation_savings_usd
+            estimated_spent_usd = self._translation_spent_usd
 
             # TTS cost estimation
             tts_costs = {}
@@ -174,6 +191,8 @@ class CostTracker:
             self.total_segments_processed = 0
             self.total_jobs_completed = 0
             self.provider_call_counts = {}
+            self._translation_spent_usd = 0.0
+            self._translation_savings_usd = 0.0
             self.started_at = time.time()
 
 

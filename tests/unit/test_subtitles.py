@@ -1,6 +1,7 @@
 import shutil
 import subprocess
-from unittest.mock import MagicMock, patch
+from pathlib import Path
+from unittest.mock import patch
 
 import pytest
 
@@ -73,17 +74,15 @@ async def test_burn_subtitles_mocked_command_sanitization(tmp_path):
 
     captured: dict = {}
 
-    def fake_run(cmd, **kwargs):
+    async def fake_run(cmd, **kwargs):
         captured["cmd"] = cmd
         captured["cwd"] = kwargs.get("cwd")
-        res = MagicMock()
-        res.returncode = 0
-        res.stderr = b""
-        return res
+        Path(cmd[-1]).write_bytes(b"mp4-burned")
+        return (0, b"", b"")
 
     gen = SubtitleGenerator(enabled=True, output_dir=str(tmp_path))
     with patch("shutil.which", return_value="ffmpeg"), \
-         patch("subprocess.run", side_effect=fake_run):
+         patch("vaaniflow.subtitles.generator.run_subprocess_cancellable", side_effect=fake_run):
         await gen.burn_subtitles(vid, srt, out)
 
     cmd = captured["cmd"]

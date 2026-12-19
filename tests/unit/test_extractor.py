@@ -2,7 +2,7 @@
 Unit tests for AudioExtractor.
 """
 from pathlib import Path
-from unittest.mock import MagicMock, patch
+from unittest.mock import patch
 
 import pytest
 
@@ -33,21 +33,16 @@ class TestAudioExtractor:
         extractor = AudioExtractor()
         recorded_cmds: list[list[str]] = []
 
-        def fake_subprocess(cmd, **kwargs):
+        async def fake_subprocess(cmd, **kwargs):
             recorded_cmds.append(cmd)
-            mock_res = MagicMock()
-            mock_res.returncode = 0
-            mock_res.stderr = b""
             if "ffprobe" in cmd[0]:
-                mock_res.stdout = b"mp3\n"
-            else:
-                Path(cmd[-1]).write_bytes(b"RIFF\x00\x00\x00\x00WAVEfmt ")
-                mock_res.stdout = b""
-            return mock_res
+                return (0, b"mp3\n", b"")
+            Path(cmd[-1]).write_bytes(b"RIFF\x00\x00\x00\x00WAVEfmt ")
+            return (0, b"", b"")
 
         with patch("vaaniflow.audio.extractor._resolve_ffmpeg", return_value="ffmpeg"), \
              patch("vaaniflow.audio.extractor._resolve_ffprobe", return_value="ffprobe"), \
-             patch("subprocess.run", side_effect=fake_subprocess):
+             patch("vaaniflow.audio.extractor.run_subprocess_cancellable", side_effect=fake_subprocess):
             res = await extractor.extract(input_file, output_dir=out_dir)
             assert res.exists()
             assert res.parent == out_dir
@@ -69,20 +64,14 @@ class TestAudioExtractor:
 
         extractor = AudioExtractor()
 
-        def failing_ffmpeg(cmd, **kwargs):
-            mock_res = MagicMock()
+        async def failing_ffmpeg(cmd, **kwargs):
             if "ffprobe" in cmd[0]:
-                mock_res.returncode = 0
-                mock_res.stdout = b"mp3\n"
-                mock_res.stderr = b""
-                return mock_res
-            mock_res.returncode = 1
-            mock_res.stderr = b"Invalid data found"
-            return mock_res
+                return (0, b"mp3\n", b"")
+            return (1, b"", b"Invalid data found")
 
         with patch("vaaniflow.audio.extractor._resolve_ffmpeg", return_value="ffmpeg"), \
              patch("vaaniflow.audio.extractor._resolve_ffprobe", return_value="ffprobe"), \
-             patch("subprocess.run", side_effect=failing_ffmpeg):
+             patch("vaaniflow.audio.extractor.run_subprocess_cancellable", side_effect=failing_ffmpeg):
             with pytest.raises(AudioProcessingError):
                 await extractor.extract(input_file, output_dir=out_dir)
 
@@ -103,17 +92,13 @@ class TestAudioExtractor:
         extractor = AudioExtractor()
         cmds: list[list[str]] = []
 
-        def fake_probe(cmd, **kwargs):
+        async def fake_probe(cmd, **kwargs):
             cmds.append(cmd)
-            res = MagicMock()
-            res.returncode = 0
-            res.stdout = f"{demuxer}\n".encode()
-            res.stderr = b""
-            return res
+            return (0, f"{demuxer}\n".encode(), b"")
 
         with patch("vaaniflow.audio.extractor._resolve_ffmpeg", return_value="ffmpeg"), \
              patch("vaaniflow.audio.extractor._resolve_ffprobe", return_value="ffprobe"), \
-             patch("subprocess.run", side_effect=fake_probe):
+             patch("vaaniflow.audio.extractor.run_subprocess_cancellable", side_effect=fake_probe):
             with pytest.raises(AudioProcessingError, match="Blocked or unsupported media demuxer"):
                 await extractor.extract(input_file, output_dir=out_dir)
 
@@ -129,16 +114,12 @@ class TestAudioExtractor:
         extractor = AudioExtractor()
         captured: list[list[str]] = []
 
-        def fake_probe(cmd, **kwargs):
+        async def fake_probe(cmd, **kwargs):
             captured.append(cmd)
-            res = MagicMock()
-            res.returncode = 0
-            res.stdout = b"2.5\n"
-            res.stderr = b""
-            return res
+            return (0, b"2.5\n", b"")
 
         with patch("vaaniflow.audio.extractor._resolve_ffprobe", return_value="ffprobe"), \
-             patch("subprocess.run", side_effect=fake_probe):
+             patch("vaaniflow.audio.extractor.run_subprocess_cancellable", side_effect=fake_probe):
             dur = await extractor._get_duration_ffprobe(audio_file)
 
         assert dur == pytest.approx(2500.0)

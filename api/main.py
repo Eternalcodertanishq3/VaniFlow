@@ -26,34 +26,28 @@ UI_INDEX_PATH = Path(__file__).resolve().parent.parent / "ui" / "index.html"
 def _build_lifespan(app_settings: Settings | None = None):
     @asynccontextmanager
     async def _lifespan(app: FastAPI):
-        """Startup and shutdown lifecycle management."""
+        """Startup and shutdown lifecycle management with composition root."""
+        from api.dependencies import build_app_container
+
         cfg = app_settings if app_settings is not None else settings
         setup_logging(cfg.log_level)
         validate_startup_security(cfg)
-        log.info("vaaniflow_starting", version="2.0.0", env=cfg.environment)
+        container = build_app_container(cfg)
+        await container.init()
+        app.state.settings = cfg
+        app.state.container = container
+        log.info(
+            "vaaniflow_starting",
+            version="2.0.0",
+            env=cfg.environment,
+            storage_backend="sqlite" if container.db_manager.is_sqlite else "postgres",
+        )
         try:
             yield
         finally:
             log.info("vaaniflow_shutting_down")
-            from api import dependencies
-
-            for name, resource in (
-                ("jobs.pipeline", jobs.pipeline),
-                ("jobs.job_repo", jobs.job_repo),
-                ("dependencies._pipeline", dependencies._pipeline),
-                ("dependencies._cache", dependencies._cache),
-            ):
-                if resource is not None:
-                    try:
-                        await resource.close()
-                    except Exception as e:
-                        log.warning(
-                            "shutdown_close_failed",
-                            resource=name,
-                            error=redact_sensitive_text(str(e)),
-                        )
-            dependencies._pipeline = None
-            dependencies._cache = None
+            await container.close()
+            app.state.container = None
 
     return _lifespan
 

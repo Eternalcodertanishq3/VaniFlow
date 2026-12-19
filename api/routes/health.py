@@ -8,9 +8,10 @@ from typing import Any
 import structlog
 from fastapi import APIRouter, Depends
 
-from api.dependencies import get_current_principal
+from api.dependencies import get_current_principal, get_db_manager, get_settings
 from api.middleware.auth_middleware import AuthPrincipal
-from vaaniflow.config import build_redis_kwargs, settings
+from vaaniflow.config import Settings, build_redis_kwargs
+from vaaniflow.db.engine import DatabaseManager
 from vaaniflow.utils.logging import redact_sensitive_text
 
 router = APIRouter()
@@ -28,16 +29,26 @@ async def health_check():
 
 
 @router.get("/ready")
-async def readiness_check(principal: AuthPrincipal = Depends(get_current_principal)):
+async def readiness_check(
+    principal: AuthPrincipal = Depends(get_current_principal),
+    db_manager: DatabaseManager = Depends(get_db_manager),
+    app_settings: Settings = Depends(get_settings),
+):
     """
-    Auth-gated readiness probe — checks all dependencies.
-    Returns 200 always when authorized, marking available and missing dependencies.
+    Auth-gated readiness probe — checks database, ffmpeg, optional Redis cache, and whisper.
     """
+    db_ok = await db_manager.ping()
     ffmpeg_ok = shutil.which("ffmpeg") is not None
-    redis_ok = await _check_redis()
+    redis_ok = await _check_redis(app_settings)
     whisper_ok: bool = await _check_whisper()
 
     checks: dict[str, dict[str, Any]] = {
+        "database": {
+            "available": db_ok,
+            "required": True,
+            "backend": "sqlite_wal" if db_manager.is_sqlite else "postgres",
+            "note": "Connected" if db_ok else "Database unreachable",
+        },
         "ffmpeg": {
             "available": ffmpeg_ok,
             "required": False,
@@ -51,9 +62,9 @@ async def readiness_check(principal: AuthPrincipal = Depends(get_current_princip
             "available": redis_ok,
             "required": False,
             "note": (
-                "Connected"
+                "Connected (optional cache)"
                 if redis_ok
-                else "Not running - using in-memory fallback (jobs lost on restart)"
+                else "Not running - using DB/in-memory cache (jobs remain durable in DB)"
             ),
         },
         "whisper": {
@@ -63,7 +74,7 @@ async def readiness_check(principal: AuthPrincipal = Depends(get_current_princip
         },
     }
 
-    all_critical_ready: bool = whisper_ok
+    all_critical_ready: bool = db_ok and whisper_ok
 
     supported_formats = [".wav"]
     if ffmpeg_ok:
@@ -75,13 +86,15 @@ async def readiness_check(principal: AuthPrincipal = Depends(get_current_princip
         "status": "ready" if all_critical_ready else "degraded",
         "checks": checks,
         "supported_formats": supported_formats,
-        "tips": _get_setup_tips(ffmpeg_ok, redis_ok),
+        "tips": _get_setup_tips(ffmpeg_ok, redis_ok, db_ok),
     }
 
 
-def _get_setup_tips(has_ffmpeg: bool, has_redis: bool) -> list[str]:
+def _get_setup_tips(has_ffmpeg: bool, has_redis: bool, has_db: bool = True) -> list[str]:
     """Generate actionable setup tips based on missing dependencies."""
     tips = []
+    if not has_db:
+        tips.append("Check DATABASE_URL / DATA_DIR permissions for SQLite WAL or PostgreSQL.")
     if not has_ffmpeg:
         tips.append(
             "Install ffmpeg for full audio/video support: "
@@ -90,24 +103,23 @@ def _get_setup_tips(has_ffmpeg: bool, has_redis: bool) -> list[str]:
         )
     if not has_redis:
         tips.append(
-            "Start Redis for persistent job storage: "
-            "docker run -d -p 6379:6379 redis:alpine  OR  "
-            "install Redis locally. Without Redis, jobs are stored in-memory only."
+            "Optional: start Redis for distributed translation caching. "
+            "Jobs and cost metrics are durably stored in SQLite WAL / PostgreSQL."
         )
     if not tips:
         tips.append("All dependencies are properly configured!")
     return tips
 
 
-async def _check_redis() -> bool:
+async def _check_redis(app_settings: Settings) -> bool:
     """Check Redis connectivity with a fast timeout."""
     try:
         import redis.asyncio as aioredis
 
         r = aioredis.from_url(
-            settings.redis_url,
+            app_settings.redis_url,
             socket_connect_timeout=1,
-            **build_redis_kwargs(settings.redis_url),
+            **build_redis_kwargs(app_settings.redis_url),
         )
         await r.ping()
         await r.close()

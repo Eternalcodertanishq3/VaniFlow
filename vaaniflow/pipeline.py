@@ -18,6 +18,8 @@ import asyncio
 import inspect
 import shutil
 import tempfile
+from dataclasses import dataclass
+from datetime import datetime, timedelta, timezone
 from enum import Enum
 from pathlib import Path
 from typing import Any
@@ -29,8 +31,9 @@ from vaaniflow.audio.demucs_separator import DemucsAmbientPreserver
 from vaaniflow.audio.extractor import AudioExtractor
 from vaaniflow.audio.stitcher import AudioStitcher
 from vaaniflow.cache.redis_cache import TranslationCache
-from vaaniflow.config import settings
-from vaaniflow.cost import cost_tracker
+from vaaniflow.cancellation import CancellationToken, JobCancelledError
+from vaaniflow.config import Settings, settings
+from vaaniflow.cost import CostTracker, cost_tracker
 
 # Phase 2 imports
 from vaaniflow.emotion.detector import EmotionResult
@@ -38,6 +41,10 @@ from vaaniflow.emotion.neural_detector import NeuralEmotionPreserver
 from vaaniflow.exceptions import (
     AuthenticationError,
     PipelineError,
+    ProviderServerError,
+    ProviderTimeoutError,
+    RateLimitError,
+    TranscriptionError,
     TTSError,
     sanitize_user_error,
 )
@@ -61,6 +68,7 @@ from vaaniflow.models import (
     DubbingJobConfig,
     JobStatus,
     SupportedLanguage,
+    TranscriptionProvider,
     TranscriptionResult,
     TranslationProvider,
     TranslationResult,
@@ -68,7 +76,10 @@ from vaaniflow.models import (
     TTSResult,
 )
 from vaaniflow.pronunciation.corrector import IndianNamePronunciationCorrector
+from vaaniflow.providers.transcription.assembly_provider import AssemblyAIProvider
+from vaaniflow.providers.transcription.base import BaseTranscriptionProvider
 from vaaniflow.providers.transcription.whisper_provider import WhisperProvider
+from vaaniflow.providers.translation.base import BaseTranslationProvider
 from vaaniflow.providers.translation.google_provider import GoogleTranslationProvider
 from vaaniflow.providers.translation.sarvam_provider import SarvamTranslationProvider
 from vaaniflow.providers.tts.base import BaseTTSProvider
@@ -79,6 +90,7 @@ from vaaniflow.qc.models import QCConfig, QCStatus
 from vaaniflow.qc.pipeline import QualityController
 from vaaniflow.quality.back_translation import BackTranslationQualityScorer
 from vaaniflow.segmentation.boundary_optimizer import SmartSegmentBoundaryOptimizer
+from vaaniflow.storage.artifact_store import ArtifactStore, compute_file_sha256
 from vaaniflow.subtitles import SubtitleGenerator
 from vaaniflow.utils.audio_io import read_audio_async, write_audio_async
 from vaaniflow.utils.logging import redact_sensitive_text
@@ -102,74 +114,298 @@ def _resolve_source_language(
     return config_source
 
 
+TRANSIENT_PROVIDER_ERRORS = (
+    RateLimitError,
+    ProviderServerError,
+    ProviderTimeoutError,
+)
+
+
+@dataclass
+class PipelineDependencies:
+    """Explicit dependency bundle for VaaniFlowPipeline (supports DI and isolated tests)."""
+
+    app_settings: Settings | None = None
+    extractor: AudioExtractor | None = None
+    stitcher: AudioStitcher | None = None
+    cache: TranslationCache | None = None
+    tts_providers: dict[TTSProvider, BaseTTSProvider] | None = None
+    translation_providers: dict[TranslationProvider, BaseTranslationProvider] | None = None
+    transcription_providers: dict[TranscriptionProvider, BaseTranscriptionProvider] | None = None
+    transcription_provider: BaseTranscriptionProvider | None = None
+    emotion_preserver: NeuralEmotionPreserver | None = None
+    back_translation_scorer: BackTranslationQualityScorer | None = None
+    boundary_optimizer: SmartSegmentBoundaryOptimizer | None = None
+    pronunciation_corrector: IndianNamePronunciationCorrector | None = None
+    ambient_preserver: DemucsAmbientPreserver | None = None
+    qc_controller: QualityController | None = None
+    lipsync_exporter: LipSyncExporter | None = None
+    subtitle_generator: SubtitleGenerator | None = None
+    job_repo: Any | None = None
+    cost_tracker: CostTracker | None = None
+    artifact_store: ArtifactStore | None = None
+
+
 class VaaniFlowPipeline:
     """
-    Main dubbing pipeline orchestrator — Phase 2.
-    Manages the full flow with emotion, QC, boundary optimization,
-    pronunciation correction, ambient preservation, and back-translation.
+    Main dubbing pipeline orchestrator.
+    Accepts explicit PipelineDependencies for composition-root DI, while preserving
+    zero-argument default construction for standalone usage and unit tests.
     """
 
-    def __init__(self):
-        self.extractor = AudioExtractor()
-        self.stitcher = AudioStitcher()
-        self.cache = TranslationCache()
+    def __init__(self, deps: PipelineDependencies | None = None):
+        cfg = (deps.app_settings if deps and deps.app_settings is not None else settings)
+        self._settings: Settings = cfg
+        self.job_repo: Any | None = deps.job_repo if deps else None
+        self.cost_tracker: CostTracker = (
+            deps.cost_tracker if deps and deps.cost_tracker is not None else cost_tracker
+        )
+        self.artifact_store: ArtifactStore | None = (
+            deps.artifact_store if deps else None
+        )
+
+        self.extractor = (
+            deps.extractor if deps and deps.extractor is not None else AudioExtractor()
+        )
+        self.stitcher = (
+            deps.stitcher
+            if deps and deps.stitcher is not None
+            else AudioStitcher(output_dir=Path(cfg.output_dir))
+        )
+        self.cache = deps.cache if deps and deps.cache is not None else TranslationCache()
 
         # Provider registry — pipeline selects based on config
-        self.tts_providers = {
-            TTSProvider.ELEVENLABS: ElevenLabsProvider(),
-            TTSProvider.SARVAM: SarvamTTSProvider(),
-            TTSProvider.GTTS: GTTSProvider(),  # always available fallback
-        }
-        self.translation_providers = {
-            TranslationProvider.GOOGLE: GoogleTranslationProvider(),
-            TranslationProvider.SARVAM: SarvamTranslationProvider(),
-        }
-        self.transcription_provider = WhisperProvider()
+        self.tts_providers: dict[TTSProvider, BaseTTSProvider] = (
+            deps.tts_providers
+            if deps and deps.tts_providers is not None
+            else {
+                TTSProvider.ELEVENLABS: ElevenLabsProvider(),
+                TTSProvider.SARVAM: SarvamTTSProvider(),
+                TTSProvider.GTTS: GTTSProvider(),  # blocked in STRICT_PRIVACY_MODE
+            }
+        )
+        self.translation_providers: dict[TranslationProvider, BaseTranslationProvider] = (
+            deps.translation_providers
+            if deps and deps.translation_providers is not None
+            else {
+                TranslationProvider.GOOGLE: GoogleTranslationProvider(),
+                TranslationProvider.SARVAM: SarvamTranslationProvider(),
+            }
+        )
+        default_whisper = (
+            deps.transcription_provider
+            if deps and deps.transcription_provider is not None
+            else WhisperProvider()
+        )
+        self.transcription_providers: dict[TranscriptionProvider, BaseTranscriptionProvider] = (
+            deps.transcription_providers
+            if deps and deps.transcription_providers is not None
+            else {
+                TranscriptionProvider.WHISPER: default_whisper,
+                TranscriptionProvider.ASSEMBLY: AssemblyAIProvider(),
+            }
+        )
+        self.transcription_provider: BaseTranscriptionProvider = self.transcription_providers.get(
+            TranscriptionProvider.WHISPER, default_whisper
+        )
 
         # Phase 2: Feature modules
-        self.emotion_preserver = NeuralEmotionPreserver(
-            enabled=settings.emotion_detection_enabled,
-            fallback_to_rule_based=True,
-            english_model_id=settings.emotion_model_english,
-            indic_model_id=settings.emotion_model_indic,
-            device=settings.emotion_device,
-        )
-        self.back_translation_scorer = BackTranslationQualityScorer(
-            threshold=settings.back_translation_threshold,
-            enabled=settings.back_translation_enabled,
-        )
-        self.boundary_optimizer = SmartSegmentBoundaryOptimizer(
-            enabled=settings.boundary_optimization_enabled
-        )
-        self.pronunciation_corrector = IndianNamePronunciationCorrector(
-            enabled=settings.pronunciation_correction_enabled
-        )
-        self.ambient_preserver = DemucsAmbientPreserver(
-            enabled=settings.ambient_separation_enabled,
-            fallback_to_spectral=True,
-        )
-        self.qc_controller = QualityController(
-            config=QCConfig(
-                max_silence_ratio=settings.qc_max_silence_ratio,
-                max_length_ratio=settings.qc_max_length_ratio,
+        self.emotion_preserver = (
+            deps.emotion_preserver
+            if deps and deps.emotion_preserver is not None
+            else NeuralEmotionPreserver(
+                enabled=cfg.emotion_detection_enabled,
+                fallback_to_rule_based=True,
+                english_model_id=cfg.emotion_model_english,
+                indic_model_id=cfg.emotion_model_indic,
+                device=cfg.emotion_device,
             )
         )
-        self.lipsync_exporter = LipSyncExporter(
-            enabled=settings.lipsync_export_enabled,
-            output_dir=settings.output_dir,
+        self.back_translation_scorer = (
+            deps.back_translation_scorer
+            if deps and deps.back_translation_scorer is not None
+            else BackTranslationQualityScorer(
+                threshold=cfg.back_translation_threshold,
+                enabled=cfg.back_translation_enabled,
+            )
         )
-        self.subtitle_generator = SubtitleGenerator(
-            enabled=settings.subtitle_generation_enabled,
-            output_dir=settings.output_dir,
+        self.boundary_optimizer = (
+            deps.boundary_optimizer
+            if deps and deps.boundary_optimizer is not None
+            else SmartSegmentBoundaryOptimizer(enabled=cfg.boundary_optimization_enabled)
+        )
+        self.pronunciation_corrector = (
+            deps.pronunciation_corrector
+            if deps and deps.pronunciation_corrector is not None
+            else IndianNamePronunciationCorrector(enabled=cfg.pronunciation_correction_enabled)
+        )
+        self.ambient_preserver = (
+            deps.ambient_preserver
+            if deps and deps.ambient_preserver is not None
+            else DemucsAmbientPreserver(
+                enabled=cfg.ambient_separation_enabled,
+                fallback_to_spectral=True,
+            )
+        )
+        self.qc_controller = (
+            deps.qc_controller
+            if deps and deps.qc_controller is not None
+            else QualityController(
+                config=QCConfig(
+                    max_silence_ratio=cfg.qc_max_silence_ratio,
+                    max_length_ratio=cfg.qc_max_length_ratio,
+                )
+            )
+        )
+        self.lipsync_exporter = (
+            deps.lipsync_exporter
+            if deps and deps.lipsync_exporter is not None
+            else LipSyncExporter(
+                enabled=cfg.lipsync_export_enabled,
+                output_dir=cfg.output_dir,
+            )
+        )
+        self.subtitle_generator = (
+            deps.subtitle_generator
+            if deps and deps.subtitle_generator is not None
+            else SubtitleGenerator(
+                enabled=cfg.subtitle_generation_enabled,
+                output_dir=cfg.output_dir,
+            )
         )
 
-    async def run(self, job: DubbingJob, input_path: Path) -> Path:
+    async def _check_cancelled(
+        self,
+        job: DubbingJob,
+        token: CancellationToken | None,
+        repo: Any | None,
+    ) -> None:
+        if token is not None:
+            token.raise_if_cancelled()
+        if job.cancel_requested:
+            raise JobCancelledError("Cancelled by user")
+        if repo is not None and hasattr(repo, "is_cancel_requested"):
+            if await repo.is_cancel_requested(job.job_id):
+                if token is not None:
+                    token.cancel("Cancelled by user")
+                raise JobCancelledError("Cancelled by user")
+
+    async def _persist_stage(
+        self,
+        repo: Any | None,
+        job: DubbingJob,
+        stage_name: str,
+        status: str,
+        progress_pct: float,
+        metadata: dict[str, Any] | None = None,
+    ) -> None:
+        job.current_stage = stage_name
+        if repo is not None and hasattr(repo, "save_stage"):
+            try:
+                await repo.save_stage(job.job_id, stage_name, status, progress_pct, metadata)
+            except Exception as e:
+                log.warning("stage_checkpoint_failed", job_id=job.job_id, stage=stage_name, error=str(e))
+        if repo is not None and hasattr(repo, "update_progress") and status == "running":
+            try:
+                await repo.update_progress(job.job_id, job.status, progress_pct, stage_name)
+            except Exception as e:
+                log.warning("progress_persist_failed", job_id=job.job_id, error=str(e))
+
+    async def _record_cost_event(
+        self,
+        repo: Any | None,
+        job: DubbingJob,
+        provider: str,
+        operation: str,
+        units: float,
+        unit_type: str = "calls",
+    ) -> None:
+        if repo is not None and hasattr(repo, "record_cost_event"):
+            try:
+                await repo.record_cost_event(
+                    job_id=job.job_id,
+                    tenant_id=job.tenant_id,
+                    provider=provider,
+                    operation=operation,
+                    units=units,
+                    unit_type=unit_type,
+                )
+            except Exception as e:
+                log.warning("cost_event_persist_failed", job_id=job.job_id, error=str(e))
+
+    async def _register_artifact(
+        self,
+        repo: Any | None,
+        job: DubbingJob,
+        kind: str,
+        path: Path | None,
+    ) -> str | None:
+        if path is None or repo is None or not hasattr(repo, "register_artifact"):
+            return None
+        try:
+            exists = path.exists() and path.is_file()
+            size_bytes = path.stat().st_size if exists else 0
+            sha256 = await asyncio.to_thread(compute_file_sha256, path) if exists else None
+            retention = self._settings.artifact_retention_seconds
+            expires_at = (
+                datetime.now(timezone.utc) + timedelta(seconds=retention)
+                if retention > 0
+                else None
+            )
+            return await repo.register_artifact(
+                job_id=job.job_id,
+                kind=kind,
+                storage_path=str(path),
+                sha256=sha256,
+                size_bytes=size_bytes,
+                expires_at=expires_at,
+            )
+        except Exception as e:
+            log.warning("artifact_register_failed", job_id=job.job_id, kind=kind, error=str(e))
+            return None
+
+    async def _call_with_retry(
+        self,
+        coro_factory: Any,
+        *,
+        max_retries: int,
+        timeout_seconds: int,
+        cancellation_token: CancellationToken | None = None,
+    ) -> Any:
+        """Execute an async provider call with bounded timeout and transient error retry."""
+        attempts = max(1, int(max_retries))
+        last_exc: Exception | None = None
+        for attempt in range(1, attempts + 1):
+            if cancellation_token is not None:
+                cancellation_token.raise_if_cancelled()
+            try:
+                return await asyncio.wait_for(coro_factory(), timeout=float(timeout_seconds))
+            except (AuthenticationError, JobCancelledError):
+                raise
+            except TRANSIENT_PROVIDER_ERRORS as e:
+                last_exc = e
+                if attempt >= attempts:
+                    raise
+                await asyncio.sleep(min(0.25 * (2 ** (attempt - 1)), 2.0))
+        if last_exc is not None:
+            raise last_exc
+        raise PipelineError("Provider retry loop exited unexpectedly")
+
+    async def run(
+        self,
+        job: DubbingJob,
+        input_path: Path,
+        *,
+        cancellation_token: CancellationToken | None = None,
+        job_repo: Any | None = None,
+    ) -> Path:
         """
-        Execute the full dubbing pipeline for a job.
-        Each stage updates job.status and logs progress.
+        Execute the full dubbing pipeline for a job with cooperative cancellation
+        and durable stage/segment/artifact/cost checkpointing.
         """
+        active_repo = job_repo if job_repo is not None else self.job_repo
         target_code = _lang_code(job.config.target_language)
-        # Bind job context to all logs in this coroutine
+        cfg = self._settings
         bind_contextvars(job_id=job.job_id, target_lang=target_code)
 
         log.info("pipeline_started", input_file=str(input_path))
@@ -179,21 +415,30 @@ class VaaniFlowPipeline:
         raw_audio_path: Path | None = None
 
         try:
+            await self._check_cancelled(job, cancellation_token, active_repo)
+
             # Stage 1: Extract audio from video
             await self._update_status(job, JobStatus.TRANSCRIBING, 5.0)
+            await self._persist_stage(active_repo, job, "extract", "running", 5.0)
             with PIPELINE_STAGE_DURATION.labels("extract").time():
                 raw_audio_path = await self.extractor.extract(
-                    input_path, output_dir=job_temp_dir
+                    input_path,
+                    output_dir=job_temp_dir,
+                    cancellation_token=cancellation_token,
                 )
+            await self._persist_stage(active_repo, job, "extract", "completed", 10.0)
             log.info("audio_extracted", path=str(raw_audio_path))
+
+            await self._check_cancelled(job, cancellation_token, active_repo)
 
             # Stage 2: Ambient separation (Phase 2)
             ambient_bytes = b""
             if (
-                settings.ambient_separation_enabled
+                cfg.ambient_separation_enabled
                 and raw_audio_path is not None
                 and raw_audio_path.exists()
             ):
+                await self._persist_stage(active_repo, job, "ambient_separate", "running", 12.0)
                 with PIPELINE_STAGE_DURATION.labels("ambient_separate").time():
                     raw_audio_bytes = await read_audio_async(raw_audio_path)
                     separation = await self.ambient_preserver.separate(raw_audio_bytes)
@@ -203,12 +448,35 @@ class VaaniFlowPipeline:
                             "ambient_detected",
                             level_db=separation.ambient_level_db,
                         )
+                await self._persist_stage(active_repo, job, "ambient_separate", "completed", 14.0)
+
+            await self._check_cancelled(job, cancellation_token, active_repo)
 
             # Stage 3: Transcribe
             await self._update_status(job, JobStatus.TRANSCRIBING, 15.0)
+            await self._persist_stage(active_repo, job, "transcribe", "running", 15.0)
             with PIPELINE_STAGE_DURATION.labels("transcribe").time():
-                transcription = await self._transcribe(raw_audio_path, job.config)
+                transcription = await self._transcribe(
+                    raw_audio_path, job.config, cancellation_token=cancellation_token
+                )
             effective_source = _resolve_source_language(job.config, transcription)
+            if active_repo is not None and hasattr(active_repo, "save_segments"):
+                try:
+                    await active_repo.save_segments(job.job_id, transcription.segments)
+                except Exception as e:
+                    log.warning("segment_checkpoint_failed", job_id=job.job_id, error=str(e))
+            await self._persist_stage(
+                active_repo,
+                job,
+                "transcribe",
+                "completed",
+                30.0,
+                metadata={
+                    "segments": len(transcription.segments),
+                    "source_language": effective_source,
+                    "duration_ms": transcription.total_duration_ms,
+                },
+            )
             log.info(
                 "transcription_completed",
                 segments=len(transcription.segments),
@@ -216,32 +484,75 @@ class VaaniFlowPipeline:
                 source_language=effective_source,
             )
 
+            await self._check_cancelled(job, cancellation_token, active_repo)
+
             # Stage 3.5: Boundary optimization (Phase 2)
-            if settings.boundary_optimization_enabled:
+            if cfg.boundary_optimization_enabled:
                 with PIPELINE_STAGE_DURATION.labels("boundary_optimize").time():
                     transcription = await self.boundary_optimizer.optimize(transcription)
 
+            await self._check_cancelled(job, cancellation_token, active_repo)
+
             # Stage 4: Translate (batch + back-translation)
             await self._update_status(job, JobStatus.TRANSLATING, 35.0)
+            await self._persist_stage(active_repo, job, "translate", "running", 35.0)
             with PIPELINE_STAGE_DURATION.labels("translate").time():
                 translation = await self._translate(
-                    transcription, job.config, tenant_id=job.tenant_id
+                    transcription,
+                    job.config,
+                    tenant_id=job.tenant_id,
+                    job=job,
+                    job_repo=active_repo,
+                    cancellation_token=cancellation_token,
                 )
+            if active_repo is not None and hasattr(active_repo, "save_segments"):
+                try:
+                    await active_repo.save_segments(job.job_id, translation.segments)
+                except Exception as e:
+                    log.warning("segment_checkpoint_failed", job_id=job.job_id, error=str(e))
+            await self._persist_stage(
+                active_repo,
+                job,
+                "translate",
+                "completed",
+                50.0,
+                metadata={
+                    "segments": len(translation.segments),
+                    "cache_hits": translation.cache_hits,
+                },
+            )
             log.info(
                 "translation_completed",
                 segments=len(translation.segments),
                 cache_hits=translation.cache_hits,
             )
 
+            await self._check_cancelled(job, cancellation_token, active_repo)
+
             # Stage 5: Text-to-Speech (with emotion + pronunciation)
             await self._update_status(job, JobStatus.SYNTHESIZING, 55.0)
+            await self._persist_stage(active_repo, job, "synthesize", "running", 55.0)
             with PIPELINE_STAGE_DURATION.labels("synthesize").time():
                 tts_result = await self._synthesize(
                     translation,
                     job.config,
                     raw_audio_path,
                     source_language=effective_source,
+                    job=job,
+                    job_repo=active_repo,
+                    cancellation_token=cancellation_token,
                 )
+            await self._persist_stage(
+                active_repo,
+                job,
+                "synthesize",
+                "completed",
+                75.0,
+                metadata={
+                    "segments": len(tts_result.segments),
+                    "total_bytes": tts_result.total_audio_bytes,
+                },
+            )
             log.info(
                 "synthesis_completed",
                 segments=len(tts_result.segments),
@@ -249,8 +560,12 @@ class VaaniFlowPipeline:
                 provider=tts_result.provider_used,
             )
 
-            # Stage 5.5: QC validation (Phase 2) + bounded retry (max_retries=1)
-            if settings.qc_enabled:
+            await self._check_cancelled(job, cancellation_token, active_repo)
+
+            # Stage 5.5: QC validation (Phase 2) + bounded retry (max 1 retry per segment per P0-04)
+            qc_status_map: dict[int, str] = {}
+            if cfg.qc_enabled:
+                await self._persist_stage(active_repo, job, "qc_validate", "running", 78.0)
                 with PIPELINE_STAGE_DURATION.labels("qc_validate").time():
                     qc_result = await self.qc_controller.validate_pipeline_output(
                         tts_result.segments
@@ -260,6 +575,7 @@ class VaaniFlowPipeline:
                         seg_map = {seg.index: seg for seg in tts_result.segments}
                         seen_indices: set[int] = set()
                         for seg_idx in qc_result.retry_segments:
+                            await self._check_cancelled(job, cancellation_token, active_repo)
                             if seg_idx in seen_indices:
                                 continue
                             seen_indices.add(seg_idx)
@@ -273,9 +589,15 @@ class VaaniFlowPipeline:
                             )
                             try:
                                 seg.audio_bytes = await self._retry_qc_segment(
-                                    seg, job.config, raw_audio_path, effective_source
+                                    seg,
+                                    job.config,
+                                    raw_audio_path,
+                                    effective_source,
+                                    job=job,
+                                    job_repo=active_repo,
+                                    cancellation_token=cancellation_token,
                                 )
-                            except AuthenticationError:
+                            except (AuthenticationError, JobCancelledError):
                                 raise
                             except Exception as retry_err:
                                 log.warning(
@@ -318,6 +640,7 @@ class VaaniFlowPipeline:
 
                     # Track QC failures in metrics
                     for seg_result in qc_result.segments:
+                        qc_status_map[seg_result.segment_index] = str(seg_result.status)
                         if seg_result.status == QCStatus.FAIL:
                             for issue in seg_result.issues:
                                 reason = (
@@ -340,26 +663,41 @@ class VaaniFlowPipeline:
                         warn_count=qc_result.warn_count,
                         fail_count=qc_result.fail_count,
                     )
+                if active_repo is not None and hasattr(active_repo, "save_segments") and qc_status_map:
+                    try:
+                        await active_repo.save_segments(
+                            job.job_id, tts_result.segments, qc_map=qc_status_map
+                        )
+                    except Exception as e:
+                        log.warning("segment_qc_persist_failed", job_id=job.job_id, error=str(e))
+                await self._persist_stage(active_repo, job, "qc_validate", "completed", 82.0)
+
+            await self._check_cancelled(job, cancellation_token, active_repo)
 
             # Stage 6: Stitch audio
             await self._update_status(job, JobStatus.STITCHING, 85.0)
+            await self._persist_stage(active_repo, job, "stitch", "running", 85.0)
             with PIPELINE_STAGE_DURATION.labels("stitch").time():
                 output_path = await self.stitcher.stitch(
                     tts_result.segments,
                     transcription.total_duration_ms,
                     job.job_id,
+                    preserve_timing=job.config.preserve_timing,
+                    cancellation_token=cancellation_token,
                 )
             log.info("stitching_completed", output_path=str(output_path))
 
+            await self._check_cancelled(job, cancellation_token, active_repo)
+
             # Stage 6.5: Ambient remix (Phase 2)
-            if (
-                settings.ambient_separation_enabled and job.config.preserve_ambient
-            ) and ambient_bytes:
+            if (cfg.ambient_separation_enabled and job.config.preserve_ambient) and ambient_bytes:
                 with PIPELINE_STAGE_DURATION.labels("ambient_remix").time():
                     dubbed_bytes = await read_audio_async(output_path)
                     remixed = await self.ambient_preserver.remix(dubbed_bytes, ambient_bytes)
                     await write_audio_async(output_path, remixed)
                     log.info("ambient_remixed")
+
+            await self._check_cancelled(job, cancellation_token, active_repo)
 
             # Stage 6.6: If input was a video file, multiplex video stream + new dubbed audio track
             if input_path.exists() and input_path.suffix.lower() in {
@@ -370,18 +708,30 @@ class VaaniFlowPipeline:
                 ".mov",
             }:
                 output_path = await self.stitcher.merge_video_and_audio(
-                    input_path, output_path, job.job_id
+                    input_path,
+                    output_path,
+                    job.job_id,
+                    cancellation_token=cancellation_token,
                 )
+                await self._register_artifact(active_repo, job, "video", output_path)
+            else:
+                await self._register_artifact(active_repo, job, "audio", output_path)
+
+            await self._check_cancelled(job, cancellation_token, active_repo)
 
             # Stage 6.7: Subtitle generation
-            if settings.subtitle_generation_enabled:
+            if cfg.subtitle_generation_enabled:
                 with PIPELINE_STAGE_DURATION.labels("subtitle_generate").time():
                     srt_path = self.subtitle_generator.generate_srt(tts_result.segments, job.job_id)
                     vtt_path = self.subtitle_generator.generate_vtt(tts_result.segments, job.job_id)
+                    await self._register_artifact(active_repo, job, "srt", srt_path)
+                    await self._register_artifact(active_repo, job, "vtt", vtt_path)
                     log.info("subtitles_generated", srt=str(srt_path), vtt=str(vtt_path))
 
+            await self._check_cancelled(job, cancellation_token, active_repo)
+
             # Stage 7: Lip-sync manifest & video export (Phase 3)
-            if settings.lipsync_export_enabled:
+            if cfg.lipsync_export_enabled:
                 with PIPELINE_STAGE_DURATION.labels("lipsync_export").time():
                     lipsync_res = await self.lipsync_exporter.export(
                         segments=tts_result.segments,
@@ -400,17 +750,63 @@ class VaaniFlowPipeline:
                         ".avi",
                     }:
                         output_path = lipsync_res
+                        await self._register_artifact(active_repo, job, "lipsync_video", lipsync_res)
                         log.info("lipsync_output_connected", output=str(output_path))
+                    elif lipsync_res:
+                        await self._register_artifact(
+                            active_repo, job, "lipsync_manifest", lipsync_res
+                        )
 
-            # Record cost metrics
-            cost_tracker.record_segments(len(tts_result.segments))
-            cost_tracker.record_job_completed()
+            await self._persist_stage(active_repo, job, "stitch", "completed", 95.0)
 
+            # Final cancellation guard before committing COMPLETED
+            await self._check_cancelled(job, cancellation_token, active_repo)
+            if active_repo is not None and hasattr(active_repo, "mark_completed_if_not_cancelled"):
+                committed = await active_repo.mark_completed_if_not_cancelled(
+                    job.job_id, str(output_path), 100.0
+                )
+                if not committed:
+                    raise JobCancelledError("Cancelled by user")
+
+            # Record cost metrics (both in-memory tracker and durable DB cost_events)
+            self.cost_tracker.record_segments(len(tts_result.segments))
+            self.cost_tracker.record_job_completed()
+            await self._record_cost_event(
+                active_repo,
+                job,
+                provider="pipeline",
+                operation="segments",
+                units=len(tts_result.segments),
+                unit_type="segments",
+            )
+            await self._record_cost_event(
+                active_repo,
+                job,
+                provider="pipeline",
+                operation="job_completed",
+                units=1,
+                unit_type="jobs",
+            )
+
+            job.output_path = str(output_path)
             await self._update_status(job, JobStatus.COMPLETED, 100.0)
             JOBS_TOTAL.labels("completed").inc()
             log.info("pipeline_completed", output=str(output_path))
             return output_path
 
+        except JobCancelledError:
+            log.info("pipeline_cancelled", job_id=job.job_id, stage=str(job.status))
+            job.status = JobStatus.CANCELLED
+            job.cancel_requested = True
+            job.error_code = "CANCELLED"
+            job.error_message = "Cancelled by user"
+            if active_repo is not None and hasattr(active_repo, "mark_cancelled"):
+                try:
+                    await active_repo.mark_cancelled(job.job_id, "Cancelled by user")
+                except Exception:
+                    pass
+            JOBS_TOTAL.labels("cancelled").inc()
+            raise
         except Exception as e:
             failed_stage = job.status.value if isinstance(job.status, Enum) else str(job.status)
             log.error(
@@ -419,8 +815,17 @@ class VaaniFlowPipeline:
                 error_type=type(e).__name__,
                 error=redact_sensitive_text(str(e)),
             )
+            sanitized = sanitize_user_error(e, stage=failed_stage)
             job.status = JobStatus.FAILED
-            job.error_message = sanitize_user_error(e, stage=failed_stage)
+            job.error_code = type(e).__name__
+            job.error_message = sanitized
+            if active_repo is not None and hasattr(active_repo, "mark_failed_if_not_cancelled"):
+                try:
+                    await active_repo.mark_failed_if_not_cancelled(
+                        job.job_id, type(e).__name__, sanitized
+                    )
+                except Exception:
+                    pass
             JOBS_TOTAL.labels("failed").inc()
             raise PipelineError(f"Pipeline failed at {failed_stage}: {e}") from e
         finally:
@@ -438,15 +843,39 @@ class VaaniFlowPipeline:
             ACTIVE_JOBS.dec()
             clear_contextvars()
 
-    async def _transcribe(self, audio_path: Path, config: DubbingJobConfig) -> TranscriptionResult:
-        provider = self.transcription_provider
-        return await provider.transcribe(audio_path, _lang_code(config.source_language))
+    async def _transcribe(
+        self,
+        audio_path: Path,
+        config: DubbingJobConfig,
+        *,
+        cancellation_token: CancellationToken | None = None,
+    ) -> TranscriptionResult:
+        selected = config.transcription_provider
+        provider: BaseTranscriptionProvider | None
+        if selected == TranscriptionProvider.WHISPER:
+            provider = self.transcription_provider
+        else:
+            provider = self.transcription_providers.get(selected)
+        if provider is None:
+            raise TranscriptionError(f"Transcription provider '{selected}' is not configured")
+        active_provider: BaseTranscriptionProvider = provider
+        source_code = _lang_code(config.source_language)
+        return await self._call_with_retry(
+            lambda: active_provider.transcribe(audio_path, source_code),
+            max_retries=config.max_retries,
+            timeout_seconds=config.timeout_seconds,
+            cancellation_token=cancellation_token,
+        )
 
     async def _translate(
         self,
         transcription: TranscriptionResult,
         config: DubbingJobConfig,
         tenant_id: str = "local",
+        *,
+        job: DubbingJob | None = None,
+        job_repo: Any | None = None,
+        cancellation_token: CancellationToken | None = None,
     ) -> TranslationResult:
         """
         Phase 2: Batch translation with cache + back-translation scoring.
@@ -462,6 +891,8 @@ class VaaniFlowPipeline:
 
         # Phase 1: Check cache for all segments
         for segment in transcription.segments:
+            if cancellation_token is not None:
+                cancellation_token.raise_if_cancelled()
             cache_key = self.cache.build_key(
                 effective_source,
                 target_code,
@@ -474,7 +905,17 @@ class VaaniFlowPipeline:
                 cached_results[segment.index] = cached
                 cache_hits += 1
                 TRANSLATION_CACHE_HITS.inc()
-                cost_tracker.record_cache_hit()
+                self.cost_tracker.record_cache_hit(
+                    provider=str(config.translation_provider.value)
+                )
+                if job is not None:
+                    await self._record_cost_event(
+                        job_repo,
+                        job,
+                        provider=str(config.translation_provider.value),
+                        operation="translation_cache_hit",
+                        units=1,
+                    )
                 log.debug("translation_cache_hit", segment_index=segment.index)
             else:
                 texts_to_translate.append((segment.index, segment.original_text, cache_key))
@@ -482,15 +923,25 @@ class VaaniFlowPipeline:
 
         # Phase 2: Batch translate ALL cache misses in ONE API call
         if texts_to_translate:
+            if cancellation_token is not None:
+                cancellation_token.raise_if_cancelled()
             indices, texts, keys = zip(*texts_to_translate)
+            used_provider_name = str(config.translation_provider.value)
             try:
-                translated = await provider.translate_batch(
-                    list(texts),
-                    effective_source,
-                    target_code,
-                    speaker_gender=config.speaker_gender,
-                    translation_mode=config.translation_mode,
+                translated = await self._call_with_retry(
+                    lambda: provider.translate_batch(
+                        list(texts),
+                        effective_source,
+                        target_code,
+                        speaker_gender=config.speaker_gender,
+                        translation_mode=config.translation_mode,
+                    ),
+                    max_retries=config.max_retries,
+                    timeout_seconds=config.timeout_seconds,
+                    cancellation_token=cancellation_token,
                 )
+            except JobCancelledError:
+                raise
             except Exception as e:
                 log.warning(
                     "translation_provider_failed_using_fallback",
@@ -503,15 +954,29 @@ class VaaniFlowPipeline:
                     else TranslationProvider.GOOGLE
                 )
                 fallback_trans = self.translation_providers[fallback_enum]
-                translated = await fallback_trans.translate_batch(
-                    list(texts),
-                    effective_source,
-                    target_code,
-                    speaker_gender=config.speaker_gender,
-                    translation_mode=config.translation_mode,
+                used_provider_name = str(fallback_enum.value)
+                translated = await self._call_with_retry(
+                    lambda: fallback_trans.translate_batch(
+                        list(texts),
+                        effective_source,
+                        target_code,
+                        speaker_gender=config.speaker_gender,
+                        translation_mode=config.translation_mode,
+                    ),
+                    max_retries=config.max_retries,
+                    timeout_seconds=config.timeout_seconds,
+                    cancellation_token=cancellation_token,
                 )
 
-            cost_tracker.record_translation_call(str(config.translation_provider.value), len(texts))
+            self.cost_tracker.record_translation_call(used_provider_name, len(texts))
+            if job is not None:
+                await self._record_cost_event(
+                    job_repo,
+                    job,
+                    provider=used_provider_name,
+                    operation="translation",
+                    units=len(texts),
+                )
             for idx, key, result in zip(indices, keys, translated):
                 cached_results[idx] = result
                 await self.cache.set(key, result)
@@ -530,8 +995,10 @@ class VaaniFlowPipeline:
             translated_segments.append(segment)
 
         # Phase 2: Back-translation quality scoring
-        if settings.back_translation_enabled:
+        if self._settings.back_translation_enabled:
             for segment in translated_segments:
+                if cancellation_token is not None:
+                    cancellation_token.raise_if_cancelled()
                 bt_score = await self.back_translation_scorer.score(
                     original_text=segment.original_text,
                     translated_text=segment.translated_text or "",
@@ -548,7 +1015,6 @@ class VaaniFlowPipeline:
                         bleu=bt_score.bleu_score,
                     )
                     BACK_TRANSLATION_RETRIES.inc()
-                    # Try alternate provider
                     alt_provider_key = (
                         TranslationProvider.GOOGLE
                         if config.translation_provider == TranslationProvider.SARVAM
@@ -563,6 +1029,8 @@ class VaaniFlowPipeline:
                             speaker_gender=config.speaker_gender,
                             translation_mode=config.translation_mode,
                         )
+                    except JobCancelledError:
+                        raise
                     except Exception as e:
                         log.warning(
                             "back_translation_retry_failed",
@@ -588,7 +1056,8 @@ class VaaniFlowPipeline:
         self, config: DubbingJobConfig
     ) -> tuple[BaseTTSProvider, BaseTTSProvider]:
         if config.tts_provider == TTSProvider.GTTS and (
-            settings.strict_privacy_mode or not settings.allow_unauthenticated_consumer_fallback
+            self._settings.strict_privacy_mode
+            or not self._settings.allow_unauthenticated_consumer_fallback
         ):
             raise TTSError("gTTS provider is blocked by STRICT_PRIVACY_MODE")
         return (
@@ -602,6 +1071,10 @@ class VaaniFlowPipeline:
         config: DubbingJobConfig,
         raw_audio_path: Path,
         source_language: str | None = None,
+        *,
+        job: DubbingJob | None = None,
+        job_repo: Any | None = None,
+        cancellation_token: CancellationToken | None = None,
     ) -> TTSResult:
         primary_provider, fallback_provider = self._resolve_tts_providers(config)
 
@@ -618,6 +1091,9 @@ class VaaniFlowPipeline:
         synthesized_segments = []
         total_bytes = 0
 
+        if cancellation_token is not None:
+            cancellation_token.raise_if_cancelled()
+
         # Phase 2: Pre-detect emotions for all segments from original audio in parallel
         emotions: dict[int, EmotionResult] = {}
         if translation.segments:
@@ -632,6 +1108,9 @@ class VaaniFlowPipeline:
             )
             emotions = {seg.index: emo for seg, emo in zip(translation.segments, emotion_results)}
 
+        if cancellation_token is not None:
+            cancellation_token.raise_if_cancelled()
+
         # Synthesize all segments concurrently for speed
         tasks = [
             self._synthesize_segment(
@@ -641,6 +1120,9 @@ class VaaniFlowPipeline:
                 fallback_provider,
                 emotions.get(segment.index),
                 source_language=effective_source,
+                job=job,
+                job_repo=job_repo,
+                cancellation_token=cancellation_token,
             )
             for segment in translation.segments
         ]
@@ -663,6 +1145,10 @@ class VaaniFlowPipeline:
         config: DubbingJobConfig,
         raw_audio_path: Path,
         effective_source: str,
+        *,
+        job: DubbingJob | None = None,
+        job_repo: Any | None = None,
+        cancellation_token: CancellationToken | None = None,
     ) -> bytes:
         """Re-synthesize a single failed QC segment once."""
         seg_audio = (
@@ -679,6 +1165,9 @@ class VaaniFlowPipeline:
             fallback,
             emotion,
             source_language=effective_source,
+            job=job,
+            job_repo=job_repo,
+            cancellation_token=cancellation_token,
         )
 
     async def _synthesize_segment(
@@ -689,12 +1178,19 @@ class VaaniFlowPipeline:
         fallback: BaseTTSProvider,
         emotion: EmotionResult | None,
         source_language: str | None = None,
+        *,
+        job: DubbingJob | None = None,
+        job_repo: Any | None = None,
+        cancellation_token: CancellationToken | None = None,
     ) -> bytes:
         from vaaniflow.providers.tts.base import TTSSynthesisRequest
 
+        if cancellation_token is not None:
+            cancellation_token.raise_if_cancelled()
+
         # Phase 2: Pronunciation correction BEFORE TTS
         text_for_tts = segment.translated_text or segment.original_text
-        if settings.pronunciation_correction_enabled:
+        if self._settings.pronunciation_correction_enabled:
             corrected_text, corrections = self.pronunciation_corrector.correct(text_for_tts)
             if corrections:
                 log.debug(
@@ -733,10 +1229,25 @@ class VaaniFlowPipeline:
         )
 
         try:
-            result = await primary.synthesize_with_logging(request)
+            result = await self._call_with_retry(
+                lambda: primary.synthesize_with_logging(request),
+                max_retries=config.max_retries,
+                timeout_seconds=config.timeout_seconds,
+                cancellation_token=cancellation_token,
+            )
             TTS_AUDIO_BYTES.labels(provider=primary.provider_name).observe(len(result.audio_bytes))
-            cost_tracker.record_tts_call(primary.provider_name)
+            self.cost_tracker.record_tts_call(primary.provider_name)
+            if job is not None:
+                await self._record_cost_event(
+                    job_repo,
+                    job,
+                    provider=primary.provider_name,
+                    operation="tts",
+                    units=1,
+                )
             return result.audio_bytes
+        except JobCancelledError:
+            raise
         except AuthenticationError as e:
             PROVIDER_ERRORS.labels(
                 provider=primary.provider_name,
@@ -748,7 +1259,10 @@ class VaaniFlowPipeline:
                 provider=primary.provider_name,
                 error_type=type(e).__name__,
             ).inc()
-            if settings.strict_privacy_mode or not settings.allow_unauthenticated_consumer_fallback:
+            if (
+                self._settings.strict_privacy_mode
+                or not self._settings.allow_unauthenticated_consumer_fallback
+            ):
                 log.warning(
                     "tts_primary_failed_no_consumer_fallback",
                     segment=segment.index,
@@ -766,7 +1280,8 @@ class VaaniFlowPipeline:
             return result.audio_bytes
 
     async def close(self) -> None:
-        """Close all provider sessions, transcription provider, and cache cleanly."""
+        """Close all provider sessions, transcription providers, and cache cleanly."""
+        seen_ids: set[int] = set()
         resources: list[tuple[str, Any]] = [
             *(
                 (f"tts:{getattr(p, 'provider_name', k)}", p)
@@ -776,10 +1291,17 @@ class VaaniFlowPipeline:
                 (f"translation:{getattr(p, 'provider_name', k)}", p)
                 for k, p in self.translation_providers.items()
             ),
+            *(
+                (f"transcription:{getattr(p, 'provider_name', k)}", p)
+                for k, p in self.transcription_providers.items()
+            ),
             ("transcription", self.transcription_provider),
             ("cache", self.cache),
         ]
         for name, resource in resources:
+            if id(resource) in seen_ids:
+                continue
+            seen_ids.add(id(resource))
             close_fn = getattr(resource, "close", None)
             if callable(close_fn):
                 try:

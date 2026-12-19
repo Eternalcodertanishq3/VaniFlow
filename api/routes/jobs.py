@@ -1,24 +1,31 @@
 """
-Dubbing job API endpoints with authentication, BOLA ownership checks,
-UUIDv4 path validation, FileResponse path containment, and rate/concurrency limits.
+Dubbing job API endpoints backed by durable SQLite WAL / PostgreSQL persistence,
+DI composition root, BOLA ownership checks, UUIDv4 validation, path containment,
+and cooperative cancellation (executed by the externalized ML worker process).
 """
 
+from __future__ import annotations
+
 import asyncio
-import tempfile
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Annotated, Literal
 
 import structlog
-from fastapi import APIRouter, BackgroundTasks, Depends, File, Form, HTTPException, Request, UploadFile
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse
 from pydantic import UUID4, AfterValidator, ValidationError
 
-from api.dependencies import get_current_principal
+from api.dependencies import (
+    get_artifact_store,
+    get_current_principal,
+    get_job_repo,
+    get_settings,
+)
 from api.middleware.auth_middleware import AuthPrincipal
 from api.middleware.rate_limit import job_submission_limiter
 from api.middleware.upload_validation import detect_canonical_extension, validate_upload
-from vaaniflow.config import settings
-from vaaniflow.exceptions import sanitize_user_error
+from vaaniflow.config import Settings
 from vaaniflow.models import (
     VOICE_ID_PATTERN,
     DubbingJob,
@@ -26,17 +33,15 @@ from vaaniflow.models import (
     DubbingJobResponse,
     JobStatus,
     SupportedLanguage,
+    TranscriptionProvider,
     TranslationProvider,
     TTSProvider,
 )
-from vaaniflow.pipeline import VaaniFlowPipeline
-from vaaniflow.repository.job_repository import DubbingJobRepository
-from vaaniflow.utils.logging import redact_sensitive_text
+from vaaniflow.repository.sql_job_repository import SQLJobRepository
+from vaaniflow.storage.artifact_store import ArtifactStore
 
 router = APIRouter()
 log = structlog.get_logger(__name__)
-pipeline = VaaniFlowPipeline()
-job_repo = DubbingJobRepository()
 
 
 def _validate_voice_id_param(v: str | None) -> str | None:
@@ -65,29 +70,33 @@ def _enforce_job_ownership(
 @router.post("/", response_model=DubbingJobResponse, status_code=202)
 async def create_dubbing_job(
     request: Request,
-    background_tasks: BackgroundTasks,
     file: UploadFile = File(...),
     target_language: SupportedLanguage = Form(...),
     source_language: SupportedLanguage = Form(default=SupportedLanguage.AUTO),
     tts_provider: TTSProvider = Form(default=TTSProvider.SARVAM),
     translation_provider: TranslationProvider | None = Form(default=None),
+    transcription_provider: TranscriptionProvider = Form(default=TranscriptionProvider.WHISPER),
     voice_id: VoiceIdForm = None,
     speaker_gender: Literal["Male", "Female"] = Form(default="Male"),
     translation_mode: Literal["formal", "informal"] = Form(default="formal"),
     loudness: float = Form(default=1.5, ge=0.5, le=3.0),
     preserve_ambient: bool = Form(default=True),
+    preserve_timing: bool = Form(default=True),
     principal: AuthPrincipal = Depends(get_current_principal),
+    job_repo: SQLJobRepository = Depends(get_job_repo),
+    artifact_store: ArtifactStore = Depends(get_artifact_store),
+    app_settings: Settings = Depends(get_settings),
 ):
     """
-    Create a new dubbing job.
-    Accepts audio/video file + target language config.
-    Returns job_id immediately; processing happens in background.
+    Create and durably enqueue a new dubbing job.
+    Persists input atomically to job-scoped workspace storage with status=QUEUED;
+    processing is performed asynchronously by `python -m vaaniflow.worker`.
     """
     client_ip = request.client.host if request.client else "unknown"
     rate_key = f"{principal.tenant_id}:{client_ip}"
     allowed, retry_after = job_submission_limiter.check_and_consume(
         key=rate_key,
-        limit=settings.rate_limit_jobs_per_minute,
+        limit=app_settings.rate_limit_jobs_per_minute,
         window_seconds=60.0,
     )
     if not allowed:
@@ -98,7 +107,7 @@ async def create_dubbing_job(
         )
 
     tenant_active = await job_repo.count_active_jobs(tenant_id=principal.tenant_id)
-    if tenant_active >= settings.max_concurrent_jobs_per_tenant:
+    if tenant_active >= app_settings.max_concurrent_jobs_per_tenant:
         raise HTTPException(
             status_code=429,
             detail="Too many concurrent jobs",
@@ -106,7 +115,7 @@ async def create_dubbing_job(
         )
 
     global_active = await job_repo.count_active_jobs()
-    if global_active >= settings.max_concurrent_jobs_global:
+    if global_active >= app_settings.max_concurrent_jobs_global:
         raise HTTPException(
             status_code=429,
             detail="Too many concurrent jobs",
@@ -114,7 +123,7 @@ async def create_dubbing_job(
         )
 
     if tts_provider == TTSProvider.GTTS and (
-        settings.strict_privacy_mode or not settings.allow_unauthenticated_consumer_fallback
+        app_settings.strict_privacy_mode or not app_settings.allow_unauthenticated_consumer_fallback
     ):
         raise HTTPException(
             status_code=400,
@@ -130,7 +139,7 @@ async def create_dubbing_job(
 
     chosen_translation_provider = translation_provider
     if chosen_translation_provider is None:
-        if tts_provider == TTSProvider.SARVAM or not settings.google_translate_api_key:
+        if tts_provider == TTSProvider.SARVAM or not app_settings.google_translate_api_key:
             chosen_translation_provider = TranslationProvider.SARVAM
         else:
             chosen_translation_provider = TranslationProvider.GOOGLE
@@ -141,31 +150,49 @@ async def create_dubbing_job(
             target_language=target_language,
             tts_provider=tts_provider,
             translation_provider=chosen_translation_provider,
+            transcription_provider=transcription_provider,
             voice_id=voice_id,
             speaker_gender=speaker_gender,
             translation_mode=translation_mode,
             loudness=loudness,
             preserve_ambient=preserve_ambient,
+            preserve_timing=preserve_timing,
+            max_retries=app_settings.max_retries,
+            timeout_seconds=app_settings.provider_timeout_seconds,
         )
     except ValidationError as exc:
         raise HTTPException(status_code=422, detail="Invalid job configuration") from exc
 
     job = DubbingJob(
+        status=JobStatus.QUEUED,
         config=config,
         owner_id=principal.user_id,
         tenant_id=principal.tenant_id,
     )
+
+    input_path, input_sha256 = await asyncio.to_thread(
+        artifact_store.save_input, job.job_id, content, suffix
+    )
+    job.input_path = str(input_path)
+    job.input_sha256 = input_sha256
+
     await job_repo.save(job)
-
-    def write_temp_file(data: bytes, suf: str) -> Path:
-        with tempfile.NamedTemporaryFile(delete=False, suffix=suf) as tmp:
-            tmp.write(data)
-            return Path(tmp.name)
-
-    tmp_path = await asyncio.to_thread(write_temp_file, content, suffix)
+    expires_at = (
+        datetime.now(timezone.utc) + timedelta(seconds=app_settings.artifact_retention_seconds)
+        if app_settings.artifact_retention_seconds > 0
+        else None
+    )
+    await job_repo.register_artifact(
+        job_id=job.job_id,
+        kind="input",
+        storage_path=str(input_path),
+        sha256=input_sha256,
+        size_bytes=len(content),
+        expires_at=expires_at,
+    )
 
     log.info(
-        "job_created",
+        "job_queued",
         job_id=job.job_id,
         owner_id=principal.user_id,
         tenant_id=principal.tenant_id,
@@ -174,8 +201,6 @@ async def create_dubbing_job(
         speaker_gender=speaker_gender,
         translation_mode=translation_mode,
     )
-
-    background_tasks.add_task(run_pipeline_task, job, tmp_path)
 
     return DubbingJobResponse(
         job_id=job.job_id,
@@ -188,6 +213,7 @@ async def create_dubbing_job(
 async def get_job_status(
     job_id: UUID4,
     principal: AuthPrincipal = Depends(get_current_principal),
+    job_repo: SQLJobRepository = Depends(get_job_repo),
 ):
     """Get current status and progress of a dubbing job."""
     job_id_str = str(job_id)
@@ -210,10 +236,13 @@ async def get_job_status(
 async def cancel_job(
     job_id: UUID4,
     principal: AuthPrincipal = Depends(get_current_principal),
+    job_repo: SQLJobRepository = Depends(get_job_repo),
+    artifact_store: ArtifactStore = Depends(get_artifact_store),
 ):
     """
-    Cancel a running or pending dubbing job.
-    Sets status to FAILED with cancellation message.
+    Request cooperative cancellation for a queued or running dubbing job.
+    Queued/pending jobs transition immediately to CANCELLED and purge files;
+    in-flight jobs transition to CANCELLING so the worker terminates subprocesses cleanly.
     """
     job_id_str = str(job_id)
     job = _enforce_job_ownership(
@@ -222,7 +251,7 @@ async def cancel_job(
         f"Job {job_id_str} not found",
     )
 
-    terminal_statuses = {JobStatus.COMPLETED, JobStatus.FAILED}
+    terminal_statuses = {JobStatus.COMPLETED, JobStatus.FAILED, JobStatus.CANCELLED}
     if job.status in terminal_statuses:
         raise HTTPException(
             status_code=400,
@@ -230,15 +259,23 @@ async def cancel_job(
         )
 
     previous_status = job.status
-    job.status = JobStatus.FAILED
-    job.error_message = "Cancelled by user"
-    await job_repo.save(job)
+    updated = await job_repo.request_cancel(job_id_str, reason="Cancelled by user")
+    if updated is None:
+        raise HTTPException(status_code=404, detail=f"Job {job_id_str} not found")
 
-    log.info("job_cancelled", job_id=job_id_str, previous_status=previous_status)
+    if updated.status == JobStatus.CANCELLED:
+        await asyncio.to_thread(artifact_store.purge_job, job_id_str)
+
+    log.info(
+        "job_cancel_requested",
+        job_id=job_id_str,
+        previous_status=previous_status,
+        new_status=updated.status,
+    )
 
     return {
         "job_id": job_id_str,
-        "status": job.status,
+        "status": updated.status,
         "message": "Job cancelled successfully",
     }
 
@@ -247,8 +284,11 @@ async def cancel_job(
 async def download_result(
     job_id: UUID4,
     principal: AuthPrincipal = Depends(get_current_principal),
+    job_repo: SQLJobRepository = Depends(get_job_repo),
+    artifact_store: ArtifactStore = Depends(get_artifact_store),
+    app_settings: Settings = Depends(get_settings),
 ):
-    """Download completed dubbed audio/video file within output_dir containment."""
+    """Download completed dubbed audio/video file within managed storage containment."""
     job_id_str = str(job_id)
     job = _enforce_job_ownership(
         await job_repo.get(job_id_str),
@@ -260,9 +300,13 @@ async def download_result(
     if not job.output_path:
         raise HTTPException(status_code=404, detail="Output file not found")
 
-    output_root = Path(settings.output_dir).resolve()
+    output_root = Path(app_settings.output_dir).resolve()
+    artifacts_root = artifact_store.artifacts_dir.resolve()
     resolved_output = Path(job.output_path).resolve()
-    if not resolved_output.is_relative_to(output_root):
+    if not (
+        resolved_output.is_relative_to(output_root)
+        or resolved_output.is_relative_to(artifacts_root)
+    ):
         raise HTTPException(status_code=403, detail="Access denied")
     if not resolved_output.exists() or not resolved_output.is_file():
         raise HTTPException(status_code=404, detail="Output file not found")
@@ -294,6 +338,9 @@ async def download_subtitles(
     job_id: UUID4,
     format: str,
     principal: AuthPrincipal = Depends(get_current_principal),
+    job_repo: SQLJobRepository = Depends(get_job_repo),
+    artifact_store: ArtifactStore = Depends(get_artifact_store),
+    app_settings: Settings = Depends(get_settings),
 ):
     """Download SRT or VTT subtitles. format: 'srt' or 'vtt'"""
     job_id_str = str(job_id)
@@ -305,19 +352,38 @@ async def download_subtitles(
     if format not in ("srt", "vtt"):
         raise HTTPException(status_code=400, detail="Format must be 'srt' or 'vtt'")
 
-    output_root = Path(settings.output_dir).resolve()
-    subtitle_path = (output_root / f"{job_id_str}.{format}").resolve()
-    if not subtitle_path.is_relative_to(output_root):
-        raise HTTPException(status_code=403, detail="Access denied")
-    if not subtitle_path.exists() or not subtitle_path.is_file():
-        raise HTTPException(status_code=404, detail=f"{format.upper()} file not found")
+    output_root = Path(app_settings.output_dir).resolve()
+    artifacts_root = artifact_store.artifacts_dir.resolve()
+    subtitle_path: Path | None = None
+
+    artifacts = await job_repo.get_artifacts(job_id_str, kind=format)
+    if artifacts:
+        candidate = Path(artifacts[-1]["storage_path"]).resolve()
+        if not (
+            candidate.is_relative_to(output_root)
+            or candidate.is_relative_to(artifacts_root)
+        ):
+            raise HTTPException(status_code=403, detail="Access denied")
+        if candidate.exists() and candidate.is_file():
+            subtitle_path = candidate
+
+    if subtitle_path is None:
+        candidate = (output_root / f"{job_id_str}.{format}").resolve()
+        if not candidate.is_relative_to(output_root):
+            raise HTTPException(status_code=403, detail="Access denied")
+        if not candidate.exists() or not candidate.is_file():
+            raise HTTPException(status_code=404, detail=f"{format.upper()} file not found")
+        subtitle_path = candidate
 
     media_type = "text/srt" if format == "srt" else "text/vtt"
     return FileResponse(str(subtitle_path), media_type=media_type, filename=f"{job_id_str}.{format}")
 
 
 @router.get("/", response_model=list[DubbingJobResponse])
-async def list_jobs(principal: AuthPrincipal = Depends(get_current_principal)):
+async def list_jobs(
+    principal: AuthPrincipal = Depends(get_current_principal),
+    job_repo: SQLJobRepository = Depends(get_job_repo),
+):
     """List dubbing jobs owned by the authenticated caller."""
     jobs = await job_repo.list_by_owner(principal.user_id, principal.tenant_id)
     return [
@@ -332,18 +398,3 @@ async def list_jobs(principal: AuthPrincipal = Depends(get_current_principal)):
         )
         for job in jobs
     ]
-
-
-async def run_pipeline_task(job: DubbingJob, input_path: Path):
-    """Background task to run the pipeline."""
-    try:
-        output_path = await pipeline.run(job, input_path)
-        job.output_path = str(output_path)
-        await job_repo.save(job)
-    except Exception as e:
-        log.error("background_task_failed", job_id=job.job_id, error=redact_sensitive_text(str(e)))
-        job.status = JobStatus.FAILED
-        job.error_message = sanitize_user_error(e)
-        await job_repo.save(job)
-    finally:
-        input_path.unlink(missing_ok=True)
