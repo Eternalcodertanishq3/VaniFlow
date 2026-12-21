@@ -22,6 +22,7 @@ from vaaniflow.exceptions import ConfigurationError, TranslationError
 from vaaniflow.models import SupportedLanguage
 from vaaniflow.models_manager import ModelManager
 from vaaniflow.providers.translation.base import BaseTranslationProvider
+from vaaniflow.providers.translation.glossary import lock_glossary_terms, restore_glossary_terms
 from vaaniflow.runtime.hardware_profile import HardwareProfile, HardwareProfiler, HardwareTier
 
 log = structlog.get_logger(__name__)
@@ -526,7 +527,9 @@ class IndicTrans2Provider(BaseTranslationProvider):
         if not non_empty_indices:
             return list(texts)
 
-        payload = [texts[idx] for idx in non_empty_indices]
+        active_glossary = kwargs.get("glossary")
+        locked_pairs = [lock_glossary_terms(texts[idx], active_glossary) for idx in non_empty_indices]
+        payload = [p[0] for p in locked_pairs]
         profile = self._get_hardware_profile()
 
         if src_lang == "en" or tgt_lang == "en":
@@ -563,8 +566,8 @@ class IndicTrans2Provider(BaseTranslationProvider):
                 )
 
         output = list(texts)
-        for idx, translated_text in zip(non_empty_indices, translated_payload):
-            output[idx] = translated_text
+        for idx, translated_text, pair in zip(non_empty_indices, translated_payload, locked_pairs):
+            output[idx] = restore_glossary_terms(translated_text, pair[1])
         return output
 
     async def health_check(self) -> bool:

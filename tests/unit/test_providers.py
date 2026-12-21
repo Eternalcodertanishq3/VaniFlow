@@ -21,10 +21,11 @@ from vaaniflow.providers.tts.sarvam_provider import SarvamTTSProvider
 class TestGTTSProvider:
     """Tests for the gTTS fallback provider."""
 
-    def test_supports_all_indian_languages(self):
+    def test_supports_indic_languages_and_excludes_odia(self):
         provider = GTTSProvider()
-        for lang in ["en", "hi", "bn", "te", "mr", "ta", "gu", "kn", "ml", "pa", "or"]:
+        for lang in ["en", "hi", "bn", "te", "mr", "ta", "gu", "kn", "ml", "pa"]:
             assert provider.supports_language(lang), f"gTTS should support {lang}"
+        assert provider.supports_language("or") is False
 
     def test_does_not_support_unknown_languages(self):
         provider = GTTSProvider()
@@ -65,10 +66,12 @@ class TestGTTSProvider:
 class TestElevenLabsProvider:
     """Tests for the ElevenLabs provider."""
 
-    def test_supports_indian_languages(self):
+    def test_supports_verified_multilingual_v2_languages(self):
         provider = ElevenLabsProvider()
-        for lang in ["en", "hi", "ta", "te", "kn", "ml", "bn", "mr", "gu"]:
+        for lang in ["en", "hi", "ta"]:
             assert provider.supports_language(lang), f"ElevenLabs should support {lang}"
+        for unsupported in ["bn", "te", "mr", "gu", "kn", "ml", "pa", "or"]:
+            assert provider.supports_language(unsupported) is False
 
     def test_provider_name(self):
         provider = ElevenLabsProvider()
@@ -126,9 +129,10 @@ class TestSarvamTTSProvider:
         assert provider.provider_name == "sarvam"
 
     @pytest.mark.asyncio
-    async def test_loudness_passed_to_payload(self):
-        """Test custom loudness setting is used in API payload."""
+    async def test_bulbul_v3_and_legacy_v2_payload_contracts(self, monkeypatch):
+        """bulbul:v3 sends text/language_code/temperature without pitch/loudness; v2 keeps clamped loudness."""
         import base64
+
         provider = SarvamTTSProvider()
         mock_resp = MagicMock()
         mock_resp.status = 200
@@ -144,14 +148,22 @@ class TestSarvamTTSProvider:
         mock_session.post.return_value = mock_cm
         provider._get_session = AsyncMock(return_value=mock_session)
 
+        monkeypatch.setattr(settings, "sarvam_tts_model", "bulbul:v3")
         req = TTSSynthesisRequest(text="Hello", language="hi", loudness=2.2)
         res = await provider.synthesize(req)
-
-        # Check payload contained loudness=2.2
-        args, kwargs = mock_session.post.call_args
-        assert kwargs["json"]["loudness"] == 2.2
+        _, kwargs = mock_session.post.call_args
+        assert kwargs["json"]["text"] == "Hello"
+        assert kwargs["json"]["language_code"] == "hi-IN"
+        assert "loudness" not in kwargs["json"]
+        assert "pitch" not in kwargs["json"]
+        assert "temperature" in kwargs["json"]
         # Check duration math: 44100 bytes @ 22050Hz 16-bit mono = 1000.0 ms
         assert res.duration_ms == 1000.0
+
+        monkeypatch.setattr(settings, "sarvam_tts_model", "bulbul:v2")
+        await provider.synthesize(req)
+        _, v2_kwargs = mock_session.post.call_args
+        assert v2_kwargs["json"]["loudness"] == 2.2
 
 
 class TestGoogleTranslationProvider:

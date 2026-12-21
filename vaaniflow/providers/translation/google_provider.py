@@ -20,12 +20,14 @@ from vaaniflow.exceptions import (
 )
 from vaaniflow.models import SupportedLanguage
 from vaaniflow.providers.translation.base import BaseTranslationProvider
+from vaaniflow.providers.translation.glossary import lock_glossary_terms, restore_glossary_terms
 from vaaniflow.utils.logging import redact_sensitive_text
 from vaaniflow.utils.retry import no_retry_on_auth_error, retry_on_rate_limit, retry_on_server_error
 
 log = structlog.get_logger(__name__)
 
 GOOGLE_TRANSLATE_URL = "https://translation.googleapis.com/language/translate/v2"
+GOOGLE_BATCH_LIMIT = 128
 GOOGLE_SUPPORTED_LANGUAGES = {
     "en",
     "hi",
@@ -69,6 +71,7 @@ class GoogleTranslationProvider(BaseTranslationProvider):
         target_language: SupportedLanguage | str,
         speaker_gender: str | None = None,
         translation_mode: str | None = None,
+        glossary: dict[str, str] | None = None,
         **kwargs: Any,
     ) -> str:
         """Translate text using official Google Translate API."""
@@ -98,8 +101,10 @@ class GoogleTranslationProvider(BaseTranslationProvider):
             log.info("google_translate_using_free_endpoint", text_length=len(text))
             return await self._translate_free_gtx(text, source, target)
 
+        active_glossary = glossary if glossary is not None else kwargs.get("glossary")
+        locked_text, replacements = lock_glossary_terms(text, active_glossary)
         payload: dict[str, Any] = {
-            "q": text,
+            "q": locked_text,
             "source": source,
             "target": target,
             "format": "text",
@@ -125,7 +130,9 @@ class GoogleTranslationProvider(BaseTranslationProvider):
                 if not translations:
                     raise TranslationError("No translation returned from Google API")
 
-                translated_text = translations[0]["translatedText"]
+                translated_text = restore_glossary_terms(
+                    translations[0]["translatedText"], replacements
+                )
                 log.debug(
                     "google_translate_success",
                     source_lang=source,
@@ -151,11 +158,11 @@ class GoogleTranslationProvider(BaseTranslationProvider):
         target_language: SupportedLanguage | str,
         speaker_gender: str | None = None,
         translation_mode: str | None = None,
+        glossary: dict[str, str] | None = None,
         **kwargs: Any,
     ) -> list[str]:
         """
-        Google Translate batch API — one call for all segments.
-        MUCH cheaper and faster than N individual calls.
+        Google Translate batch API — chunks requests at GOOGLE_BATCH_LIMIT (128).
         """
         source = (
             source_language.value
@@ -181,30 +188,41 @@ class GoogleTranslationProvider(BaseTranslationProvider):
             tasks = [self._translate_free_gtx(text, source, target) for text in texts]
             return await asyncio.gather(*tasks)
 
-        payload: dict[str, Any] = {
-            "q": texts,
-            "target": target,
-            "source": source,
-            "format": "text",
-        }
+        active_glossary = glossary if glossary is not None else kwargs.get("glossary")
+        locked_pairs = [lock_glossary_terms(t, active_glossary) for t in texts]
+        locked_texts = [p[0] for p in locked_pairs]
         headers = {"X-Goog-Api-Key": self.api_key}
+        results: list[str] = []
 
         session = await self._get_session()
         try:
-            async with session.post(GOOGLE_TRANSLATE_URL, json=payload, headers=headers) as resp:
-                if resp.status == 429:
-                    raise RateLimitError(self.provider_name, "Rate limited")
-                if resp.status in (401, 403):
-                    raise AuthenticationError(
-                        self.provider_name, f"Invalid Google Translate API key (HTTP {resp.status})"
-                    )
-                if resp.status >= 500:
-                    raise ProviderServerError(self.provider_name, f"Server error: {resp.status}")
+            for start in range(0, len(locked_texts), GOOGLE_BATCH_LIMIT):
+                chunk = locked_texts[start : start + GOOGLE_BATCH_LIMIT]
+                payload: dict[str, Any] = {
+                    "q": chunk,
+                    "target": target,
+                    "source": source,
+                    "format": "text",
+                }
+                async with session.post(GOOGLE_TRANSLATE_URL, json=payload, headers=headers) as resp:
+                    if resp.status == 429:
+                        raise RateLimitError(self.provider_name, "Rate limited")
+                    if resp.status in (401, 403):
+                        raise AuthenticationError(
+                            self.provider_name, f"Invalid Google Translate API key (HTTP {resp.status})"
+                        )
+                    if resp.status >= 500:
+                        raise ProviderServerError(self.provider_name, f"Server error: {resp.status}")
 
-                resp.raise_for_status()
-                data = await resp.json()
-                translations = data.get("data", {}).get("translations", [])
-                return [t["translatedText"] for t in translations]
+                    resp.raise_for_status()
+                    data = await resp.json()
+                    translations = data.get("data", {}).get("translations", [])
+                    results.extend(t["translatedText"] for t in translations)
+
+            return [
+                restore_glossary_terms(res, pair[1])
+                for res, pair in zip(results, locked_pairs)
+            ]
 
         except asyncio.TimeoutError:
             raise ProviderTimeoutError(

@@ -430,6 +430,16 @@ class NeuralEmotionPreserver:
         raw_label = top["label"].lower().strip()
         confidence = float(top["score"])
 
+        # Guard against uncalibrated/mismatched classification heads emitting near-uniform noise
+        if self.fallback_to_rule_based and confidence < 0.25:
+            log.warning(
+                "neural_emotion_low_confidence_fallback",
+                raw_label=raw_label,
+                confidence=round(confidence, 3),
+                fallback="calibrated_prosodic_ser",
+            )
+            return self._detect_calibrated_sync(audio_bytes, language="en")
+
         label = _NEURAL_LABEL_MAP.get(raw_label, EmotionLabel.NEUTRAL)
         params = EMOTION_TTS_PARAMS[label]
 

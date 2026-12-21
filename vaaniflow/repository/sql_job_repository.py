@@ -20,9 +20,10 @@ from vaaniflow.db.models import (
     JobRow,
     JobSegmentRow,
     JobStageRow,
+    SpeakerProfileRow,
     TranslationCacheRow,
 )
-from vaaniflow.models import AudioSegment, DubbingJob, DubbingJobConfig, JobStatus
+from vaaniflow.models import AudioSegment, DubbingJob, DubbingJobConfig, JobStatus, SpeakerProfile
 
 ACTIVE_DB_JOB_STATUSES = frozenset(
     {
@@ -672,22 +673,30 @@ class SQLJobRepository:
                     )
                     qc_val = qc_map.get(seg.index) if qc_map else None
                     art_id = artifact_map.get(seg.index) if artifact_map else None
+                    wt_json = (
+                        json.dumps([wt.model_dump() for wt in seg.word_timestamps], ensure_ascii=False)
+                        if seg.word_timestamps is not None
+                        else None
+                    )
                     if existing is None:
                         session.add(
                             JobSegmentRow(
                                 job_id=job_id,
                                 idx=seg.index,
-                                speaker_id=None,
+                                speaker_id=seg.speaker_id,
                                 start_ms=float(seg.start_ms),
                                 end_ms=float(seg.end_ms),
                                 original_text=seg.original_text,
                                 translated_text=seg.translated_text,
                                 emotion_json=emo_json,
+                                word_timestamps_json=wt_json,
                                 qc_status=qc_val,
                                 audio_artifact_id=art_id,
                             )
                         )
                     else:
+                        if seg.speaker_id is not None:
+                            existing.speaker_id = seg.speaker_id
                         existing.start_ms = float(seg.start_ms)
                         existing.end_ms = float(seg.end_ms)
                         existing.original_text = seg.original_text
@@ -695,6 +704,8 @@ class SQLJobRepository:
                             existing.translated_text = seg.translated_text
                         if emo_json is not None:
                             existing.emotion_json = emo_json
+                        if wt_json is not None:
+                            existing.word_timestamps_json = wt_json
                         if qc_val is not None:
                             existing.qc_status = qc_val
                         if art_id is not None:
@@ -719,11 +730,156 @@ class SQLJobRepository:
                     "original_text": r.original_text,
                     "translated_text": r.translated_text,
                     "emotion": json.loads(r.emotion_json) if r.emotion_json else None,
+                    "word_timestamps": (
+                        json.loads(r.word_timestamps_json) if r.word_timestamps_json else None
+                    ),
                     "qc_status": r.qc_status,
                     "audio_artifact_id": r.audio_artifact_id,
                 }
                 for r in rows
             ]
+
+    async def save_speakers(
+        self,
+        job_id: str,
+        speakers: list[SpeakerProfile],
+        *,
+        prune_stale: bool = False,
+    ) -> None:
+        await self.db.ensure_initialized()
+        async with self.db.session() as session:
+            async with session.begin():
+                if prune_stale:
+                    keep_ids = {sp.speaker_id for sp in speakers}
+                    if keep_ids:
+                        await session.execute(
+                            delete(SpeakerProfileRow).where(
+                                SpeakerProfileRow.job_id == job_id,
+                                SpeakerProfileRow.speaker_id.notin_(keep_ids),
+                            )
+                        )
+                    else:
+                        await session.execute(
+                            delete(SpeakerProfileRow).where(SpeakerProfileRow.job_id == job_id)
+                        )
+                for sp in speakers:
+                    existing = (
+                        await session.execute(
+                            select(SpeakerProfileRow).where(
+                                SpeakerProfileRow.job_id == job_id,
+                                SpeakerProfileRow.speaker_id == sp.speaker_id,
+                            )
+                        )
+                    ).scalar_one_or_none()
+                    emb_json = (
+                        json.dumps(sp.embedding_centroid)
+                        if sp.embedding_centroid is not None
+                        else None
+                    )
+                    if existing is None:
+                        session.add(
+                            SpeakerProfileRow(
+                                job_id=job_id,
+                                speaker_id=sp.speaker_id,
+                                display_name=sp.display_name,
+                                detected_gender=sp.detected_gender,
+                                target_voice_id=sp.target_voice_id,
+                                clone_reference_artifact_id=sp.clone_reference_artifact_id,
+                                clone_consent_attested=bool(sp.clone_consent_attested),
+                                embedding_centroid_json=emb_json,
+                            )
+                        )
+                    else:
+                        if sp.display_name:
+                            existing.display_name = sp.display_name
+                        if sp.detected_gender != "Unknown" or not existing.detected_gender:
+                            existing.detected_gender = sp.detected_gender
+                        if sp.target_voice_id is not None and existing.target_voice_id is None:
+                            existing.target_voice_id = sp.target_voice_id
+                        if sp.clone_reference_artifact_id is not None:
+                            existing.clone_reference_artifact_id = sp.clone_reference_artifact_id
+                        if sp.clone_consent_attested:
+                            existing.clone_consent_attested = True
+                        if emb_json is not None:
+                            existing.embedding_centroid_json = emb_json
+
+    @staticmethod
+    def _speaker_row_to_model(r: SpeakerProfileRow) -> SpeakerProfile:
+        gender_raw = r.detected_gender if r.detected_gender in {"Male", "Female", "Unknown"} else "Unknown"
+        return SpeakerProfile(
+            speaker_id=r.speaker_id,
+            display_name=r.display_name or "",
+            detected_gender=gender_raw,  # type: ignore[arg-type]
+            target_voice_id=r.target_voice_id,
+            clone_reference_artifact_id=r.clone_reference_artifact_id,
+            clone_consent_attested=bool(r.clone_consent_attested),
+            embedding_centroid=(
+                json.loads(r.embedding_centroid_json) if r.embedding_centroid_json else None
+            ),
+        )
+
+    async def get_speakers(self, job_id: str) -> list[SpeakerProfile]:
+        await self.db.ensure_initialized()
+        async with self.db.session() as session:
+            rows = (
+                await session.execute(
+                    select(SpeakerProfileRow)
+                    .where(SpeakerProfileRow.job_id == job_id)
+                    .order_by(SpeakerProfileRow.speaker_id.asc())
+                )
+            ).scalars().all()
+            return [self._speaker_row_to_model(r) for r in rows]
+
+    async def get_speaker(self, job_id: str, speaker_id: str) -> SpeakerProfile | None:
+        await self.db.ensure_initialized()
+        async with self.db.session() as session:
+            row = (
+                await session.execute(
+                    select(SpeakerProfileRow).where(
+                        SpeakerProfileRow.job_id == job_id,
+                        SpeakerProfileRow.speaker_id == speaker_id,
+                    )
+                )
+            ).scalar_one_or_none()
+            return self._speaker_row_to_model(row) if row is not None else None
+
+    async def update_speaker(
+        self,
+        job_id: str,
+        speaker_id: str,
+        *,
+        display_name: str | None = None,
+        detected_gender: str | None = None,
+        target_voice_id: str | None = None,
+        target_voice_id_set: bool = False,
+        clone_reference_artifact_id: str | None = None,
+        clone_consent_attested: bool | None = None,
+    ) -> SpeakerProfile | None:
+        await self.db.ensure_initialized()
+        async with self.db.session() as session:
+            async with session.begin():
+                row = (
+                    await session.execute(
+                        select(SpeakerProfileRow).where(
+                            SpeakerProfileRow.job_id == job_id,
+                            SpeakerProfileRow.speaker_id == speaker_id,
+                        )
+                    )
+                ).scalar_one_or_none()
+                if row is None:
+                    return None
+                if display_name is not None:
+                    row.display_name = display_name
+                if detected_gender is not None:
+                    row.detected_gender = detected_gender
+                if target_voice_id_set:
+                    row.target_voice_id = target_voice_id
+                if clone_reference_artifact_id is not None:
+                    row.clone_reference_artifact_id = clone_reference_artifact_id
+                if clone_consent_attested is not None:
+                    row.clone_consent_attested = bool(clone_consent_attested)
+                await session.flush()
+                return self._speaker_row_to_model(row)
 
     async def register_artifact(
         self,

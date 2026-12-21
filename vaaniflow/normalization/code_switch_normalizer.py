@@ -18,27 +18,32 @@ log = structlog.get_logger(__name__)
 # Unicode ranges for Indic scripts
 # ---------------------------------------------------------------------------
 _DEVANAGARI_RANGE = r"\u0900-\u097F"  # Hindi, Marathi, Sanskrit
+_BENGALI_RANGE = r"\u0980-\u09FF"  # Bengali
+_GURMUKHI_RANGE = r"\u0A00-\u0A7F"  # Punjabi
+_GUJARATI_RANGE = r"\u0A80-\u0AFF"  # Gujarati
+_ODIA_RANGE = r"\u0B00-\u0B7F"  # Odia
 _TAMIL_RANGE = r"\u0B80-\u0BFF"  # Tamil
 _TELUGU_RANGE = r"\u0C00-\u0C7F"  # Telugu
-_BENGALI_RANGE = r"\u0980-\u09FF"  # Bengali
-_GUJARATI_RANGE = r"\u0A80-\u0AFF"  # Gujarati
 _KANNADA_RANGE = r"\u0C80-\u0CFF"  # Kannada
 _MALAYALAM_RANGE = r"\u0D00-\u0D7F"  # Malayalam
-_GURMUKHI_RANGE = r"\u0A00-\u0A7F"  # Punjabi
 
 _ALL_INDIC_RANGES = (
     _DEVANAGARI_RANGE
+    + _BENGALI_RANGE
+    + _GURMUKHI_RANGE
+    + _GUJARATI_RANGE
+    + _ODIA_RANGE
     + _TAMIL_RANGE
     + _TELUGU_RANGE
-    + _BENGALI_RANGE
-    + _GUJARATI_RANGE
     + _KANNADA_RANGE
     + _MALAYALAM_RANGE
-    + _GURMUKHI_RANGE
 )
 
-# Regex: a token made entirely of Indic-script characters (+ common combining marks)
-_INDIC_TOKEN_RE = re.compile(rf"[{_ALL_INDIC_RANGES}\u0900-\u0D7F]+", re.UNICODE)
+# Regex: a token made strictly of verified Indic Unicode script ranges (incl. Odia \u0B00-\u0B7F)
+_INDIC_TOKEN_RE = re.compile(rf"[{_ALL_INDIC_RANGES}]+", re.UNICODE)
+
+# Matches [EN:token] markers emitted by normalize()
+_EN_TAG_RE = re.compile(r"\[EN:([^\]]+)\]")
 
 # Regex: a token made entirely of Basic-Latin letters (ASCII A-Za-z, optionally
 # with apostrophe/hyphen for contractions like "don't" or "e-mail")
@@ -64,7 +69,26 @@ COMMON_CODE_SWITCH_PHRASES: dict[str, str] = {
     "update install karo": "update install करो",
     "report generate karo": "report generate करो",
     "data backup karo": "data backup करो",
+    # Tanglish (Tamil)
+    "email send pannunga": "email send பண்ணுங்க",
+    "file download pannunga": "file download பண்ணுங்க",
+    "password reset pannunga": "password reset பண்ணுங்க",
+    # Telugu
+    "email send cheyandi": "email send చేయండి",
+    "file download cheyandi": "file download చేయండి",
+    # Bengali
+    "email send korun": "email send করুন",
+    # Odia
+    "password reset kara": "password reset କର",
+    "file download karantu": "file download କରନ୍ତୁ",
+    # Marathi
+    "file download kara": "file download करा",
 }
+
+_SSML_CAPABLE_TTS_PROVIDERS: frozenset[str] = frozenset()
+_NATIVE_CODE_SWITCH_TTS_PROVIDERS: frozenset[str] = frozenset(
+    {"sarvam", "indic_parler", "indicf5", "chatterbox"}
+)
 
 
 class CodeSwitchNormalizer:
@@ -174,9 +198,15 @@ class CodeSwitchNormalizer:
             # Keep everything between the previous match end and this start
             parts.append(text[last_end:start])
 
-            # Skip tokens that are already inside an [EN:…] marker
+            # Skip tokens that are already inside or form an [EN:…] marker
             prefix = text[max(0, start - 4) : start]
-            if prefix.endswith("[EN:"):
+            is_en_tag_label = (
+                token == "EN"
+                and start > 0
+                and text[start - 1] == "["
+                and text[end : end + 1] == ":"
+            )
+            if prefix.endswith("[EN:") or is_en_tag_label:
                 parts.append(token)
                 last_end = end
                 continue
@@ -196,6 +226,53 @@ class CodeSwitchNormalizer:
         # Append any trailing text
         parts.append(text[last_end:])
         return "".join(parts)
+
+    @staticmethod
+    def strip_en_tags(text: str) -> str:
+        """Remove [EN:word] wrappers (including nested) so non-SSML TTS never reads tag syntax."""
+        prev = None
+        curr = text
+        while prev != curr:
+            prev = curr
+            curr = _EN_TAG_RE.sub(r"\1", curr)
+        return curr
+
+    @staticmethod
+    def to_ssml_lang_tags(text: str, lang: str = "en-IN") -> str:
+        """Convert [EN:word] wrappers into SSML <lang> tags for SSML-capable engines."""
+        return _EN_TAG_RE.sub(rf'<lang xml:lang="{lang}">\1</lang>', text)
+
+    def prepare_for_tts(
+        self,
+        text: str,
+        provider_name: str,
+        target_language: str = "hi",
+        *,
+        supports_ssml_lang: bool = False,
+    ) -> tuple[str, list[str]]:
+        """
+        Provider-aware code-switch preparation before TTS synthesis:
+        - Native code-switch engines (e.g. Sarvam enable_preprocessing=True) receive raw mixed
+          script with any stray [EN:...] markers stripped.
+        - SSML-capable engines receive <lang xml:lang="en-IN">...</lang> tags.
+        - All other engines receive normalized phrases with [EN:...] wrappers stripped.
+        """
+        if not text:
+            return text, []
+
+        prov = str(provider_name).strip().lower()
+        stripped_input = self.strip_en_tags(text)
+        if not self.enabled:
+            return stripped_input, []
+
+        if prov in _NATIVE_CODE_SWITCH_TTS_PROVIDERS:
+            norms = ["strip_en_tags"] if stripped_input != text else []
+            return stripped_input, norms
+
+        normalized, norms = self.normalize(stripped_input, target_language=target_language)
+        if supports_ssml_lang or prov in _SSML_CAPABLE_TTS_PROVIDERS:
+            return self.to_ssml_lang_tags(normalized), norms
+        return self.strip_en_tags(normalized), norms
 
     # ------------------------------------------------------------------
     # Runtime mutation (mirrors IndianNamePronunciationCorrector)

@@ -26,7 +26,6 @@ GTTS_SUPPORTED_LANGUAGES = {
     "kn",
     "ml",
     "pa",
-    "or",
 }
 
 

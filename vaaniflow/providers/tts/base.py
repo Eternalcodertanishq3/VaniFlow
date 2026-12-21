@@ -22,6 +22,11 @@ class TTSSynthesisRequest:
     pitch: float = 0.0
     loudness: float = 1.5
     stability: float = 0.5
+    temperature: float | None = None
+    speaker_id: str | None = None
+    reference_audio_path: str | None = None
+    reference_text: str | None = None
+    clone_consent_attested: bool = False
 
 
 @dataclass

@@ -9,42 +9,17 @@ from fastapi import APIRouter, Depends, Query
 from api.dependencies import get_current_principal
 from api.middleware.auth_middleware import AuthPrincipal
 from vaaniflow.models import TTSProvider
+from vaaniflow.providers.tts.sarvam_provider import (
+    SARVAM_DEPRECATED_VOICE_ALIASES,
+    SARVAM_V3_SPEAKERS,
+)
 
 router = APIRouter()
 
 VOICES_CATALOG = {
     TTSProvider.SARVAM: [
-        {
-            "id": "arvind",
-            "name": "Arvind",
-            "gender": "Male",
-            "description": "Male - Clear & Authoritative (Hindi, Bengali, Marathi, etc.)",
-        },
-        {
-            "id": "amartya",
-            "name": "Amartya",
-            "gender": "Male",
-            "description": "Male - Warm & Conversational",
-        },
-        {"id": "ratan", "name": "Ratan", "gender": "Male", "description": "Male - Deep & Formal"},
-        {
-            "id": "meera",
-            "name": "Meera",
-            "gender": "Female",
-            "description": "Female - Expressive & Natural (Telugu, Tamil, Kannada, etc.)",
-        },
-        {
-            "id": "kavya",
-            "name": "Kavya",
-            "gender": "Female",
-            "description": "Female - Soft & Professional",
-        },
-        {
-            "id": "anvita",
-            "name": "Anvita",
-            "gender": "Female",
-            "description": "Female - Bright & Friendly",
-        },
+        {**voice, "model": "bulbul:v3"}
+        for voice in SARVAM_V3_SPEAKERS
     ],
     TTSProvider.ELEVENLABS: [
         {
@@ -245,6 +220,28 @@ VOICES_CATALOG = {
             "license": "CC-BY-4.0",
         },
     ],
+    TTSProvider.INDIC_F5: [
+        {
+            "id": "indicf5_clone",
+            "name": "IndicF5 Zero-Shot Clone (10 Indic)",
+            "gender": "Adaptive",
+            "description": "Local MIT - 24kHz zero-shot cloning (requires clone_consent_attested=true & GPU)",
+            "license": "MIT",
+        },
+    ],
+    TTSProvider.CHATTERBOX: [
+        {
+            "id": "chatterbox_clone",
+            "name": "Chatterbox Zero-Shot Clone (EN/HI)",
+            "gender": "Adaptive",
+            "description": "Local MIT - 24kHz EN/HI zero-shot cloning + PerTh watermark (requires consent & GPU)",
+            "license": "MIT",
+        },
+    ],
+}
+
+LEGACY_VOICE_ALIASES = {
+    TTSProvider.SARVAM.value: dict(SARVAM_DEPRECATED_VOICE_ALIASES),
 }
 
 
@@ -269,13 +266,16 @@ async def list_voices(
                 ]
             else:
                 result[prov.value] = prov_voices
-        return {"voices": result}
+        return {"voices": result, "deprecated_aliases": LEGACY_VOICE_ALIASES}
 
     if gender:
         voices = [v for v in voices if v["gender"].lower() == gender.lower()]
 
-    return {
+    resp: dict[str, object] = {
         "provider": provider.value,
         "count": len(voices),
         "voices": voices,
     }
+    if provider.value in LEGACY_VOICE_ALIASES:
+        resp["deprecated_aliases"] = LEGACY_VOICE_ALIASES[provider.value]
+    return resp

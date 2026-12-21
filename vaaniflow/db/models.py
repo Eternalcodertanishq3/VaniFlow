@@ -107,6 +107,7 @@ class JobSegmentRow(Base):
     original_text: Mapped[str] = mapped_column(Text, nullable=False)
     translated_text: Mapped[str | None] = mapped_column(Text, nullable=True)
     emotion_json: Mapped[str | None] = mapped_column(Text, nullable=True)
+    word_timestamps_json: Mapped[str | None] = mapped_column(Text, nullable=True)
     qc_status: Mapped[str | None] = mapped_column(String(32), nullable=True)
     audio_artifact_id: Mapped[str | None] = mapped_column(
         String(36), ForeignKey("artifacts.artifact_id", ondelete="SET NULL"), nullable=True
@@ -114,6 +115,28 @@ class JobSegmentRow(Base):
 
     __table_args__ = (
         UniqueConstraint("job_id", "idx", name="uq_job_segments_job_idx"),
+    )
+
+
+class SpeakerProfileRow(Base):
+    __tablename__ = "job_speakers"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    job_id: Mapped[str] = mapped_column(
+        String(36), ForeignKey("jobs.job_id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    speaker_id: Mapped[str] = mapped_column(String(64), nullable=False)
+    display_name: Mapped[str] = mapped_column(String(128), nullable=False, default="")
+    detected_gender: Mapped[str] = mapped_column(String(16), nullable=False, default="Unknown")
+    target_voice_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    clone_reference_artifact_id: Mapped[str | None] = mapped_column(
+        String(36), ForeignKey("artifacts.artifact_id", ondelete="SET NULL"), nullable=True
+    )
+    clone_consent_attested: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    embedding_centroid_json: Mapped[str | None] = mapped_column(Text, nullable=True)
+
+    __table_args__ = (
+        UniqueConstraint("job_id", "speaker_id", name="uq_job_speakers_job_speaker"),
     )
 
 

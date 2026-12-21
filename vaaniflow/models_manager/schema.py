@@ -98,7 +98,7 @@ class ModelManifestEntry(BaseModel):
     min_vram_gb: float = Field(default=0.0, ge=0.0)
     min_ram_gb: float = Field(default=0.0, ge=0.0)
     languages: list[str] = Field(min_length=1)
-    role: Literal["asr", "mt", "tts", "ser", "embeddings", "separation"]
+    role: Literal["asr", "mt", "tts", "ser", "embeddings", "separation", "vad", "diarization", "alignment"]
     gated: bool = False
     isolated_weights_only: bool = False
 

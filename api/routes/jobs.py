@@ -7,9 +7,10 @@ and cooperative cancellation (executed by the externalized ML worker process).
 from __future__ import annotations
 
 import asyncio
+import json
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from typing import Annotated, Literal
+from typing import Annotated, Any, Literal
 
 import structlog
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile
@@ -27,11 +28,14 @@ from api.middleware.rate_limit import job_submission_limiter
 from api.middleware.upload_validation import detect_canonical_extension, validate_upload
 from vaaniflow.config import Settings
 from vaaniflow.models import (
+    CLONING_TTS_PROVIDERS,
     VOICE_ID_PATTERN,
     DubbingJob,
     DubbingJobConfig,
     DubbingJobResponse,
     JobStatus,
+    SpeakerProfile,
+    SpeakerUpdateRequest,
     SupportedLanguage,
     TranscriptionProvider,
     TranslationProvider,
@@ -79,9 +83,14 @@ async def create_dubbing_job(
     voice_id: VoiceIdForm = None,
     speaker_gender: Literal["Male", "Female"] = Form(default="Male"),
     translation_mode: Literal["formal", "informal"] = Form(default="formal"),
-    loudness: float = Form(default=1.5, ge=0.5, le=3.0),
+    loudness: float = Form(default=1.5, ge=0.5, le=2.5),
     preserve_ambient: bool = Form(default=True),
     preserve_timing: bool = Form(default=True),
+    enable_diarization: bool = Form(default=True),
+    speaker_voice_map: str | None = Form(default=None),
+    glossary: str | None = Form(default=None),
+    enable_voice_cloning: bool = Form(default=False),
+    clone_consent_attested: bool = Form(default=False),
     principal: AuthPrincipal = Depends(get_current_principal),
     job_repo: SQLJobRepository = Depends(get_job_repo),
     artifact_store: ArtifactStore = Depends(get_artifact_store),
@@ -147,6 +156,40 @@ async def create_dubbing_job(
                 detail="Cloud transcription provider 'assemblyai' is blocked while OFFLINE_MODE=true",
             )
 
+    if (enable_voice_cloning or tts_provider in CLONING_TTS_PROVIDERS) and not clone_consent_attested:
+        raise HTTPException(
+            status_code=400,
+            detail="Zero-shot voice cloning requires explicit clone_consent_attested=true",
+        )
+
+    parsed_speaker_voice_map: dict[str, str] = {}
+    if speaker_voice_map:
+        try:
+            raw_map = json.loads(speaker_voice_map)
+            if not isinstance(raw_map, dict) or not all(
+                isinstance(k, str) and isinstance(v, str) for k, v in raw_map.items()
+            ):
+                raise ValueError("speaker_voice_map must be a JSON object of string->string")
+            parsed_speaker_voice_map = raw_map
+        except Exception as exc:
+            raise HTTPException(
+                status_code=422, detail=f"Invalid speaker_voice_map JSON: {exc}"
+            ) from exc
+
+    parsed_glossary: dict[str, str] = {}
+    if glossary:
+        try:
+            raw_gloss = json.loads(glossary)
+            if not isinstance(raw_gloss, dict) or not all(
+                isinstance(k, str) and isinstance(v, str) for k, v in raw_gloss.items()
+            ):
+                raise ValueError("glossary must be a JSON object of string->string")
+            parsed_glossary = raw_gloss
+        except Exception as exc:
+            raise HTTPException(
+                status_code=422, detail=f"Invalid glossary JSON: {exc}"
+            ) from exc
+
     # Validate uploaded file (size, format, content-type, magic bytes)
     content = await validate_upload(file)
     declared_ext = Path(file.filename).suffix.lower() if file.filename else None
@@ -191,6 +234,11 @@ async def create_dubbing_job(
             loudness=loudness,
             preserve_ambient=preserve_ambient,
             preserve_timing=preserve_timing,
+            enable_diarization=enable_diarization,
+            speaker_voice_map=parsed_speaker_voice_map,
+            glossary=parsed_glossary,
+            enable_voice_cloning=enable_voice_cloning,
+            clone_consent_attested=clone_consent_attested,
             max_retries=app_settings.max_retries,
             timeout_seconds=app_settings.provider_timeout_seconds,
         )
@@ -417,6 +465,63 @@ async def download_subtitles(
 
     media_type = "text/srt" if format == "srt" else "text/vtt"
     return FileResponse(str(subtitle_path), media_type=media_type, filename=f"{job_id_str}.{format}")
+
+
+@router.get("/{job_id}/speakers", response_model=list[SpeakerProfile])
+async def list_job_speakers(
+    job_id: UUID4,
+    principal: AuthPrincipal = Depends(get_current_principal),
+    job_repo: SQLJobRepository = Depends(get_job_repo),
+):
+    """List diarized SpeakerProfiles and current voice castings for a job."""
+    job_id_str = str(job_id)
+    _enforce_job_ownership(
+        await job_repo.get(job_id_str),
+        principal,
+        f"Job {job_id_str} not found",
+    )
+    return await job_repo.get_speakers(job_id_str)
+
+
+@router.patch("/{job_id}/speakers/{speaker_id}", response_model=SpeakerProfile)
+async def update_job_speaker(
+    job_id: UUID4,
+    speaker_id: str,
+    payload: SpeakerUpdateRequest,
+    principal: AuthPrincipal = Depends(get_current_principal),
+    job_repo: SQLJobRepository = Depends(get_job_repo),
+):
+    """Override display name, gender, target_voice_id, or consent metadata for a speaker."""
+    job_id_str = str(job_id)
+    if not VOICE_ID_PATTERN.fullmatch(speaker_id):
+        raise HTTPException(status_code=422, detail="Invalid speaker_id format")
+    _enforce_job_ownership(
+        await job_repo.get(job_id_str),
+        principal,
+        f"Job {job_id_str} not found",
+    )
+    existing = await job_repo.get_speaker(job_id_str, speaker_id)
+    if existing is None:
+        raise HTTPException(
+            status_code=404,
+            detail=f"Speaker {speaker_id} not found for job {job_id_str}",
+        )
+    update_kwargs: dict[str, Any] = {
+        "display_name": payload.display_name,
+        "detected_gender": payload.detected_gender,
+        "clone_reference_artifact_id": payload.clone_reference_artifact_id,
+        "clone_consent_attested": payload.clone_consent_attested,
+    }
+    if "target_voice_id" in payload.model_fields_set:
+        update_kwargs["target_voice_id"] = payload.target_voice_id
+        update_kwargs["target_voice_id_set"] = True
+    updated = await job_repo.update_speaker(job_id_str, speaker_id, **update_kwargs)
+    if updated is None:
+        raise HTTPException(
+            status_code=404,
+            detail=f"Speaker {speaker_id} not found for job {job_id_str}",
+        )
+    return updated
 
 
 @router.get("/", response_model=list[DubbingJobResponse])

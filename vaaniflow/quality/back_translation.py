@@ -19,6 +19,7 @@ BLEU score interpretation for short segments:
 """
 
 import asyncio
+from collections import Counter
 from dataclasses import dataclass
 from enum import Enum
 
@@ -28,6 +29,65 @@ from vaaniflow.models import SupportedLanguage
 from vaaniflow.quality.embedding_scorer import EmbeddingQualityScorer
 
 log = structlog.get_logger(__name__)
+
+
+def _ngram_fscore(
+    ref_items: list[str],
+    hyp_items: list[str],
+    max_order: int,
+    beta: float = 2.0,
+) -> float:
+    if not ref_items or not hyp_items or max_order <= 0:
+        return 0.0
+    beta_sq = beta * beta
+    precisions: list[float] = []
+    recalls: list[float] = []
+    for order in range(1, max_order + 1):
+        if len(ref_items) < order or len(hyp_items) < order:
+            continue
+        ref_ng = Counter(tuple(ref_items[i : i + order]) for i in range(len(ref_items) - order + 1))
+        hyp_ng = Counter(tuple(hyp_items[i : i + order]) for i in range(len(hyp_items) - order + 1))
+        overlap = sum((ref_ng & hyp_ng).values())
+        hyp_total = sum(hyp_ng.values())
+        ref_total = sum(ref_ng.values())
+        if hyp_total == 0 or ref_total == 0:
+            continue
+        precisions.append(overlap / float(hyp_total))
+        recalls.append(overlap / float(ref_total))
+    if not precisions or not recalls:
+        return 0.0
+    avg_p = sum(precisions) / float(len(precisions))
+    avg_r = sum(recalls) / float(len(recalls))
+    denom = beta_sq * avg_p + avg_r
+    if denom <= 0.0:
+        return 0.0
+    return (1.0 + beta_sq) * avg_p * avg_r / denom
+
+
+def compute_chrf_plus_plus(
+    reference: str,
+    hypothesis: str,
+    *,
+    char_order: int = 6,
+    word_order: int = 2,
+    beta: float = 2.0,
+) -> float:
+    """
+    Pure-Python chrF++ (Popovic 2015) returning score in [0.0, 1.0].
+    Better suited for agglutinative Dravidian & Indic scripts than whitespace BLEU.
+    """
+    ref_norm = " ".join(reference.lower().split())
+    hyp_norm = " ".join(hypothesis.lower().split())
+    if not ref_norm or not hyp_norm:
+        return 0.0
+    ref_chars = list(ref_norm.replace(" ", ""))
+    hyp_chars = list(hyp_norm.replace(" ", ""))
+    char_f = _ngram_fscore(ref_chars, hyp_chars, char_order, beta=beta)
+    word_f = _ngram_fscore(ref_norm.split(), hyp_norm.split(), word_order, beta=beta)
+    if word_order <= 0:
+        return float(char_f)
+    total_orders = char_order + word_order
+    return float((char_order * char_f + word_order * word_f) / float(total_orders))
 
 
 @dataclass
@@ -40,6 +100,7 @@ class BackTranslationScore:
     should_retry: bool
     embedding_similarity: float = 1.0
     embedding_model_used: str = "disabled"
+    chrf_score: float = 0.0
 
 
 class BackTranslationQualityScorer:
@@ -115,15 +176,21 @@ class BackTranslationQualityScorer:
                 target_language=source_code,
             )
 
-            # Compute BLEU score
+            # Compute BLEU and chrF++ scores
             bleu = await self._compute_bleu(original_text, back_translated)
+            chrf = await asyncio.to_thread(compute_chrf_plus_plus, original_text, back_translated)
 
             embedding_result = await self.embedding_scorer.score(original_text, back_translated)
-            passed = (bleu >= self.threshold) or embedding_result.passed
+            passed = (
+                (bleu >= self.threshold)
+                or (chrf >= max(self.threshold, 0.45))
+                or embedding_result.passed
+            )
 
             log.info(
                 "back_translation_scored",
                 bleu=round(bleu, 3),
+                chrf=round(chrf, 3),
                 embedding_similarity=round(embedding_result.cosine_similarity, 3),
                 passed=passed,
                 original_preview=original_text[:50],
@@ -135,6 +202,7 @@ class BackTranslationQualityScorer:
                 translated_text=translated_text,
                 back_translated_text=back_translated,
                 bleu_score=bleu,
+                chrf_score=chrf,
                 embedding_similarity=embedding_result.cosine_similarity,
                 embedding_model_used=embedding_result.model_used,
                 passed=passed,
@@ -151,6 +219,68 @@ class BackTranslationQualityScorer:
                 passed=True,
                 should_retry=False,
             )
+
+    async def score_direct(
+        self,
+        original_text: str,
+        translated_text: str,
+        source_lang: SupportedLanguage | str,
+        target_lang: SupportedLanguage | str,
+    ) -> BackTranslationScore:
+        """
+        Zero-roundtrip direct cross-lingual semantic QE using multilingual embeddings
+        (`multilingual-e5-small` / `bge-m3`) + non-empty/script sanity checks.
+        Avoids double-cost online back-translation API calls across all 10 Indic languages.
+        """
+        _ = (source_lang, target_lang)
+        if not self.enabled or not original_text.strip():
+            return BackTranslationScore(
+                original_text=original_text,
+                translated_text=translated_text,
+                back_translated_text="",
+                bleu_score=1.0,
+                chrf_score=1.0,
+                passed=True,
+                should_retry=False,
+            )
+        if not translated_text or not translated_text.strip():
+            return BackTranslationScore(
+                original_text=original_text,
+                translated_text=translated_text,
+                back_translated_text="",
+                bleu_score=0.0,
+                chrf_score=0.0,
+                embedding_similarity=0.0,
+                embedding_model_used="empty_check",
+                passed=False,
+                should_retry=True,
+            )
+        embedding_result = await self.embedding_scorer.score_cross_lingual(
+            original_text, translated_text
+        )
+        if embedding_result.model_used in ("unavailable", "disabled", "error_fallback"):
+            return BackTranslationScore(
+                original_text=original_text,
+                translated_text=translated_text,
+                back_translated_text="",
+                bleu_score=0.5,
+                chrf_score=0.5,
+                embedding_similarity=0.0,
+                embedding_model_used=embedding_result.model_used,
+                passed=True,
+                should_retry=False,
+            )
+        return BackTranslationScore(
+            original_text=original_text,
+            translated_text=translated_text,
+            back_translated_text="",
+            bleu_score=embedding_result.cosine_similarity,
+            chrf_score=embedding_result.cosine_similarity,
+            embedding_similarity=embedding_result.cosine_similarity,
+            embedding_model_used=embedding_result.model_used,
+            passed=embedding_result.passed,
+            should_retry=not embedding_result.passed,
+        )
 
     async def _compute_bleu(self, reference: str, hypothesis: str) -> float:
         """Compute BLEU score between reference and hypothesis."""

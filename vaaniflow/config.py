@@ -144,6 +144,25 @@ class Settings(BaseSettings):
     espeak_ng_bin: str = Field(default="espeak-ng", alias="ESPEAK_NG_BIN")
     local_tts_prefer_fast_cpu: bool = Field(default=True, alias="LOCAL_TTS_PREFER_FAST_CPU")
 
+    # Phase 5: Multi-Speaker Diarization, Forced Alignment, Voice Cloning & Indic NLP
+    diarization_enabled: bool = Field(default=True, alias="DIARIZATION_ENABLED")
+    diarization_chunk_seconds: float = Field(default=300.0, gt=0.0, alias="DIARIZATION_CHUNK_SECONDS")
+    speaker_similarity_threshold: float = Field(
+        default=0.72, ge=0.0, le=1.0, alias="SPEAKER_SIMILARITY_THRESHOLD"
+    )
+    forced_alignment_enabled: bool = Field(default=True, alias="FORCED_ALIGNMENT_ENABLED")
+    direct_semantic_qe_enabled: bool = Field(default=False, alias="DIRECT_SEMANTIC_QE_ENABLED")
+    sarvam_max_translation_concurrency: int = Field(
+        default=5, ge=1, le=20, alias="SARVAM_MAX_TRANSLATION_CONCURRENCY"
+    )
+    sarvam_odia_fallback_enabled: bool = Field(
+        default=True, alias="SARVAM_ODIA_FALLBACK_ENABLED"
+    )
+    sarvam_tts_temperature: float = Field(
+        default=0.6, ge=0.01, le=1.0, alias="SARVAM_TTS_TEMPERATURE"
+    )
+    allow_cpu_voice_cloning: bool = Field(default=False, alias="ALLOW_CPU_VOICE_CLONING")
+
     @field_validator("hardware_tier")
     @classmethod
     def validate_hardware_tier(cls, v: str) -> str:

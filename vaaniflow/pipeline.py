@@ -41,6 +41,13 @@ from vaaniflow.config import (
     settings,
 )
 from vaaniflow.cost import CostTracker, cost_tracker
+from vaaniflow.diarization import (
+    DiarizationResult,
+    ReferenceClip,
+    ReferenceClipExtractor,
+    SpeakerDiarizer,
+)
+from vaaniflow.diarization.diarizer import assign_speakers_to_segments
 
 # Phase 2 imports
 from vaaniflow.emotion.detector import EmotionResult
@@ -71,10 +78,12 @@ from vaaniflow.metrics import (
     TTS_AUDIO_BYTES,
 )
 from vaaniflow.models import (
+    CLONING_TTS_PROVIDERS,
     AudioSegment,
     DubbingJob,
     DubbingJobConfig,
     JobStatus,
+    SpeakerProfile,
     SupportedLanguage,
     TranscriptionProvider,
     TranscriptionResult,
@@ -84,7 +93,9 @@ from vaaniflow.models import (
     TTSResult,
 )
 from vaaniflow.models_manager import ModelManager
+from vaaniflow.normalization.code_switch_normalizer import CodeSwitchNormalizer
 from vaaniflow.pronunciation.corrector import IndianNamePronunciationCorrector
+from vaaniflow.providers.transcription.aligner import ForcedAligner
 from vaaniflow.providers.transcription.assembly_provider import AssemblyAIProvider
 from vaaniflow.providers.transcription.base import BaseTranscriptionProvider
 from vaaniflow.providers.transcription.indic_conformer_provider import (
@@ -97,9 +108,11 @@ from vaaniflow.providers.translation.google_provider import GoogleTranslationPro
 from vaaniflow.providers.translation.indictrans2_provider import IndicTrans2Provider
 from vaaniflow.providers.translation.sarvam_provider import SarvamTranslationProvider
 from vaaniflow.providers.tts.base import BaseTTSProvider
+from vaaniflow.providers.tts.chatterbox_provider import ChatterboxTTSProvider
 from vaaniflow.providers.tts.elevenlabs_provider import ElevenLabsProvider
 from vaaniflow.providers.tts.gtts_provider import GTTSProvider
 from vaaniflow.providers.tts.indic_parler_provider import IndicParlerTTSProvider
+from vaaniflow.providers.tts.indicf5_provider import IndicF5TTSProvider
 from vaaniflow.providers.tts.kokoro_provider import KokoroTTSProvider
 from vaaniflow.providers.tts.piper_provider import PiperTTSProvider
 from vaaniflow.providers.tts.sarvam_provider import SarvamTTSProvider
@@ -166,6 +179,10 @@ class PipelineDependencies:
     hardware_profile: HardwareProfile | None = None
     lease_manager: StageModelLeaseManager | None = None
     model_manager: ModelManager | None = None
+    diarizer: SpeakerDiarizer | None = None
+    ref_extractor: ReferenceClipExtractor | None = None
+    aligner: ForcedAligner | None = None
+    code_switch_normalizer: CodeSwitchNormalizer | None = None
 
 
 class VaaniFlowPipeline:
@@ -243,6 +260,16 @@ class VaaniFlowPipeline:
                 ),
                 TTSProvider.PIPER: PiperTTSProvider(
                     model_manager=self.model_manager,
+                    app_settings=cfg,
+                ),
+                TTSProvider.INDIC_F5: IndicF5TTSProvider(
+                    model_manager=self.model_manager,
+                    hardware_profile=self.hardware_profile,
+                    app_settings=cfg,
+                ),
+                TTSProvider.CHATTERBOX: ChatterboxTTSProvider(
+                    model_manager=self.model_manager,
+                    hardware_profile=self.hardware_profile,
                     app_settings=cfg,
                 ),
             }
@@ -365,6 +392,37 @@ class VaaniFlowPipeline:
                 output_dir=cfg.output_dir,
             )
         )
+        # Phase 5: Multi-speaker diarization, alignment, reference extraction & code-switch normalization
+        self.diarizer = (
+            deps.diarizer
+            if deps and deps.diarizer is not None
+            else SpeakerDiarizer(
+                enabled=cfg.diarization_enabled,
+                similarity_threshold=cfg.speaker_similarity_threshold,
+                chunk_seconds=cfg.diarization_chunk_seconds,
+                model_manager=self.model_manager,
+                offline_mode=isolated_offline,
+            )
+        )
+        self.ref_extractor = (
+            deps.ref_extractor
+            if deps and deps.ref_extractor is not None
+            else ReferenceClipExtractor()
+        )
+        self.aligner = (
+            deps.aligner
+            if deps and deps.aligner is not None
+            else ForcedAligner(
+                enabled=cfg.forced_alignment_enabled,
+                model_manager=self.model_manager,
+                offline_mode=isolated_offline,
+            )
+        )
+        self.code_switch_normalizer = (
+            deps.code_switch_normalizer
+            if deps and deps.code_switch_normalizer is not None
+            else CodeSwitchNormalizer(enabled=cfg.code_switch_normalization_enabled)
+        )
 
     @staticmethod
     def _unload_stage_object(obj: Any) -> Any:
@@ -446,6 +504,10 @@ class VaaniFlowPipeline:
             return "kokoro-82m-onnx", 0.5
         if key == TTSProvider.PIPER.value:
             return "piper-onnx", 0.3
+        if key == TTSProvider.INDIC_F5.value:
+            return "indicf5", 4.0
+        if key == TTSProvider.CHATTERBOX.value:
+            return "chatterbox", 5.0
         return f"cloud-tts-{key}", 0.0
 
     async def _check_cancelled(
@@ -676,6 +738,41 @@ class VaaniFlowPipeline:
 
             await self._check_cancelled(job, cancellation_token, active_repo)
 
+            # Stage 2.5: Multi-speaker diarization (Phase 5)
+            diarization_result = DiarizationResult()
+            if (
+                cfg.diarization_enabled
+                and job.config.enable_diarization
+                and raw_audio_path is not None
+                and raw_audio_path.exists()
+            ):
+                await self._persist_stage(active_repo, job, "diarize", "running", 14.5)
+                with PIPELINE_STAGE_DURATION.labels("diarize").time():
+                    async with self.lease_manager.acquire(
+                        "wespeaker-voxceleb-resnet34-lm",
+                        0.0,
+                        lambda: self.diarizer,
+                        self._unload_stage_object,
+                    ):
+                        diarization_result = await self.diarizer.diarize(
+                            raw_audio_path,
+                            speaker_voice_map=job.config.speaker_voice_map,
+                        )
+                await self._persist_stage(
+                    active_repo,
+                    job,
+                    "diarize",
+                    "completed",
+                    14.8,
+                    metadata={
+                        "speakers": len(diarization_result.speakers),
+                        "turns": len(diarization_result.turns),
+                        "backend": diarization_result.backend_used,
+                    },
+                )
+
+            await self._check_cancelled(job, cancellation_token, active_repo)
+
             # Stage 3: Transcribe (resumable from committed DB checkpoint on crash retry)
             await self._update_status(job, JobStatus.TRANSCRIBING, 15.0)
             transcribe_ckpt = completed_stages.get("transcribe")
@@ -754,7 +851,115 @@ class VaaniFlowPipeline:
 
             await self._check_cancelled(job, cancellation_token, active_repo)
 
-            # Stage 3.5: Boundary optimization (Phase 2)
+            # Stage 3.1: Assign speakers & merge SpeakerProfile overrides
+            speaker_profiles: list[SpeakerProfile] = list(diarization_result.speakers)
+            if diarization_result.turns and transcription.segments:
+                assign_speakers_to_segments(transcription.segments, diarization_result.turns)
+            if not speaker_profiles and transcription.speakers:
+                speaker_profiles = list(transcription.speakers)
+            elif not speaker_profiles and any(s.speaker_id for s in transcription.segments):
+                seen_spks = sorted({s.speaker_id for s in transcription.segments if s.speaker_id})
+                speaker_profiles = [
+                    SpeakerProfile(
+                        speaker_id=sid,
+                        display_name=sid.replace("_", " ").title(),
+                        target_voice_id=job.config.speaker_voice_map.get(sid),
+                        clone_consent_attested=job.config.clone_consent_attested,
+                    )
+                    for sid in seen_spks
+                ]
+
+            if active_repo is not None and hasattr(active_repo, "get_speakers") and speaker_profiles:
+                try:
+                    existing_speakers = await active_repo.get_speakers(job.job_id)
+                    existing_map = {sp.speaker_id: sp for sp in existing_speakers}
+                    merged_profiles: list[SpeakerProfile] = []
+                    for sp in speaker_profiles:
+                        override = existing_map.get(sp.speaker_id)
+                        if override is not None:
+                            if override.display_name:
+                                sp.display_name = override.display_name
+                            if override.target_voice_id is not None:
+                                sp.target_voice_id = override.target_voice_id
+                            if override.detected_gender != "Unknown":
+                                sp.detected_gender = override.detected_gender
+                            if override.clone_consent_attested:
+                                sp.clone_consent_attested = True
+                            if override.clone_reference_artifact_id:
+                                sp.clone_reference_artifact_id = override.clone_reference_artifact_id
+                        if sp.speaker_id in job.config.speaker_voice_map:
+                            sp.target_voice_id = job.config.speaker_voice_map[sp.speaker_id]
+                        merged_profiles.append(sp)
+                    speaker_profiles = merged_profiles
+                except Exception as e:
+                    log.warning("speaker_override_load_failed", job_id=job.job_id, error=str(e))
+            elif speaker_profiles and job.config.speaker_voice_map:
+                for sp in speaker_profiles:
+                    if sp.speaker_id in job.config.speaker_voice_map:
+                        sp.target_voice_id = job.config.speaker_voice_map[sp.speaker_id]
+
+            transcription.speakers = speaker_profiles
+
+            # Stage 3.2: Forced word-level alignment (Phase 5)
+            if (
+                cfg.forced_alignment_enabled
+                and raw_audio_path is not None
+                and raw_audio_path.exists()
+                and transcription.segments
+                and any(not seg.word_timestamps for seg in transcription.segments)
+            ):
+                with PIPELINE_STAGE_DURATION.labels("forced_align").time():
+                    align_vram = 1.0 if effective_source == "en" else 0.0
+                    async with self.lease_manager.acquire(
+                        "wav2vec2-base-960h",
+                        align_vram,
+                        lambda: self.aligner,
+                        self._unload_stage_object,
+                    ):
+                        transcription = await self.aligner.align(raw_audio_path, transcription)
+
+            if active_repo is not None and hasattr(active_repo, "save_speakers") and speaker_profiles:
+                try:
+                    await active_repo.save_speakers(job.job_id, speaker_profiles)
+                except Exception as e:
+                    log.warning("speaker_checkpoint_failed", job_id=job.job_id, error=str(e))
+
+            # Stage 3.3: Extract reference clips for consented zero-shot voice cloning
+            reference_clips: dict[str, ReferenceClip] = {}
+            wants_cloning = (
+                job.config.enable_voice_cloning or job.config.tts_provider in CLONING_TTS_PROVIDERS
+            )
+            if wants_cloning:
+                if not job.config.clone_consent_attested:
+                    raise TTSError(
+                        "Zero-shot voice cloning requires explicit clone_consent_attested=True"
+                    )
+                if raw_audio_path is not None and raw_audio_path.exists() and speaker_profiles:
+                    ref_dir = job_temp_dir / "speaker_refs"
+                    reference_clips = await self.ref_extractor.extract_all(
+                        raw_audio_path,
+                        transcription.segments,
+                        speaker_profiles,
+                        ref_dir,
+                    )
+                    for sp in speaker_profiles:
+                        clip = reference_clips.get(sp.speaker_id)
+                        if clip is not None:
+                            sp.clone_consent_attested = True
+                            aid = await self._register_artifact(
+                                active_repo, job, "speaker_reference", clip.path
+                            )
+                            if aid:
+                                sp.clone_reference_artifact_id = aid
+                    if active_repo is not None and hasattr(active_repo, "save_speakers"):
+                        try:
+                            await active_repo.save_speakers(job.job_id, speaker_profiles)
+                        except Exception as e:
+                            log.warning("speaker_ref_checkpoint_failed", job_id=job.job_id, error=str(e))
+
+            await self._check_cancelled(job, cancellation_token, active_repo)
+
+            # Stage 3.5: Boundary optimization (Phase 2, speaker-aware & Indic-safe in Phase 5)
             translate_ckpt = completed_stages.get("translate")
             can_resume_translate = (
                 translate_ckpt is not None
@@ -848,6 +1053,8 @@ class VaaniFlowPipeline:
                     job=job,
                     job_repo=active_repo,
                     cancellation_token=cancellation_token,
+                    speakers=speaker_profiles,
+                    reference_clips=reference_clips,
                 )
             await self._persist_stage(
                 active_repo,
@@ -1353,14 +1560,19 @@ class VaaniFlowPipeline:
                 lambda: provider,
                 self._unload_stage_object,
             ):
+                translate_kwargs: dict[str, Any] = {
+                    "speaker_gender": config.speaker_gender,
+                    "translation_mode": config.translation_mode,
+                }
+                if config.glossary:
+                    translate_kwargs["glossary"] = config.glossary
                 try:
                     translated = await self._call_with_retry(
                         lambda: provider.translate_batch(
                             list(texts),
                             effective_source,
                             target_code,
-                            speaker_gender=config.speaker_gender,
-                            translation_mode=config.translation_mode,
+                            **translate_kwargs,
                         ),
                         max_retries=config.max_retries,
                         timeout_seconds=config.timeout_seconds,
@@ -1388,8 +1600,7 @@ class VaaniFlowPipeline:
                             list(texts),
                             effective_source,
                             target_code,
-                            speaker_gender=config.speaker_gender,
-                            translation_mode=config.translation_mode,
+                            **translate_kwargs,
                         ),
                         max_retries=config.max_retries,
                         timeout_seconds=config.timeout_seconds,
@@ -1504,16 +1715,27 @@ class VaaniFlowPipeline:
                     emb_scorer.score = _leased_emb_score  # type: ignore[method-assign]
 
                 try:
+                    use_direct_qe = bool(self._settings.direct_semantic_qe_enabled) and hasattr(
+                        self.back_translation_scorer, "score_direct"
+                    )
                     for segment in translated_segments:
                         if cancellation_token is not None:
                             cancellation_token.raise_if_cancelled()
-                        bt_score = await self.back_translation_scorer.score(
-                            original_text=segment.original_text,
-                            translated_text=segment.translated_text or "",
-                            source_lang=effective_source,
-                            target_lang=target_code,
-                            translation_provider=qa_provider,
-                        )
+                        if use_direct_qe:
+                            bt_score = await self.back_translation_scorer.score_direct(
+                                original_text=segment.original_text,
+                                translated_text=segment.translated_text or "",
+                                source_lang=effective_source,
+                                target_lang=target_code,
+                            )
+                        else:
+                            bt_score = await self.back_translation_scorer.score(
+                                original_text=segment.original_text,
+                                translated_text=segment.translated_text or "",
+                                source_lang=effective_source,
+                                target_lang=target_code,
+                                translation_provider=qa_provider,
+                            )
                         BACK_TRANSLATION_SCORES.observe(bt_score.bleu_score)
 
                         if bt_score.should_retry:
@@ -1604,7 +1826,11 @@ class VaaniFlowPipeline:
         primary = self.tts_providers[config.tts_provider]
         if config.tts_provider in {TTSProvider.KOKORO, TTSProvider.PIPER}:
             return primary, self.tts_providers.get(TTSProvider.INDIC_PARLER)
-        if config.tts_provider == TTSProvider.INDIC_PARLER:
+        if config.tts_provider in {
+            TTSProvider.INDIC_PARLER,
+            TTSProvider.INDIC_F5,
+            TTSProvider.CHATTERBOX,
+        }:
             return primary, None
         return primary, self.tts_providers[TTSProvider.GTTS]
 
@@ -1618,8 +1844,12 @@ class VaaniFlowPipeline:
         job: DubbingJob | None = None,
         job_repo: Any | None = None,
         cancellation_token: CancellationToken | None = None,
+        speakers: list[SpeakerProfile] | None = None,
+        reference_clips: dict[str, ReferenceClip] | None = None,
     ) -> TTSResult:
         primary_provider, fallback_provider = self._resolve_tts_providers(config)
+        speaker_map = {sp.speaker_id: sp for sp in (speakers or [])}
+        ref_map = reference_clips or {}
 
         effective_source = (
             source_language
@@ -1692,6 +1922,12 @@ class VaaniFlowPipeline:
                     job=job,
                     job_repo=job_repo,
                     cancellation_token=cancellation_token,
+                    speaker_profile=speaker_map.get(segment.speaker_id)
+                    if segment.speaker_id
+                    else None,
+                    reference_clip=ref_map.get(segment.speaker_id)
+                    if segment.speaker_id
+                    else None,
                 )
                 for segment in translation.segments
             ]
@@ -1776,16 +2012,46 @@ class VaaniFlowPipeline:
         job: DubbingJob | None = None,
         job_repo: Any | None = None,
         cancellation_token: CancellationToken | None = None,
+        speaker_profile: SpeakerProfile | None = None,
+        reference_clip: ReferenceClip | None = None,
     ) -> bytes:
         from vaaniflow.providers.tts.base import TTSSynthesisRequest
 
         if cancellation_token is not None:
             cancellation_token.raise_if_cancelled()
 
-        # Phase 2: Pronunciation correction BEFORE TTS
+        target_code = _lang_code(config.target_language)
+        primary_name = getattr(primary, "provider_name", "")
+
+        # Phase 5: Consent guard for cloning providers
+        if config.tts_provider in CLONING_TTS_PROVIDERS and not config.clone_consent_attested:
+            raise TTSError("Zero-shot voice cloning requires explicit clone_consent_attested=True")
+
+        # Phase 5: Provider-aware code-switch preparation (never leak [EN:...] verbatim)
         text_for_tts = segment.translated_text or segment.original_text
+        if hasattr(self.code_switch_normalizer, "prepare_for_tts"):
+            cs_text, cs_norms = self.code_switch_normalizer.prepare_for_tts(
+                text_for_tts, primary_name, target_code
+            )
+            if cs_norms:
+                log.debug(
+                    "code_switch_prepared_for_tts",
+                    segment=segment.index,
+                    provider=primary_name,
+                    count=len(cs_norms),
+                )
+            text_for_tts = cs_text
+
+        # Phase 2/5: Pronunciation correction respecting TTS engine capability
         if self._settings.pronunciation_correction_enabled:
-            corrected_text, corrections = self.pronunciation_corrector.correct(text_for_tts)
+            if hasattr(self.pronunciation_corrector, "correct_for_provider") and not isinstance(
+                self.pronunciation_corrector, _MockBase
+            ):
+                corrected_text, corrections = self.pronunciation_corrector.correct_for_provider(
+                    text_for_tts, primary_name, target_code
+                )
+            else:
+                corrected_text, corrections = self.pronunciation_corrector.correct(text_for_tts)
             if corrections:
                 log.debug(
                     "pronunciation_corrected",
@@ -1805,14 +2071,28 @@ class VaaniFlowPipeline:
 
         EMOTION_DETECTIONS.labels(emotion=emotion.label.value).inc()
 
+        # Phase 5: Per-speaker voice resolution
+        resolved_voice_id = config.voice_id
+        if segment.speaker_id and segment.speaker_id in config.speaker_voice_map:
+            resolved_voice_id = config.speaker_voice_map[segment.speaker_id]
+        elif speaker_profile is not None and speaker_profile.target_voice_id:
+            resolved_voice_id = speaker_profile.target_voice_id
+
         request = TTSSynthesisRequest(
             text=text_for_tts,
-            language=_lang_code(config.target_language),
-            voice_id=config.voice_id,
+            language=target_code,
+            voice_id=resolved_voice_id,
             speaking_rate=emotion.speaking_rate,  # emotion-aware
             pitch=emotion.pitch_shift,  # emotion-aware
             loudness=config.loudness,  # job-level loudness setting
             stability=emotion.tts_stability,
+            speaker_id=segment.speaker_id,
+            reference_audio_path=str(reference_clip.path) if reference_clip is not None else None,
+            reference_text=reference_clip.reference_text if reference_clip is not None else None,
+            clone_consent_attested=bool(
+                config.clone_consent_attested
+                or (speaker_profile is not None and speaker_profile.clone_consent_attested)
+            ),
         )
 
         log.debug(

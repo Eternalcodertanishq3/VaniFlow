@@ -32,6 +32,7 @@ log = structlog.get_logger(__name__)
 
 MAX_MERGE_GAP_MS = 800  # Only merge segments within 800ms of each other
 MAX_MERGED_WORDS = 50  # Don't create segments longer than 50 words
+MAX_MERGED_CHARS = 900  # Stay safely below Sarvam mayura:v1 1,000-char request limit
 
 # Matches sentence-ending punctuation across Latin and Indic scripts (।, ॥, ., ?, !)
 _SENTENCE_END_RE = re.compile(r"[.!?।॥]+(?:[\"'”’\)\]]+)?(?=\s|$)")
@@ -133,13 +134,18 @@ class SmartSegmentBoundaryOptimizer:
         """
         Optimize segment boundaries.
         Returns same TranscriptionResult with merged segments where appropriate.
+        Never merges across speaker turns or loads English spaCy for Indic scripts.
         """
         if not self.enabled or len(transcription.segments) <= 1:
             return transcription
 
-        nlp = await self._ensure_nlp()
-        if nlp is None:
-            return transcription
+        src_lang = str(transcription.source_language or self.language or "en").strip().lower()
+        if src_lang == "en" or self.language != "en":
+            nlp = await self._ensure_nlp()
+            if nlp is None:
+                return transcription
+        else:
+            nlp = self._regex_splitter
 
         try:
             optimized_segments = await asyncio.to_thread(
@@ -148,6 +154,7 @@ class SmartSegmentBoundaryOptimizer:
 
             log.info(
                 "segment_boundaries_optimized",
+                source_language=src_lang,
                 original_count=len(transcription.segments),
                 optimized_count=len(optimized_segments),
                 merged=len(transcription.segments) - len(optimized_segments),
@@ -158,6 +165,7 @@ class SmartSegmentBoundaryOptimizer:
                 source_language=transcription.source_language,
                 total_duration_ms=transcription.total_duration_ms,
                 provider_used=transcription.provider_used,
+                speakers=transcription.speakers,
             )
         except Exception as e:
             log.warning("boundary_optimization_failed", error=str(e))
@@ -185,12 +193,23 @@ class SmartSegmentBoundaryOptimizer:
             gap_ms = seg.start_ms - prev.end_ms
 
             at_sentence_end = char_pos in sentence_boundaries
+            speaker_changed = (
+                prev.speaker_id != seg.speaker_id
+                and (prev.speaker_id is not None or seg.speaker_id is not None)
+            )
+            current_words = sum(len(s.original_text.split()) for s in buffer_segments)
+            current_chars = sum(len(s.original_text.strip()) for s in buffer_segments) + max(
+                0, len(buffer_segments) - 1
+            )
+            next_seg_text = seg.original_text.strip()
             too_long = (
-                sum(len(s.original_text.split()) for s in buffer_segments) >= MAX_MERGED_WORDS
+                current_words >= MAX_MERGED_WORDS
+                or (current_words + len(next_seg_text.split())) > MAX_MERGED_WORDS
+                or (current_chars + 1 + len(next_seg_text)) > MAX_MERGED_CHARS
             )
             gap_too_large = gap_ms > MAX_MERGE_GAP_MS
 
-            if at_sentence_end or too_long or gap_too_large:
+            if speaker_changed or at_sentence_end or too_long or gap_too_large:
                 merged.append(self._merge_segments(buffer_segments, len(merged)))
                 buffer_segments = [seg]
             else:
@@ -204,12 +223,18 @@ class SmartSegmentBoundaryOptimizer:
         return merged
 
     def _merge_segments(self, segments: list[AudioSegment], new_index: int) -> AudioSegment:
-        """Merge multiple segments into one, preserving timing."""
+        """Merge multiple segments of the same speaker into one, preserving timing & word timestamps."""
         merged_text = " ".join(s.original_text.strip() for s in segments)
+        combined_words = []
+        for seg in segments:
+            if seg.word_timestamps:
+                combined_words.extend(seg.word_timestamps)
         return AudioSegment(
             index=new_index,
             start_ms=segments[0].start_ms,
             end_ms=segments[-1].end_ms,
             duration_ms=segments[-1].end_ms - segments[0].start_ms,
             original_text=merged_text,
+            speaker_id=segments[0].speaker_id,
+            word_timestamps=combined_words or None,
         )

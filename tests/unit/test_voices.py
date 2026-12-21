@@ -47,14 +47,19 @@ def test_local_offline_voices_commercial_safe(api_client):
 
 
 def test_filter_voices_by_provider(api_client):
-    """Test GET /voices/?provider=sarvam filters correctly."""
+    """Test GET /voices/?provider=sarvam returns official bulbul:v3 roster & legacy aliases."""
+    from vaaniflow.providers.tts.sarvam_provider import SARVAM_V3_SPEAKERS
+
+    expected_ids = {s["id"] for s in SARVAM_V3_SPEAKERS}
     response = api_client.get("/voices/?provider=sarvam")
     assert response.status_code == 200
     data = response.json()
     assert data["provider"] == "sarvam"
-    assert data["count"] > 0
-    for voice in data["voices"]:
-        assert voice["id"] in {"arvind", "amartya", "ratan", "meera", "kavya", "anvita"}
+    assert data["count"] == 37
+    assert {v["id"] for v in data["voices"]} == expected_ids
+    assert "deprecated_aliases" in data
+    assert data["deprecated_aliases"]["arvind"] == "aditya"
+    assert data["deprecated_aliases"]["meera"] == "simran"
 
 
 def test_filter_voices_by_provider_and_gender(api_client):

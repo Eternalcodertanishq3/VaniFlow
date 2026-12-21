@@ -38,10 +38,17 @@ class EmbeddingScore:
 
 
 class EmbeddingQualityScorer:
-    """Scores translation quality using multilingual sentence embeddings."""
+    """
+    Scores translation quality using multilingual sentence embeddings.
+    Prefers commercial-safe Indic-inclusive models (`multilingual-e5-small` MIT or
+    `bge-m3` MIT covering all 10 Indian languages including or, pa, ta, te),
+    falling back to `paraphrase-multilingual-MiniLM-L12-v2` if already cached.
+    """
 
-    MODEL_NAME = "paraphrase-multilingual-MiniLM-L12-v2"
-    MANIFEST_MODEL_ID = "paraphrase-multilingual-minilm-l12-v2"
+    MODEL_NAME = "intfloat/multilingual-e5-small"
+    MANIFEST_MODEL_ID = "multilingual-e5-small"
+    FALLBACK_MODEL_ID = "paraphrase-multilingual-minilm-l12-v2"
+    FALLBACK_MODEL_NAME = "paraphrase-multilingual-MiniLM-L12-v2"
 
     def __init__(
         self,
@@ -49,6 +56,7 @@ class EmbeddingQualityScorer:
         enabled: bool = True,
         model_manager: ModelManager | None = None,
         offline_mode: bool | None = None,
+        model_id: str | None = None,
     ):
         self.threshold = threshold
         self.enabled = enabled
@@ -57,6 +65,10 @@ class EmbeddingQualityScorer:
         self._load_lock = asyncio.Lock()
         self._model_manager = model_manager
         self._offline_mode = offline_mode
+        self._active_model_name = self.MODEL_NAME
+        if model_id:
+            self.MANIFEST_MODEL_ID = model_id
+            self._active_model_name = model_id
 
     def _get_model(self) -> Any:
         if self._model is None and not self._model_load_failed:
@@ -68,25 +80,47 @@ class EmbeddingQualityScorer:
             try:
                 from sentence_transformers import SentenceTransformer
 
-                model_target = self.MODEL_NAME
+                model_target = self._active_model_name
                 manager = self._model_manager or ModelManager(
                     manifest_path=settings.model_manifest_path,
                     models_dir=settings.models_dir,
                     offline_mode=is_offline,
                 )
+                candidates = [
+                    (self.MANIFEST_MODEL_ID, self._active_model_name),
+                    (self.FALLBACK_MODEL_ID, self.FALLBACK_MODEL_NAME),
+                ]
+                chosen_id, chosen_name = candidates[0]
+                try:
+                    manifest = manager.load_manifest()
+                    manifest_ids = {m.id for m in manifest.models}
+                    for cand_id, cand_name in candidates:
+                        if cand_id in manifest_ids:
+                            chosen_id, chosen_name = cand_id, cand_name
+                            break
+                except Exception:
+                    pass
+
+                resolved_target: str | None = None
                 try:
                     resolved = manager.resolve_verified_path(
-                        self.MANIFEST_MODEL_ID, offline_mode=is_offline
+                        chosen_id, offline_mode=is_offline
                     )
                     if resolved.exists():
-                        model_target = str(resolved)
+                        resolved_target = str(resolved)
+                        self._active_model_name = chosen_name
                 except Exception as resolve_err:
                     log.debug(
                         "embedding_manifest_resolve_skipped",
-                        model=self.MANIFEST_MODEL_ID,
+                        model=chosen_id,
                         offline_mode=is_offline,
                         reason=str(resolve_err),
                     )
+                if resolved_target is not None:
+                    model_target = resolved_target
+                elif is_offline:
+                    self._active_model_name = chosen_name
+                    model_target = chosen_name
 
                 self._model = SentenceTransformer(
                     model_target,
@@ -94,7 +128,7 @@ class EmbeddingQualityScorer:
                 )
                 log.info(
                     "embedding_model_loaded",
-                    model=self.MODEL_NAME,
+                    model=self._active_model_name,
                     source=model_target,
                     offline_mode=is_offline,
                 )
@@ -102,7 +136,7 @@ class EmbeddingQualityScorer:
                 log.warning(
                     "embedding_model_load_failed",
                     error=str(e),
-                    fallback="embedding scoring disabled, BLEU-only",
+                    fallback="embedding scoring disabled, BLEU/chrF++ only",
                 )
                 self._model_load_failed = True
         return self._model
@@ -115,6 +149,10 @@ class EmbeddingQualityScorer:
                 return await asyncio.to_thread(self._get_model)
             return self._model
 
+    async def score_cross_lingual(self, source_text: str, target_text: str) -> EmbeddingScore:
+        """Directly score cross-lingual semantic equivalence without back-translation roundtrip."""
+        return await self.score(source_text, target_text)
+
     async def score(self, original_text: str, back_translated_text: str) -> EmbeddingScore:
         if not self.enabled:
             return EmbeddingScore(cosine_similarity=0.0, passed=False, model_used="disabled")
@@ -124,21 +162,32 @@ class EmbeddingQualityScorer:
             return EmbeddingScore(cosine_similarity=0.0, passed=False, model_used="unavailable")
 
         if not original_text.strip() or not back_translated_text.strip():
-            return EmbeddingScore(cosine_similarity=0.0, passed=False, model_used=self.MODEL_NAME)
+            return EmbeddingScore(
+                cosine_similarity=0.0, passed=False, model_used=self._active_model_name
+            )
 
         try:
+            model_name_lower = self._active_model_name.lower()
+            is_e5 = "e5" in model_name_lower
+            effective_threshold = max(self.threshold, 0.85) if is_e5 else self.threshold
+            enc_a = f"passage: {original_text}" if is_e5 else original_text
+            enc_b = f"passage: {back_translated_text}" if is_e5 else back_translated_text
+
             similarity = await asyncio.to_thread(
-                self._compute_similarity_sync, model, original_text, back_translated_text
+                self._compute_similarity_sync, model, enc_a, enc_b
             )
-            passed = similarity >= self.threshold
+            passed = similarity >= effective_threshold
             log.debug(
                 "embedding_similarity_scored",
                 similarity=round(similarity, 3),
-                threshold=self.threshold,
+                threshold=effective_threshold,
                 passed=passed,
+                model=self._active_model_name,
             )
             return EmbeddingScore(
-                cosine_similarity=similarity, passed=passed, model_used=self.MODEL_NAME
+                cosine_similarity=similarity,
+                passed=passed,
+                model_used=self._active_model_name,
             )
         except Exception as e:
             log.warning("embedding_scoring_failed", error=str(e))

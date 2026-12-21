@@ -9,7 +9,7 @@ from datetime import datetime, timezone
 from enum import StrEnum
 from typing import Literal, Optional
 
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 
 VOICE_ID_PATTERN = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
 
@@ -38,6 +38,11 @@ class TTSProvider(StrEnum):
     INDIC_PARLER = "indic_parler"
     KOKORO = "kokoro"
     PIPER = "piper"
+    INDIC_F5 = "indicf5"
+    CHATTERBOX = "chatterbox"
+
+
+CLONING_TTS_PROVIDERS = frozenset({TTSProvider.INDIC_F5, TTSProvider.CHATTERBOX})
 
 
 class TranslationProvider(StrEnum):
@@ -85,9 +90,15 @@ class DubbingJobConfig(BaseModel):
     translation_mode: Literal["formal", "informal"] = Field(
         default="formal", description="Translation mode (formal/informal)"
     )
-    loudness: float = Field(default=1.5, ge=0.5, le=3.0, description="TTS loudness multiplier")
+    loudness: float = Field(default=1.5, ge=0.5, le=2.5, description="TTS loudness multiplier")
     max_retries: int = Field(default=3, ge=1, le=5)
     timeout_seconds: int = Field(default=30, ge=5, le=120)
+    # Phase 5: Multi-speaker diarization, voice casting, cloning consent & glossary
+    enable_diarization: bool = True
+    speaker_voice_map: dict[str, str] = Field(default_factory=dict)
+    glossary: dict[str, str] = Field(default_factory=dict)
+    enable_voice_cloning: bool = False
+    clone_consent_attested: bool = False
 
     @field_validator("voice_id")
     @classmethod
@@ -96,6 +107,16 @@ class DubbingJobConfig(BaseModel):
             return None
         if not VOICE_ID_PATTERN.fullmatch(v):
             raise ValueError("voice_id must match ^[A-Za-z0-9_-]{1,64}$")
+        return v
+
+    @field_validator("speaker_voice_map")
+    @classmethod
+    def validate_speaker_voice_map(cls, v: dict[str, str]) -> dict[str, str]:
+        for spk, vid in v.items():
+            if not spk or not VOICE_ID_PATTERN.fullmatch(spk):
+                raise ValueError(f"Invalid speaker_id key in speaker_voice_map: {spk!r}")
+            if not VOICE_ID_PATTERN.fullmatch(vid):
+                raise ValueError(f"Invalid voice_id in speaker_voice_map for {spk!r}: {vid!r}")
         return v
 
     @field_validator("target_language")
@@ -109,6 +130,73 @@ class DubbingJobConfig(BaseModel):
             raise ValueError("Source and target language must be different")
         return v
 
+    @model_validator(mode="after")
+    def validate_cloning_consent(self) -> "DubbingJobConfig":
+        if (
+            self.enable_voice_cloning or self.tts_provider in CLONING_TTS_PROVIDERS
+        ) and not self.clone_consent_attested:
+            raise ValueError(
+                "Zero-shot voice cloning requires explicit clone_consent_attested=True"
+            )
+        return self
+
+
+class WordTimestamp(BaseModel):
+    """Word-level forced alignment timestamp."""
+
+    word: str
+    start_ms: float
+    end_ms: float
+    score: Optional[float] = None
+
+
+class SpeakerProfile(BaseModel):
+    """Per-speaker profile discovered via diarization or configured via voice casting."""
+
+    speaker_id: str
+    display_name: str = ""
+    detected_gender: Literal["Male", "Female", "Unknown"] = "Unknown"
+    target_voice_id: Optional[str] = None
+    clone_reference_artifact_id: Optional[str] = None
+    clone_consent_attested: bool = False
+    embedding_centroid: Optional[list[float]] = None
+
+    @field_validator("speaker_id")
+    @classmethod
+    def validate_speaker_id(cls, v: str) -> str:
+        cleaned = v.strip()
+        if not VOICE_ID_PATTERN.fullmatch(cleaned):
+            raise ValueError(f"Invalid speaker_id: {v!r}")
+        return cleaned
+
+    @field_validator("target_voice_id")
+    @classmethod
+    def validate_target_voice_id(cls, v: Optional[str]) -> Optional[str]:
+        if v is None or v == "":
+            return None
+        if not VOICE_ID_PATTERN.fullmatch(v):
+            raise ValueError("target_voice_id must match ^[A-Za-z0-9_-]{1,64}$")
+        return v
+
+
+class SpeakerUpdateRequest(BaseModel):
+    """Partial update payload for PATCH /jobs/{job_id}/speakers/{speaker_id}."""
+
+    display_name: Optional[str] = Field(default=None, max_length=128)
+    detected_gender: Optional[Literal["Male", "Female", "Unknown"]] = None
+    target_voice_id: Optional[str] = None
+    clone_reference_artifact_id: Optional[str] = Field(default=None, max_length=64)
+    clone_consent_attested: Optional[bool] = None
+
+    @field_validator("target_voice_id")
+    @classmethod
+    def validate_target_voice_id(cls, v: Optional[str]) -> Optional[str]:
+        if v is None or v == "":
+            return None
+        if not VOICE_ID_PATTERN.fullmatch(v):
+            raise ValueError("target_voice_id must match ^[A-Za-z0-9_-]{1,64}$")
+        return v
+
 
 class AudioSegment(BaseModel):
     """A single transcribed/translated audio segment with timing."""
@@ -120,6 +208,8 @@ class AudioSegment(BaseModel):
     original_text: str
     translated_text: Optional[str] = None
     audio_bytes: Optional[bytes] = None
+    speaker_id: Optional[str] = None
+    word_timestamps: Optional[list[WordTimestamp]] = None
 
     model_config = {"arbitrary_types_allowed": True}
 
@@ -131,6 +221,7 @@ class TranscriptionResult(BaseModel):
     source_language: str
     total_duration_ms: float
     provider_used: TranscriptionProvider
+    speakers: list[SpeakerProfile] = Field(default_factory=list)
 
 
 class TranslationResult(BaseModel):
@@ -189,9 +280,24 @@ class DubbingJobRequest(BaseModel):
     translation_mode: Literal["formal", "informal"] = Field(
         default="formal", description="Translation mode (formal/informal)"
     )
-    loudness: float = Field(default=1.5, ge=0.5, le=3.0, description="TTS loudness")
+    loudness: float = Field(default=1.5, ge=0.5, le=2.5, description="TTS loudness")
     preserve_ambient: bool = Field(
         default=True, description="Preserve background music/ambient audio"
+    )
+    enable_diarization: bool = Field(
+        default=True, description="Enable multi-speaker diarization and voice consistency"
+    )
+    speaker_voice_map: dict[str, str] = Field(
+        default_factory=dict, description="Optional mapping of speaker_id -> target voice_id"
+    )
+    glossary: dict[str, str] = Field(
+        default_factory=dict, description="Optional source->target glossary terms"
+    )
+    enable_voice_cloning: bool = Field(
+        default=False, description="Enable zero-shot voice cloning (requires consent attestation)"
+    )
+    clone_consent_attested: bool = Field(
+        default=False, description="Explicit attestation of speaker consent for voice cloning"
     )
 
     @field_validator("voice_id")
@@ -224,6 +330,11 @@ class DubbingJobRequest(BaseModel):
             translation_mode=self.translation_mode,
             loudness=self.loudness,
             preserve_ambient=self.preserve_ambient,
+            enable_diarization=self.enable_diarization,
+            speaker_voice_map=self.speaker_voice_map,
+            glossary=self.glossary,
+            enable_voice_cloning=self.enable_voice_cloning,
+            clone_consent_attested=self.clone_consent_attested,
         )
 
 

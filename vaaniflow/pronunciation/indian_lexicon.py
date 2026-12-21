@@ -69,3 +69,18 @@ INDIAN_PRONUNCIATION_MAP = {
     "Rajasthan": "Raa-jas-thaan",
     "Uttarakhand": "Ut-ta-ra-khand",
 }
+
+# Indic-script proper-noun phonetic hints for non-Indic TTS engines (e.g. ElevenLabs / Piper EN)
+INDIC_TO_PHONETIC_MAP: dict[str, str] = {
+    "बेंगलुरु": "Benga-loo-roo",
+    "मुंबई": "Moom-bye",
+    "चेन्नई": "Chen-eye",
+    "हैदराबाद": "High-dra-baad",
+    "कोलकाता": "Kol-kaa-ta",
+    "புது தில்லி": "New Delhi",
+    "சென்னை": "Chen-eye",
+    "బెంగళూరు": "Benga-loo-roo",
+    "কলকাতা": "Kol-kaa-ta",
+    "ଭୁବନେଶ୍ୱର": "Bhu-ba-nesh-war",
+    "विराट कोहली": "Vee-rat Koh-lee",
+}
