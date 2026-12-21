@@ -78,8 +78,7 @@ class QualityController:
 
     async def _validate_segment(self, segment: AudioSegment) -> SegmentQCResult:
         """Validate a single segment asynchronously."""
-        loop = asyncio.get_event_loop()
-        return await loop.run_in_executor(None, self._validate_sync, segment)
+        return await asyncio.to_thread(self._validate_sync, segment)
 
     def _validate_sync(self, segment: AudioSegment) -> SegmentQCResult:
         """Synchronous validation — runs in thread pool."""

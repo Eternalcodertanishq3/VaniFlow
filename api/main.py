@@ -15,7 +15,7 @@ from api.middleware.auth_middleware import APIKeyAuthMiddleware, validate_startu
 from api.middleware.logging_middleware import LoggingMiddleware
 from api.middleware.security_headers import SecurityHeadersMiddleware, apply_security_headers
 from api.routes import health, jobs, metrics, stats, voices
-from vaaniflow.config import Settings, settings
+from vaaniflow.config import Settings, apply_offline_env_guards, settings
 from vaaniflow.utils.logging import redact_sensitive_text, setup_logging
 
 log = structlog.get_logger(__name__)
@@ -44,6 +44,7 @@ def _build_lifespan(app_settings: Settings | None = None):
 
         cfg = app_settings if app_settings is not None else settings
         setup_logging(cfg.log_level)
+        apply_offline_env_guards(cfg)
         validate_startup_security(cfg)
         container = build_app_container(cfg)
         await container.init()

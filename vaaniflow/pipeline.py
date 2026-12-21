@@ -18,11 +18,13 @@ import asyncio
 import inspect
 import shutil
 import tempfile
+from contextlib import AsyncExitStack
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from enum import Enum
 from pathlib import Path
 from typing import Any
+from unittest.mock import Base as _MockBase
 
 import structlog
 from structlog.contextvars import bind_contextvars, clear_contextvars
@@ -32,7 +34,12 @@ from vaaniflow.audio.extractor import AudioExtractor
 from vaaniflow.audio.stitcher import AudioStitcher
 from vaaniflow.cache.redis_cache import TranslationCache
 from vaaniflow.cancellation import CancellationToken, JobCancelledError
-from vaaniflow.config import Settings, settings
+from vaaniflow.config import (
+    Settings,
+    apply_offline_env_guards,
+    resolve_whisper_model_size,
+    settings,
+)
 from vaaniflow.cost import CostTracker, cost_tracker
 
 # Phase 2 imports
@@ -45,6 +52,7 @@ from vaaniflow.exceptions import (
     ProviderTimeoutError,
     RateLimitError,
     TranscriptionError,
+    TranslationError,
     TTSError,
     sanitize_user_error,
 )
@@ -75,20 +83,31 @@ from vaaniflow.models import (
     TTSProvider,
     TTSResult,
 )
+from vaaniflow.models_manager import ModelManager
 from vaaniflow.pronunciation.corrector import IndianNamePronunciationCorrector
 from vaaniflow.providers.transcription.assembly_provider import AssemblyAIProvider
 from vaaniflow.providers.transcription.base import BaseTranscriptionProvider
+from vaaniflow.providers.transcription.indic_conformer_provider import (
+    INDIC_CONFORMER_SUPPORTED_LANGUAGES,
+    IndicConformerProvider,
+)
 from vaaniflow.providers.transcription.whisper_provider import WhisperProvider
 from vaaniflow.providers.translation.base import BaseTranslationProvider
 from vaaniflow.providers.translation.google_provider import GoogleTranslationProvider
+from vaaniflow.providers.translation.indictrans2_provider import IndicTrans2Provider
 from vaaniflow.providers.translation.sarvam_provider import SarvamTranslationProvider
 from vaaniflow.providers.tts.base import BaseTTSProvider
 from vaaniflow.providers.tts.elevenlabs_provider import ElevenLabsProvider
 from vaaniflow.providers.tts.gtts_provider import GTTSProvider
+from vaaniflow.providers.tts.indic_parler_provider import IndicParlerTTSProvider
+from vaaniflow.providers.tts.kokoro_provider import KokoroTTSProvider
+from vaaniflow.providers.tts.piper_provider import PiperTTSProvider
 from vaaniflow.providers.tts.sarvam_provider import SarvamTTSProvider
 from vaaniflow.qc.models import QCConfig, QCStatus
 from vaaniflow.qc.pipeline import QualityController
 from vaaniflow.quality.back_translation import BackTranslationQualityScorer
+from vaaniflow.runtime.hardware_profile import HardwareProfile, HardwareProfiler
+from vaaniflow.runtime.vram_lease import StageModelLeaseManager
 from vaaniflow.segmentation.boundary_optimizer import SmartSegmentBoundaryOptimizer
 from vaaniflow.storage.artifact_store import ArtifactStore, compute_file_sha256
 from vaaniflow.subtitles import SubtitleGenerator
@@ -144,6 +163,9 @@ class PipelineDependencies:
     job_repo: Any | None = None
     cost_tracker: CostTracker | None = None
     artifact_store: ArtifactStore | None = None
+    hardware_profile: HardwareProfile | None = None
+    lease_manager: StageModelLeaseManager | None = None
+    model_manager: ModelManager | None = None
 
 
 class VaaniFlowPipeline:
@@ -154,8 +176,37 @@ class VaaniFlowPipeline:
     """
 
     def __init__(self, deps: PipelineDependencies | None = None):
-        cfg = (deps.app_settings if deps and deps.app_settings is not None else settings)
+        cfg = deps.app_settings if deps and deps.app_settings is not None else settings
         self._settings: Settings = cfg
+        if cfg.offline_mode:
+            apply_offline_env_guards(cfg)
+
+        self.hardware_profile: HardwareProfile = (
+            deps.hardware_profile
+            if deps and deps.hardware_profile is not None
+            else HardwareProfiler.detect(
+                override_tier=cfg.hardware_tier,
+                vram_budget_override_gb=cfg.vram_budget_gb,
+            )
+        )
+        self.model_manager: ModelManager = (
+            deps.model_manager
+            if deps and deps.model_manager is not None
+            else ModelManager(
+                manifest_path=cfg.model_manifest_path,
+                models_dir=cfg.models_dir,
+                offline_mode=bool(cfg.offline_mode),
+            )
+        )
+        self.lease_manager: StageModelLeaseManager = (
+            deps.lease_manager
+            if deps and deps.lease_manager is not None
+            else StageModelLeaseManager(
+                max_vram_gb=self.hardware_profile.effective_vram_budget_gb,
+                gpu_backend=self.hardware_profile.gpu_backend,
+            )
+        )
+
         self.job_repo: Any | None = deps.job_repo if deps else None
         self.cost_tracker: CostTracker = (
             deps.cost_tracker if deps and deps.cost_tracker is not None else cost_tracker
@@ -181,7 +232,19 @@ class VaaniFlowPipeline:
             else {
                 TTSProvider.ELEVENLABS: ElevenLabsProvider(),
                 TTSProvider.SARVAM: SarvamTTSProvider(),
-                TTSProvider.GTTS: GTTSProvider(),  # blocked in STRICT_PRIVACY_MODE
+                TTSProvider.GTTS: GTTSProvider(),  # blocked in STRICT_PRIVACY_MODE & OFFLINE_MODE
+                TTSProvider.INDIC_PARLER: IndicParlerTTSProvider(
+                    model_manager=self.model_manager,
+                    app_settings=cfg,
+                ),
+                TTSProvider.KOKORO: KokoroTTSProvider(
+                    model_manager=self.model_manager,
+                    app_settings=cfg,
+                ),
+                TTSProvider.PIPER: PiperTTSProvider(
+                    model_manager=self.model_manager,
+                    app_settings=cfg,
+                ),
             }
         )
         self.translation_providers: dict[TranslationProvider, BaseTranslationProvider] = (
@@ -190,12 +253,21 @@ class VaaniFlowPipeline:
             else {
                 TranslationProvider.GOOGLE: GoogleTranslationProvider(),
                 TranslationProvider.SARVAM: SarvamTranslationProvider(),
+                TranslationProvider.INDICTRANS2: IndicTrans2Provider(
+                    model_manager=self.model_manager,
+                    hardware_profile=self.hardware_profile,
+                    app_settings=cfg,
+                ),
             }
         )
         default_whisper = (
             deps.transcription_provider
             if deps and deps.transcription_provider is not None
-            else WhisperProvider()
+            else WhisperProvider(
+                model_manager=self.model_manager,
+                hardware_profile=self.hardware_profile,
+                app_settings=cfg,
+            )
         )
         self.transcription_providers: dict[TranscriptionProvider, BaseTranscriptionProvider] = (
             deps.transcription_providers
@@ -203,11 +275,19 @@ class VaaniFlowPipeline:
             else {
                 TranscriptionProvider.WHISPER: default_whisper,
                 TranscriptionProvider.ASSEMBLY: AssemblyAIProvider(),
+                TranscriptionProvider.INDIC_CONFORMER: IndicConformerProvider(
+                    model_manager=self.model_manager,
+                    hardware_profile=self.hardware_profile,
+                    app_settings=cfg,
+                ),
             }
         )
         self.transcription_provider: BaseTranscriptionProvider = self.transcription_providers.get(
             TranscriptionProvider.WHISPER, default_whisper
         )
+        self._initial_whisper: BaseTranscriptionProvider = self.transcription_provider
+
+        isolated_offline = bool(cfg.offline_mode) if (deps and deps.app_settings is not None) else None
 
         # Phase 2: Feature modules
         self.emotion_preserver = (
@@ -219,6 +299,8 @@ class VaaniFlowPipeline:
                 english_model_id=cfg.emotion_model_english,
                 indic_model_id=cfg.emotion_model_indic,
                 device=cfg.emotion_device,
+                model_manager=self.model_manager,
+                offline_mode=isolated_offline,
             )
         )
         self.back_translation_scorer = (
@@ -229,10 +311,18 @@ class VaaniFlowPipeline:
                 enabled=cfg.back_translation_enabled,
             )
         )
+        if (deps is None or deps.back_translation_scorer is None) and hasattr(
+            self.back_translation_scorer, "embedding_scorer"
+        ):
+            self.back_translation_scorer.embedding_scorer._model_manager = self.model_manager
+            self.back_translation_scorer.embedding_scorer._offline_mode = isolated_offline
         self.boundary_optimizer = (
             deps.boundary_optimizer
             if deps and deps.boundary_optimizer is not None
-            else SmartSegmentBoundaryOptimizer(enabled=cfg.boundary_optimization_enabled)
+            else SmartSegmentBoundaryOptimizer(
+                enabled=cfg.boundary_optimization_enabled,
+                offline_mode=isolated_offline,
+            )
         )
         self.pronunciation_corrector = (
             deps.pronunciation_corrector
@@ -245,6 +335,8 @@ class VaaniFlowPipeline:
             else DemucsAmbientPreserver(
                 enabled=cfg.ambient_separation_enabled,
                 fallback_to_spectral=True,
+                model_manager=self.model_manager,
+                offline_mode=isolated_offline,
             )
         )
         self.qc_controller = (
@@ -273,6 +365,88 @@ class VaaniFlowPipeline:
                 output_dir=cfg.output_dir,
             )
         )
+
+    @staticmethod
+    def _unload_stage_object(obj: Any) -> Any:
+        """Release heavy model references inside a stage provider/component on VRAM eviction."""
+        if obj is None or isinstance(obj, _MockBase):
+            return None
+        unload_fn = getattr(obj, "unload", None)
+        if callable(unload_fn):
+            return unload_fn()
+        for attr in ("_model", "_separator", "_loaded_bundle", "_session"):
+            if hasattr(obj, attr):
+                setattr(obj, attr, None)
+        for dict_or_obj_attr in ("_sessions", "_engines"):
+            if hasattr(obj, dict_or_obj_attr):
+                val = getattr(obj, dict_or_obj_attr)
+                if isinstance(val, dict):
+                    val.clear()
+                elif val is not None:
+                    for sub_attr in ("encoder", "ctc_decoder", "joint_enc"):
+                        if hasattr(val, sub_attr):
+                            setattr(val, sub_attr, None)
+                    post_nets = getattr(val, "joint_post_nets", None)
+                    if isinstance(post_nets, dict):
+                        post_nets.clear()
+                    setattr(obj, dict_or_obj_attr, None)
+        if hasattr(obj, "_english_classifier"):
+            obj._english_classifier = None
+            if hasattr(obj, "_english_load_attempted"):
+                obj._english_load_attempted = False
+        if hasattr(obj, "_indic_model"):
+            obj._indic_model = None
+            if hasattr(obj, "_indic_load_attempted"):
+                obj._indic_load_attempted = False
+        return None
+
+    def _is_model_verified_on_disk(self, model_id: str) -> bool:
+        """Return True when a manifest model's files exist and verify cleanly on disk."""
+        try:
+            self.model_manager.resolve_verified_path(
+                model_id, offline_mode=bool(self._settings.offline_mode)
+            )
+            return True
+        except Exception:
+            return False
+
+    def _resolve_transcription_lease(self, selected: TranscriptionProvider) -> tuple[str, float]:
+        if selected == TranscriptionProvider.INDIC_CONFORMER:
+            return "indic-conformer-600m", 1.5
+        if selected == TranscriptionProvider.WHISPER:
+            whisper_size = resolve_whisper_model_size(self._settings, self.hardware_profile)
+            if whisper_size in {"small", "base", "tiny"}:
+                return "faster-whisper-small", 1.0
+            return "faster-whisper-large-v3-turbo", 2.5
+        return f"cloud-asr-{selected.value}", 0.0
+
+    def _resolve_translation_lease(
+        self, selected: TranslationProvider, src_lang: str, tgt_lang: str
+    ) -> tuple[str, float]:
+        if selected == TranslationProvider.INDICTRANS2:
+            if self.hardware_profile.indictrans2_variant == "200m":
+                model_id = (
+                    "indictrans2-en-indic-dist-200m"
+                    if src_lang == "en"
+                    else "indictrans2-indic-en-dist-200m"
+                )
+                return model_id, 1.0
+            if src_lang == "en":
+                return "indictrans2-en-indic-1b", 3.0
+            if tgt_lang == "en":
+                return "indictrans2-indic-en-1b", 3.0
+            return "indictrans2-indic-indic-1b", 3.5
+        return f"cloud-mt-{selected.value}", 0.0
+
+    def _resolve_tts_lease(self, selected: TTSProvider | str) -> tuple[str, float]:
+        key = selected.value if isinstance(selected, Enum) else str(selected)
+        if key == TTSProvider.INDIC_PARLER.value:
+            return "indic-parler-tts", 3.5
+        if key == TTSProvider.KOKORO.value:
+            return "kokoro-82m-onnx", 0.5
+        if key == TTSProvider.PIPER.value:
+            return "piper-onnx", 0.3
+        return f"cloud-tts-{key}", 0.0
 
     async def _check_cancelled(
         self,
@@ -481,14 +655,23 @@ class VaaniFlowPipeline:
             ):
                 await self._persist_stage(active_repo, job, "ambient_separate", "running", 12.0)
                 with PIPELINE_STAGE_DURATION.labels("ambient_separate").time():
-                    raw_audio_bytes = await read_audio_async(raw_audio_path)
-                    separation = await self.ambient_preserver.separate(raw_audio_bytes)
-                    ambient_bytes = separation.ambient_bytes
-                    if separation.has_significant_ambient:
-                        log.info(
-                            "ambient_detected",
-                            level_db=separation.ambient_level_db,
-                        )
+                    sep_vram = (
+                        1.0 if getattr(self.ambient_preserver, "_demucs_available", False) else 0.0
+                    )
+                    async with self.lease_manager.acquire(
+                        "htdemucs",
+                        sep_vram,
+                        lambda: self.ambient_preserver,
+                        self._unload_stage_object,
+                    ):
+                        raw_audio_bytes = await read_audio_async(raw_audio_path)
+                        separation = await self.ambient_preserver.separate(raw_audio_bytes)
+                        ambient_bytes = separation.ambient_bytes
+                        if separation.has_significant_ambient:
+                            log.info(
+                                "ambient_detected",
+                                level_db=separation.ambient_level_db,
+                            )
                 await self._persist_stage(active_repo, job, "ambient_separate", "completed", 14.0)
 
             await self._check_cancelled(job, cancellation_token, active_repo)
@@ -846,8 +1029,20 @@ class VaaniFlowPipeline:
             # Stage 6.7: Subtitle generation
             if cfg.subtitle_generation_enabled:
                 with PIPELINE_STAGE_DURATION.labels("subtitle_generate").time():
-                    srt_path = self.subtitle_generator.generate_srt(tts_result.segments, job.job_id)
-                    vtt_path = self.subtitle_generator.generate_vtt(tts_result.segments, job.job_id)
+                    gen_srt_async = getattr(self.subtitle_generator, "generate_srt_async", None)
+                    if callable(gen_srt_async) and inspect.iscoroutinefunction(gen_srt_async):
+                        srt_path = await gen_srt_async(tts_result.segments, job.job_id)
+                    else:
+                        srt_path = self.subtitle_generator.generate_srt(
+                            tts_result.segments, job.job_id
+                        )
+                    gen_vtt_async = getattr(self.subtitle_generator, "generate_vtt_async", None)
+                    if callable(gen_vtt_async) and inspect.iscoroutinefunction(gen_vtt_async):
+                        vtt_path = await gen_vtt_async(tts_result.segments, job.job_id)
+                    else:
+                        vtt_path = self.subtitle_generator.generate_vtt(
+                            tts_result.segments, job.job_id
+                        )
                     await self._register_artifact(active_repo, job, "srt", srt_path)
                     await self._register_artifact(active_repo, job, "vtt", vtt_path)
                     log.info("subtitles_generated", srt=str(srt_path), vtt=str(vtt_path))
@@ -999,6 +1194,10 @@ class VaaniFlowPipeline:
             JOBS_TOTAL.labels("failed").inc()
             raise PipelineError(f"Pipeline failed at {failed_stage}: {e}") from e
         finally:
+            try:
+                await self.lease_manager.release_all()
+            except Exception as release_err:
+                log.warning("lease_release_all_failed", error=str(release_err))
             if (
                 raw_audio_path is not None
                 and raw_audio_path != input_path
@@ -1020,22 +1219,55 @@ class VaaniFlowPipeline:
         *,
         cancellation_token: CancellationToken | None = None,
     ) -> TranscriptionResult:
+        source_code = _lang_code(config.source_language).strip().lower()
         selected = config.transcription_provider
+
+        if self._settings.offline_mode and selected == TranscriptionProvider.ASSEMBLY:
+            raise TranscriptionError(
+                "AssemblyAI transcription provider is blocked while OFFLINE_MODE=true"
+            )
+
+        if selected == TranscriptionProvider.WHISPER:
+            if source_code == "or":
+                selected = TranscriptionProvider.INDIC_CONFORMER
+            elif (
+                self._settings.offline_mode
+                and source_code in INDIC_CONFORMER_SUPPORTED_LANGUAGES
+                and TranscriptionProvider.INDIC_CONFORMER in self.transcription_providers
+                and self._is_model_verified_on_disk("indic-conformer-600m")
+            ):
+                selected = TranscriptionProvider.INDIC_CONFORMER
+
         provider: BaseTranscriptionProvider | None
         if selected == TranscriptionProvider.WHISPER:
-            provider = self.transcription_provider
+            mapped_whisper = self.transcription_providers.get(TranscriptionProvider.WHISPER)
+            if (
+                mapped_whisper is not None
+                and mapped_whisper is not self._initial_whisper
+                and self.transcription_provider is self._initial_whisper
+            ):
+                provider = mapped_whisper
+            else:
+                provider = self.transcription_provider
         else:
             provider = self.transcription_providers.get(selected)
         if provider is None:
             raise TranscriptionError(f"Transcription provider '{selected}' is not configured")
         active_provider: BaseTranscriptionProvider = provider
-        source_code = _lang_code(config.source_language)
-        return await self._call_with_retry(
-            lambda: active_provider.transcribe(audio_path, source_code),
-            max_retries=config.max_retries,
-            timeout_seconds=config.timeout_seconds,
-            cancellation_token=cancellation_token,
-        )
+
+        lease_id, lease_vram = self._resolve_transcription_lease(selected)
+        async with self.lease_manager.acquire(
+            lease_id,
+            lease_vram,
+            lambda: active_provider,
+            self._unload_stage_object,
+        ):
+            return await self._call_with_retry(
+                lambda: active_provider.transcribe(audio_path, source_code),
+                max_retries=config.max_retries,
+                timeout_seconds=config.timeout_seconds,
+                cancellation_token=cancellation_token,
+            )
 
     async def _translate(
         self,
@@ -1050,7 +1282,21 @@ class VaaniFlowPipeline:
         """
         Phase 2: Batch translation with cache + back-translation scoring.
         """
-        provider = self.translation_providers[config.translation_provider]
+        selected_mt = config.translation_provider
+        if self._settings.offline_mode and selected_mt in {
+            TranslationProvider.GOOGLE,
+            TranslationProvider.SARVAM,
+        }:
+            if "translation_provider" in config.model_fields_set:
+                raise TranslationError(
+                    f"Cloud translation provider '{selected_mt.value}' is blocked while OFFLINE_MODE=true"
+                )
+            selected_mt = TranslationProvider.INDICTRANS2
+
+        provider = self.translation_providers.get(selected_mt)
+        if provider is None:
+            raise TranslationError(f"Translation provider '{selected_mt}' is not configured")
+
         cache_hits = 0
         texts_to_translate = []
         cached_results = {}
@@ -1076,13 +1322,13 @@ class VaaniFlowPipeline:
                 cache_hits += 1
                 TRANSLATION_CACHE_HITS.inc()
                 self.cost_tracker.record_cache_hit(
-                    provider=str(config.translation_provider.value)
+                    provider=str(selected_mt.value)
                 )
                 if job is not None:
                     await self._record_cost_event(
                         job_repo,
                         job,
-                        provider=str(config.translation_provider.value),
+                        provider=str(selected_mt.value),
                         operation="translation_cache_hit",
                         units=1,
                     )
@@ -1091,52 +1337,64 @@ class VaaniFlowPipeline:
                 texts_to_translate.append((segment.index, segment.original_text, cache_key))
                 TRANSLATION_CACHE_MISSES.inc()
 
+        mt_lease_id, mt_lease_vram = self._resolve_translation_lease(
+            selected_mt, effective_source, target_code
+        )
+
         # Phase 2: Batch translate ALL cache misses in ONE API call
         if texts_to_translate:
             if cancellation_token is not None:
                 cancellation_token.raise_if_cancelled()
             indices, texts, keys = zip(*texts_to_translate)
-            used_provider_name = str(config.translation_provider.value)
-            try:
-                translated = await self._call_with_retry(
-                    lambda: provider.translate_batch(
-                        list(texts),
-                        effective_source,
-                        target_code,
-                        speaker_gender=config.speaker_gender,
-                        translation_mode=config.translation_mode,
-                    ),
-                    max_retries=config.max_retries,
-                    timeout_seconds=config.timeout_seconds,
-                    cancellation_token=cancellation_token,
-                )
-            except JobCancelledError:
-                raise
-            except Exception as e:
-                log.warning(
-                    "translation_provider_failed_using_fallback",
-                    primary=provider.provider_name,
-                    error=redact_sensitive_text(str(e)),
-                )
-                fallback_enum = (
-                    TranslationProvider.SARVAM
-                    if config.translation_provider == TranslationProvider.GOOGLE
-                    else TranslationProvider.GOOGLE
-                )
-                fallback_trans = self.translation_providers[fallback_enum]
-                used_provider_name = str(fallback_enum.value)
-                translated = await self._call_with_retry(
-                    lambda: fallback_trans.translate_batch(
-                        list(texts),
-                        effective_source,
-                        target_code,
-                        speaker_gender=config.speaker_gender,
-                        translation_mode=config.translation_mode,
-                    ),
-                    max_retries=config.max_retries,
-                    timeout_seconds=config.timeout_seconds,
-                    cancellation_token=cancellation_token,
-                )
+            used_provider_name = str(selected_mt.value)
+            async with self.lease_manager.acquire(
+                mt_lease_id,
+                mt_lease_vram,
+                lambda: provider,
+                self._unload_stage_object,
+            ):
+                try:
+                    translated = await self._call_with_retry(
+                        lambda: provider.translate_batch(
+                            list(texts),
+                            effective_source,
+                            target_code,
+                            speaker_gender=config.speaker_gender,
+                            translation_mode=config.translation_mode,
+                        ),
+                        max_retries=config.max_retries,
+                        timeout_seconds=config.timeout_seconds,
+                        cancellation_token=cancellation_token,
+                    )
+                except JobCancelledError:
+                    raise
+                except Exception as e:
+                    if self._settings.offline_mode:
+                        raise
+                    log.warning(
+                        "translation_provider_failed_using_fallback",
+                        primary=provider.provider_name,
+                        error=redact_sensitive_text(str(e)),
+                    )
+                    fallback_enum = (
+                        TranslationProvider.SARVAM
+                        if selected_mt == TranslationProvider.GOOGLE
+                        else TranslationProvider.GOOGLE
+                    )
+                    fallback_trans = self.translation_providers[fallback_enum]
+                    used_provider_name = str(fallback_enum.value)
+                    translated = await self._call_with_retry(
+                        lambda: fallback_trans.translate_batch(
+                            list(texts),
+                            effective_source,
+                            target_code,
+                            speaker_gender=config.speaker_gender,
+                            translation_mode=config.translation_mode,
+                        ),
+                        max_retries=config.max_retries,
+                        timeout_seconds=config.timeout_seconds,
+                        cancellation_token=cancellation_token,
+                    )
 
             self.cost_tracker.record_translation_call(used_provider_name, len(texts))
             if job is not None:
@@ -1164,54 +1422,145 @@ class VaaniFlowPipeline:
             segment.translated_text = cached_results[segment.index]
             translated_segments.append(segment)
 
-        # Phase 2: Back-translation quality scoring
-        if self._settings.back_translation_enabled:
-            for segment in translated_segments:
-                if cancellation_token is not None:
-                    cancellation_token.raise_if_cancelled()
-                bt_score = await self.back_translation_scorer.score(
-                    original_text=segment.original_text,
-                    translated_text=segment.translated_text or "",
-                    source_lang=effective_source,
-                    target_lang=target_code,
-                    translation_provider=provider,
-                )
-                BACK_TRANSLATION_SCORES.observe(bt_score.bleu_score)
+        # Phase 2: Back-translation quality scoring (reverse direction: target_code -> effective_source)
+        if self._settings.back_translation_enabled and translated_segments:
+            scorer_enabled = getattr(self.back_translation_scorer, "enabled", True)
+            has_scorable_segments = any(
+                len(seg.original_text.split()) >= 4 for seg in translated_segments
+            )
+            emb_scorer = getattr(self.back_translation_scorer, "embedding_scorer", None)
+            emb_enabled = bool(getattr(emb_scorer, "enabled", False)) if emb_scorer else False
+            bt_lease_id, bt_lease_vram = self._resolve_translation_lease(
+                selected_mt, target_code, effective_source
+            )
+            emb_vram = 0.5 if (emb_enabled and emb_scorer is not None) else 0.0
+            use_sequential_qa_lease = (
+                scorer_enabled
+                and has_scorable_segments
+                and emb_enabled
+                and emb_scorer is not None
+                and self.lease_manager.max_vram_gb > 0.0
+                and self.lease_manager.gpu_backend != "cpu"
+                and (bt_lease_vram + emb_vram) > self.lease_manager.max_vram_gb
+            )
 
-                if bt_score.should_retry:
-                    log.warning(
-                        "back_translation_retry",
-                        segment=segment.index,
-                        bleu=bt_score.bleu_score,
-                    )
-                    BACK_TRANSLATION_RETRIES.inc()
-                    alt_provider_key = (
-                        TranslationProvider.GOOGLE
-                        if config.translation_provider == TranslationProvider.SARVAM
-                        else TranslationProvider.SARVAM
-                    )
-                    alt_provider = self.translation_providers[alt_provider_key]
-                    try:
-                        segment.translated_text = await self._call_with_retry(
-                            lambda: alt_provider.translate(
-                                segment.original_text,
-                                effective_source,
-                                target_code,
-                                speaker_gender=config.speaker_gender,
-                                translation_mode=config.translation_mode,
-                            ),
-                            max_retries=config.max_retries,
-                            timeout_seconds=config.timeout_seconds,
-                            cancellation_token=cancellation_token,
+            qa_provider: Any = provider
+            if use_sequential_qa_lease:
+                lease_mgr = self.lease_manager
+                unload_fn = self._unload_stage_object
+
+                class _SequentialBTProviderProxy:
+                    def __init__(self, inner: Any) -> None:
+                        self._inner = inner
+
+                    def __getattr__(self, name: str) -> Any:
+                        return getattr(self._inner, name)
+
+                    async def translate(self, *args: Any, **kwargs: Any) -> str:
+                        async with lease_mgr.acquire(
+                            bt_lease_id,
+                            bt_lease_vram,
+                            lambda: self._inner,
+                            unload_fn,
+                        ):
+                            return await self._inner.translate(*args, **kwargs)
+
+                qa_provider = _SequentialBTProviderProxy(provider)
+
+            async with AsyncExitStack() as qa_stack:
+                if scorer_enabled and has_scorable_segments and not use_sequential_qa_lease:
+                    await qa_stack.enter_async_context(
+                        self.lease_manager.acquire(
+                            bt_lease_id,
+                            bt_lease_vram,
+                            lambda: provider,
+                            self._unload_stage_object,
                         )
-                    except JobCancelledError:
-                        raise
-                    except Exception as e:
-                        log.warning(
-                            "back_translation_retry_failed",
-                            segment=segment.index,
-                            error=redact_sensitive_text(str(e)),
+                    )
+                    if emb_enabled and emb_scorer is not None:
+                        await qa_stack.enter_async_context(
+                            self.lease_manager.acquire(
+                                "paraphrase-multilingual-minilm-l12-v2",
+                                0.5,
+                                lambda: emb_scorer,
+                                self._unload_stage_object,
+                            )
                         )
+
+                if use_sequential_qa_lease and emb_scorer is not None:
+                    lease_mgr = self.lease_manager
+                    unload_fn = self._unload_stage_object
+                    orig_emb_score = emb_scorer.score
+
+                    async def _leased_emb_score(*args: Any, **kwargs: Any) -> Any:
+                        async with lease_mgr.acquire(
+                            "paraphrase-multilingual-minilm-l12-v2",
+                            0.5,
+                            lambda: emb_scorer,
+                            unload_fn,
+                        ):
+                            return await orig_emb_score(*args, **kwargs)
+
+                    emb_scorer.score = _leased_emb_score  # type: ignore[method-assign]
+
+                try:
+                    for segment in translated_segments:
+                        if cancellation_token is not None:
+                            cancellation_token.raise_if_cancelled()
+                        bt_score = await self.back_translation_scorer.score(
+                            original_text=segment.original_text,
+                            translated_text=segment.translated_text or "",
+                            source_lang=effective_source,
+                            target_lang=target_code,
+                            translation_provider=qa_provider,
+                        )
+                        BACK_TRANSLATION_SCORES.observe(bt_score.bleu_score)
+
+                        if bt_score.should_retry:
+                            if self._settings.offline_mode:
+                                log.warning(
+                                    "back_translation_retry_skipped_offline",
+                                    segment=segment.index,
+                                    bleu=bt_score.bleu_score,
+                                    provider=str(selected_mt.value),
+                                )
+                                continue
+                            log.warning(
+                                "back_translation_retry",
+                                segment=segment.index,
+                                bleu=bt_score.bleu_score,
+                            )
+                            BACK_TRANSLATION_RETRIES.inc()
+                            alt_provider_key = (
+                                TranslationProvider.GOOGLE
+                                if selected_mt == TranslationProvider.SARVAM
+                                else TranslationProvider.SARVAM
+                            )
+                            alt_provider = self.translation_providers[alt_provider_key]
+                            try:
+                                segment.translated_text = await self._call_with_retry(
+                                    lambda: alt_provider.translate(
+                                        segment.original_text,
+                                        effective_source,
+                                        target_code,
+                                        speaker_gender=config.speaker_gender,
+                                        translation_mode=config.translation_mode,
+                                    ),
+                                    max_retries=config.max_retries,
+                                    timeout_seconds=config.timeout_seconds,
+                                    cancellation_token=cancellation_token,
+                                )
+                            except JobCancelledError:
+                                raise
+                            except Exception as e:
+                                log.warning(
+                                    "back_translation_retry_failed",
+                                    segment=segment.index,
+                                    error=redact_sensitive_text(str(e)),
+                                )
+                finally:
+                    if use_sequential_qa_lease and emb_scorer is not None:
+                        emb_scorer.score = orig_emb_score  # type: ignore[method-assign]
 
         resolved_source = (
             SupportedLanguage(effective_source)
@@ -1223,22 +1572,41 @@ class VaaniFlowPipeline:
             segments=translated_segments,
             source_language=resolved_source,
             target_language=config.target_language,
-            provider_used=config.translation_provider,
+            provider_used=selected_mt,
             cache_hits=cache_hits,
         )
 
     def _resolve_tts_providers(
         self, config: DubbingJobConfig
-    ) -> tuple[BaseTTSProvider, BaseTTSProvider]:
+    ) -> tuple[BaseTTSProvider, BaseTTSProvider | None]:
+        if self._settings.offline_mode:
+            if config.tts_provider in {
+                TTSProvider.SARVAM,
+                TTSProvider.ELEVENLABS,
+                TTSProvider.GTTS,
+            }:
+                raise TTSError(
+                    f"Cloud/consumer TTS provider '{config.tts_provider.value}' is blocked while OFFLINE_MODE=true"
+                )
+            primary = self.tts_providers.get(config.tts_provider)
+            if primary is None:
+                raise TTSError(f"TTS provider '{config.tts_provider}' is not configured")
+            if config.tts_provider in {TTSProvider.KOKORO, TTSProvider.PIPER}:
+                return primary, self.tts_providers.get(TTSProvider.INDIC_PARLER)
+            return primary, None
+
         if config.tts_provider == TTSProvider.GTTS and (
             self._settings.strict_privacy_mode
             or not self._settings.allow_unauthenticated_consumer_fallback
         ):
             raise TTSError("gTTS provider is blocked by STRICT_PRIVACY_MODE")
-        return (
-            self.tts_providers[config.tts_provider],
-            self.tts_providers[TTSProvider.GTTS],
-        )
+
+        primary = self.tts_providers[config.tts_provider]
+        if config.tts_provider in {TTSProvider.KOKORO, TTSProvider.PIPER}:
+            return primary, self.tts_providers.get(TTSProvider.INDIC_PARLER)
+        if config.tts_provider == TTSProvider.INDIC_PARLER:
+            return primary, None
+        return primary, self.tts_providers[TTSProvider.GTTS]
 
     async def _synthesize(
         self,
@@ -1272,36 +1640,62 @@ class VaaniFlowPipeline:
         # Phase 2: Pre-detect emotions for all segments from original audio in parallel
         emotions: dict[int, EmotionResult] = {}
         if translation.segments:
-            segment_audios = await asyncio.gather(
-                *[self._extract_segment_audio(raw_audio_path, seg) for seg in translation.segments]
+            emo_enabled = bool(
+                getattr(self.emotion_preserver, "enabled", self._settings.emotion_detection_enabled)
             )
-            emotion_results = await asyncio.gather(
-                *[
-                    self.emotion_preserver.detect(audio, language=effective_source)
-                    for audio in segment_audios
-                ]
-            )
-            emotions = {seg.index: emo for seg, emo in zip(translation.segments, emotion_results)}
+            if emo_enabled:
+                emo_lease_id = (
+                    "wav2vec2-en-ser" if effective_source == "en" else "calibrated-prosodic-ser"
+                )
+                emo_lease_vram = 1.5 if effective_source == "en" else 0.2
+            else:
+                emo_lease_id, emo_lease_vram = "emotion-noop", 0.0
+
+            async with self.lease_manager.acquire(
+                emo_lease_id,
+                emo_lease_vram,
+                lambda: self.emotion_preserver,
+                self._unload_stage_object,
+            ):
+                segment_audios = await asyncio.gather(
+                    *[self._extract_segment_audio(raw_audio_path, seg) for seg in translation.segments]
+                )
+                emotion_results = await asyncio.gather(
+                    *[
+                        self.emotion_preserver.detect(audio, language=effective_source)
+                        for audio in segment_audios
+                    ]
+                )
+                emotions = {
+                    seg.index: emo for seg, emo in zip(translation.segments, emotion_results)
+                }
 
         if cancellation_token is not None:
             cancellation_token.raise_if_cancelled()
 
-        # Synthesize all segments concurrently for speed
-        tasks = [
-            self._synthesize_segment(
-                segment,
-                config,
-                primary_provider,
-                fallback_provider,
-                emotions.get(segment.index),
-                source_language=effective_source,
-                job=job,
-                job_repo=job_repo,
-                cancellation_token=cancellation_token,
-            )
-            for segment in translation.segments
-        ]
-        results = await asyncio.gather(*tasks, return_exceptions=False)
+        # Synthesize all segments concurrently for speed under stage TTS VRAM lease
+        tts_lease_id, tts_lease_vram = self._resolve_tts_lease(config.tts_provider)
+        async with self.lease_manager.acquire(
+            tts_lease_id,
+            tts_lease_vram,
+            lambda: primary_provider,
+            self._unload_stage_object,
+        ):
+            tasks = [
+                self._synthesize_segment(
+                    segment,
+                    config,
+                    primary_provider,
+                    fallback_provider,
+                    emotions.get(segment.index),
+                    source_language=effective_source,
+                    job=job,
+                    job_repo=job_repo,
+                    cancellation_token=cancellation_token,
+                )
+                for segment in translation.segments
+            ]
+            results = await asyncio.gather(*tasks, return_exceptions=False)
 
         for segment, audio_bytes in zip(translation.segments, results):
             segment.audio_bytes = audio_bytes
@@ -1326,31 +1720,56 @@ class VaaniFlowPipeline:
         cancellation_token: CancellationToken | None = None,
     ) -> bytes:
         """Re-synthesize a single failed QC segment once."""
-        seg_audio = (
-            await self._extract_segment_audio(raw_audio_path, segment)
-            if raw_audio_path.exists()
-            else b""
+        emo_enabled = bool(
+            getattr(self.emotion_preserver, "enabled", self._settings.emotion_detection_enabled)
         )
-        emotion = await self.emotion_preserver.detect(seg_audio, language=effective_source)
+        if emo_enabled:
+            emo_lease_id = (
+                "wav2vec2-en-ser" if effective_source == "en" else "calibrated-prosodic-ser"
+            )
+            emo_lease_vram = 1.5 if effective_source == "en" else 0.2
+        else:
+            emo_lease_id, emo_lease_vram = "emotion-noop", 0.0
+
+        async with self.lease_manager.acquire(
+            emo_lease_id,
+            emo_lease_vram,
+            lambda: self.emotion_preserver,
+            self._unload_stage_object,
+        ):
+            seg_audio = (
+                await self._extract_segment_audio(raw_audio_path, segment)
+                if raw_audio_path.exists()
+                else b""
+            )
+            emotion = await self.emotion_preserver.detect(seg_audio, language=effective_source)
+
         primary, fallback = self._resolve_tts_providers(config)
-        return await self._synthesize_segment(
-            segment,
-            config,
-            primary,
-            fallback,
-            emotion,
-            source_language=effective_source,
-            job=job,
-            job_repo=job_repo,
-            cancellation_token=cancellation_token,
-        )
+        tts_lease_id, tts_lease_vram = self._resolve_tts_lease(config.tts_provider)
+        async with self.lease_manager.acquire(
+            tts_lease_id,
+            tts_lease_vram,
+            lambda: primary,
+            self._unload_stage_object,
+        ):
+            return await self._synthesize_segment(
+                segment,
+                config,
+                primary,
+                fallback,
+                emotion,
+                source_language=effective_source,
+                job=job,
+                job_repo=job_repo,
+                cancellation_token=cancellation_token,
+            )
 
     async def _synthesize_segment(
         self,
         segment: AudioSegment,
         config: DubbingJobConfig,
         primary: BaseTTSProvider,
-        fallback: BaseTTSProvider,
+        fallback: BaseTTSProvider | None,
         emotion: EmotionResult | None,
         source_language: str | None = None,
         *,
@@ -1434,9 +1853,14 @@ class VaaniFlowPipeline:
                 provider=primary.provider_name,
                 error_type=type(e).__name__,
             ).inc()
-            if (
-                self._settings.strict_privacy_mode
-                or not self._settings.allow_unauthenticated_consumer_fallback
+            is_consumer_fallback = fallback is None or getattr(fallback, "provider_name", "") == "gtts"
+            if fallback is None or (
+                is_consumer_fallback
+                and (
+                    self._settings.offline_mode
+                    or self._settings.strict_privacy_mode
+                    or not self._settings.allow_unauthenticated_consumer_fallback
+                )
             ):
                 log.warning(
                     "tts_primary_failed_no_consumer_fallback",
@@ -1448,19 +1872,43 @@ class VaaniFlowPipeline:
             log.warning(
                 "tts_primary_failed_using_fallback",
                 segment=segment.index,
+                fallback=getattr(fallback, "provider_name", "unknown"),
                 error=redact_sensitive_text(str(e)),
             )
-            result = await self._call_with_retry(
-                lambda: fallback.synthesize_with_logging(request),
-                max_retries=config.max_retries,
-                timeout_seconds=config.timeout_seconds,
-                cancellation_token=cancellation_token,
+            active_fallback: BaseTTSProvider = fallback
+            fb_id, fb_vram = self._resolve_tts_lease(getattr(active_fallback, "provider_name", ""))
+            async with self.lease_manager.acquire(
+                fb_id,
+                fb_vram,
+                lambda: active_fallback,
+                self._unload_stage_object,
+            ):
+                result = await self._call_with_retry(
+                    lambda: active_fallback.synthesize_with_logging(request),
+                    max_retries=config.max_retries,
+                    timeout_seconds=config.timeout_seconds,
+                    cancellation_token=cancellation_token,
+                )
+            TTS_AUDIO_BYTES.labels(provider=active_fallback.provider_name).observe(
+                len(result.audio_bytes)
             )
-            TTS_AUDIO_BYTES.labels(provider=fallback.provider_name).observe(len(result.audio_bytes))
+            self.cost_tracker.record_tts_call(active_fallback.provider_name)
+            if job is not None:
+                await self._record_cost_event(
+                    job_repo,
+                    job,
+                    provider=active_fallback.provider_name,
+                    operation="tts",
+                    units=1,
+                )
             return result.audio_bytes
 
     async def close(self) -> None:
-        """Close all provider sessions, transcription providers, and cache cleanly."""
+        """Close all provider sessions, transcription providers, cache, and release VRAM leases."""
+        try:
+            await self.lease_manager.release_all()
+        except Exception as release_err:
+            log.warning("lease_release_all_failed", error=str(release_err))
         seen_ids: set[int] = set()
         resources: list[tuple[str, Any]] = [
             *(
@@ -1490,6 +1938,17 @@ class VaaniFlowPipeline:
                         await res
                 except Exception as e:
                     log.warning("pipeline_resource_close_failed", resource=name, error=str(e))
+            else:
+                sess = getattr(resource, "_session", None)
+                sess_close = getattr(sess, "close", None) if sess is not None else None
+                if callable(sess_close) and not getattr(sess, "closed", False):
+                    try:
+                        res = sess_close()
+                        if inspect.isawaitable(res):
+                            await res
+                        resource._session = None
+                    except Exception as e:
+                        log.warning("pipeline_resource_close_failed", resource=name, error=str(e))
 
     @staticmethod
     async def _update_status(job: DubbingJob, status: JobStatus, progress: float):

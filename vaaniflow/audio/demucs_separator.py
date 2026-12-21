@@ -12,14 +12,20 @@ Model: htdemucs (hybrid transformer, best quality/speed trade-off)
   - ~80MB model, CPU-friendly (~10s for 1 minute of audio)
 
 Architecture:
-  Primary: Demucs neural source separation (SOTA quality)
+  Primary: Demucs neural source separation (loaded from verified local manifest
+           safetensors / weights_only=.th without runtime torch.hub downloads offline)
   Fallback: scipy spectral subtraction (always available)
 """
 
+from __future__ import annotations
+
 import asyncio
+import fractions
 import importlib.util
 import io
+import json
 import math
+from pathlib import Path
 from typing import Any
 
 import numpy as np
@@ -32,9 +38,13 @@ from vaaniflow.audio.ambient_separator import (
     SeparationResult,
     _decode_audio_to_float32,
 )
-from vaaniflow.exceptions import AudioProcessingError
+from vaaniflow.config import settings
+from vaaniflow.exceptions import AudioProcessingError, ConfigurationError
+from vaaniflow.models_manager import ModelManager
 
 log = structlog.get_logger(__name__)
+
+_DEFAULT_HTDEMUCS_SOURCES = ["drums", "bass", "other", "vocals"]
 
 
 class DemucsAmbientPreserver:
@@ -43,7 +53,7 @@ class DemucsAmbientPreserver:
 
     Uses Meta's Demucs model for high-quality vocal/instrumental
     separation. Falls back to scipy spectral subtraction if Demucs
-    or its dependencies (torch) are not installed.
+    or its dependencies (torch, torchaudio) are not installed.
 
     Drop-in replacement for AmbientAudioPreserver:
         preserver = DemucsAmbientPreserver(enabled=True)
@@ -51,20 +61,29 @@ class DemucsAmbientPreserver:
         remixed = await preserver.remix(dubbed_bytes, result.ambient_bytes)
     """
 
+    MODEL_ID = "htdemucs"
+    CHUNK_SECONDS = 30.0
+    OVERLAP_SECONDS = 2.0
+
     def __init__(
         self,
         enabled: bool = True,
         ambient_gain_db: float = -6.0,
         fallback_to_spectral: bool = True,
+        model_manager: ModelManager | None = None,
+        offline_mode: bool | None = None,
     ):
         self.enabled = enabled
         self.ambient_gain_db = ambient_gain_db
         self.fallback_to_spectral = fallback_to_spectral
+        self._model_manager = model_manager
+        self._offline_mode = offline_mode
         self._spectral_fallback = SpectralSeparator(
             enabled=enabled, ambient_gain_db=ambient_gain_db
         )
         self._demucs_available = self._check_demucs()
         self._separator: Any = None
+        self._load_lock = asyncio.Lock()
 
     def _check_demucs(self) -> bool:
         """Check if demucs, torch, and torchaudio are installed."""
@@ -78,6 +97,141 @@ class DemucsAmbientPreserver:
                 fallback="spectral_subtraction",
             )
         return has_demucs and has_torch and has_torchaudio
+
+    def _resolve_offline(self) -> bool:
+        return (
+            bool(settings.offline_mode)
+            if self._offline_mode is None
+            else bool(self._offline_mode)
+        )
+
+    @staticmethod
+    def _build_htdemucs_from_dir(model_dir: Path) -> Any:
+        """Instantiate HTDemucs from local safetensors or weights_only .th without torch.hub."""
+        import torch
+        from demucs.htdemucs import HTDemucs
+
+        st_path = model_dir / "htdemucs.safetensors"
+        cfg_path = model_dir / "htdemucs_config.json"
+
+        if st_path.is_file():
+            from safetensors.torch import load_file
+
+            args: list[Any] = []
+            kwargs: dict[str, Any] = {"sources": list(_DEFAULT_HTDEMUCS_SOURCES)}
+            if cfg_path.is_file():
+                meta = json.loads(cfg_path.read_text(encoding="utf-8"))
+                args = list(meta.get("args", []))
+                kwargs = dict(meta.get("kwargs", kwargs))
+            model = HTDemucs(*args, **kwargs) if args else HTDemucs(**kwargs)
+            state_dict = load_file(str(st_path), device="cpu")
+            model.load_state_dict(state_dict)
+            model.eval()
+            return model
+
+        th_candidates = [model_dir / "955717e8-8726e21a.th", *sorted(model_dir.glob("*.th"))]
+        for th_path in th_candidates:
+            if not th_path.is_file():
+                continue
+            with torch.serialization.safe_globals([fractions.Fraction, HTDemucs]):
+                pkg = torch.load(str(th_path), map_location="cpu", weights_only=True)
+            if isinstance(pkg, dict) and "state" in pkg:
+                args = list(pkg.get("args", ()))
+                kwargs = dict(pkg.get("kwargs", {"sources": list(_DEFAULT_HTDEMUCS_SOURCES)}))
+                model = HTDemucs(*args, **kwargs) if args else HTDemucs(**kwargs)
+                model.load_state_dict(pkg["state"])
+                model.eval()
+                return model
+            if isinstance(pkg, dict):
+                model = HTDemucs(sources=list(_DEFAULT_HTDEMUCS_SOURCES))
+                model.load_state_dict(pkg)
+                model.eval()
+                return model
+
+        raise FileNotFoundError(f"No htdemucs weights found in {model_dir}")
+
+    def _load_separator_sync(self) -> Any:
+        """Load htdemucs from verified local manifest path, or online hub only when allowed."""
+        if self._separator is not None:
+            return self._separator
+
+        is_offline = self._resolve_offline()
+        manager = self._model_manager or ModelManager(
+            manifest_path=settings.model_manifest_path,
+            models_dir=settings.models_dir,
+            offline_mode=is_offline,
+        )
+
+        local_dir: Path | None = None
+        candidate = manager.models_dir / self.MODEL_ID
+        try:
+            local_dir = manager.resolve_verified_path(self.MODEL_ID, offline_mode=is_offline)
+        except ConfigurationError as err:
+            err_msg = str(err).lower()
+            has_th_artifact = candidate.is_dir() and any(candidate.glob("*.th"))
+            is_checksum_failure = (
+                "sha-256" in err_msg
+                or "checksum" in err_msg
+                or "mismatch" in err_msg
+                or "verification" in err_msg
+                or has_th_artifact
+            )
+            if is_checksum_failure:
+                raise
+            if is_offline:
+                raise AudioProcessingError(
+                    "htdemucs weights are not available locally while OFFLINE_MODE=true; "
+                    "run 'vaaniflow models pull --model htdemucs'"
+                ) from err
+            if (candidate / "htdemucs.safetensors").is_file():
+                local_dir = candidate
+            else:
+                log.debug(
+                    "htdemucs_manifest_not_ready",
+                    offline_mode=is_offline,
+                    reason=str(err),
+                )
+        except Exception as err:
+            if is_offline:
+                raise AudioProcessingError(
+                    "htdemucs weights are not available locally while OFFLINE_MODE=true; "
+                    "run 'vaaniflow models pull --model htdemucs'"
+                ) from err
+            log.debug(
+                "htdemucs_manifest_not_ready",
+                offline_mode=is_offline,
+                reason=str(err),
+            )
+
+        if local_dir is not None and (
+            (local_dir / "htdemucs.safetensors").is_file()
+            or any(local_dir.glob("*.th"))
+        ):
+            model = self._build_htdemucs_from_dir(local_dir)
+            self._separator = model
+            log.info("htdemucs_loaded_local", model_dir=str(local_dir))
+            return self._separator
+
+        if is_offline:
+            raise AudioProcessingError(
+                "htdemucs weights are not available locally while OFFLINE_MODE=true; "
+                "run 'vaaniflow models pull --model htdemucs'"
+            )
+
+        from demucs.pretrained import get_model
+
+        model = get_model(self.MODEL_ID)
+        model.eval()
+        self._separator = model
+        return self._separator
+
+    async def _ensure_separator(self) -> Any:
+        if self._separator is not None:
+            return self._separator
+        async with self._load_lock:
+            if self._separator is None:
+                return await asyncio.to_thread(self._load_separator_sync)
+            return self._separator
 
     async def separate(self, audio_bytes: bytes) -> SeparationResult:
         """
@@ -108,6 +262,7 @@ class DemucsAmbientPreserver:
             )
 
         try:
+            await self._ensure_separator()
             return await asyncio.to_thread(self._separate_demucs_sync, audio_bytes)
         except Exception as e:
             log.warning("demucs_separation_failed", error=str(e), fallback="spectral")
@@ -115,11 +270,58 @@ class DemucsAmbientPreserver:
                 return await self._spectral_fallback.separate(audio_bytes)
             raise AudioProcessingError(f"Demucs separation failed: {e}") from e
 
+    def _apply_model_chunked(
+        self,
+        model: Any,
+        waveform: Any,
+        sample_rate: int = 44100,
+    ) -> Any:
+        """Apply Demucs model using 30s overlapping chunks with linear crossfade."""
+        import torch
+        from demucs.apply import apply_model
+
+        total_samples = int(waveform.shape[-1])
+        chunk_samples = max(1024, int(self.CHUNK_SECONDS * sample_rate))
+        overlap_samples = max(0, min(chunk_samples // 4, int(self.OVERLAP_SECONDS * sample_rate)))
+
+        if total_samples <= chunk_samples:
+            with torch.no_grad():
+                return apply_model(model, waveform.unsqueeze(0), device="cpu").squeeze(0)
+
+        step = max(1, chunk_samples - overlap_samples)
+        num_sources = len(getattr(model, "sources", _DEFAULT_HTDEMUCS_SOURCES))
+        accum = torch.zeros((num_sources, waveform.shape[0], total_samples), dtype=waveform.dtype)
+        weight_sum = torch.zeros((1, 1, total_samples), dtype=waveform.dtype)
+
+        pos = 0
+        while pos < total_samples:
+            end = min(total_samples, pos + chunk_samples)
+            chunk = waveform[:, pos:end]
+            with torch.no_grad():
+                est = apply_model(model, chunk.unsqueeze(0), device="cpu").squeeze(0)
+
+            clen = end - pos
+            weights = torch.ones((1, 1, clen), dtype=waveform.dtype)
+            if pos > 0 and overlap_samples > 0:
+                fade_in = min(overlap_samples, clen)
+                weights[:, :, :fade_in] = torch.linspace(0.0, 1.0, fade_in, dtype=waveform.dtype)
+            if end < total_samples and overlap_samples > 0:
+                fade_out = min(overlap_samples, clen)
+                weights[:, :, -fade_out:] *= torch.linspace(
+                    1.0, 0.0, fade_out, dtype=waveform.dtype
+                )
+
+            accum[:, :, pos:end] += est * weights
+            weight_sum[:, :, pos:end] += weights
+            if end >= total_samples:
+                break
+            pos += step
+
+        return accum / torch.clamp(weight_sum, min=1e-8)
+
     def _separate_demucs_sync(self, audio_bytes: bytes) -> SeparationResult:
         """Synchronous Demucs separation. Runs in thread pool."""
         import torch
-        from demucs.apply import apply_model
-        from demucs.pretrained import get_model
 
         audio_stereo: np.ndarray | None = None
         sr = 44100
@@ -153,19 +355,11 @@ class DemucsAmbientPreserver:
         waveform = torch.from_numpy(np.ascontiguousarray(audio_stereo))
 
         # Load Demucs model (cached after first load)
-        if self._separator is None:
-            self._separator = get_model("htdemucs")
-            self._separator.eval()
+        model = self._separator if self._separator is not None else self._load_separator_sync()
 
-        # Apply model — returns tensor of shape (sources, channels, samples)
+        # Apply model (chunked for > 30s) — returns tensor of shape (sources, channels, samples)
         # Sources order: drums, bass, other, vocals
-        with torch.no_grad():
-            sources = apply_model(
-                self._separator,
-                waveform.unsqueeze(0),  # Add batch dimension
-                device="cpu",
-            )
-            sources = sources.squeeze(0)  # Remove batch dimension
+        sources = self._apply_model_chunked(model, waveform, sample_rate=sr)
 
         # Source indices for htdemucs: drums=0, bass=1, other=2, vocals=3
         vocals = sources[3]  # (channels, samples)
@@ -176,7 +370,7 @@ class DemucsAmbientPreserver:
         ambient_bytes = self._tensor_to_wav_bytes(ambient, sr)
 
         # Compute ambient level in dB
-        ambient_np = ambient.numpy()
+        ambient_np = ambient.detach().cpu().numpy()
         ambient_rms = float(np.sqrt(np.mean(ambient_np**2)))
         ambient_db = float(20 * np.log10(max(ambient_rms, 1e-10)))
         has_significant = ambient_db > -40.0
@@ -185,7 +379,7 @@ class DemucsAmbientPreserver:
             "demucs_separation_complete",
             ambient_level_db=round(ambient_db, 1),
             has_significant_ambient=has_significant,
-            model="htdemucs",
+            model=self.MODEL_ID,
         )
 
         return SeparationResult(
@@ -196,12 +390,32 @@ class DemucsAmbientPreserver:
         )
 
     @staticmethod
-    def _tensor_to_wav_bytes(tensor, sample_rate: int) -> bytes:
+    def _tensor_to_wav_bytes(tensor: Any, sample_rate: int) -> bytes:
         """Convert a torch tensor (channels, samples) to WAV bytes."""
         buf = io.BytesIO()
-        import torchaudio
+        try:
+            import torchaudio
 
-        torchaudio.save(buf, tensor, sample_rate, format="wav")
+            torchaudio.save(buf, tensor, sample_rate, format="wav")
+            return buf.getvalue()
+        except Exception:
+            buf = io.BytesIO()
+
+        arr = tensor.detach().cpu().numpy()
+        if arr.ndim == 2:
+            arr = arr.T  # (samples, channels)
+        arr = np.clip(arr, -1.0, 1.0)
+
+        if importlib.util.find_spec("soundfile") is not None:
+            import soundfile as sf
+
+            sf.write(buf, arr, sample_rate, format="WAV", subtype="PCM_16")
+            return buf.getvalue()
+
+        from scipy.io import wavfile
+
+        pcm = (arr * 32767.0).astype(np.int16)
+        wavfile.write(buf, sample_rate, pcm)
         return buf.getvalue()
 
     async def remix(self, dubbed_audio_bytes: bytes, ambient_bytes: bytes) -> bytes:

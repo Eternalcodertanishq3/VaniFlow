@@ -1,0 +1,1107 @@
+{
+  "schema_version": "1.0.0",
+  "generated_at": "2026-12-19T00:00:00Z",
+  "models": [
+    {
+      "id": "faster-whisper-small",
+      "source": "huggingface",
+      "repo_id": "Systran/faster-whisper-small",
+      "revision": "536b0662742c02347bc0e980a01041f333bce120",
+      "files": [
+        {
+          "path": "model.bin",
+          "bytes": 483546902,
+          "sha256": "3e305921506d8872816023e4c273e75d2419fb89b24da97b4fe7bce14170d671"
+        },
+        {
+          "path": "config.json",
+          "bytes": 2370,
+          "sha256": "b55496ac7940a7ae47d2c01eab40edfd8701feec1229d9cce3b40014383fb828"
+        },
+        {
+          "path": "tokenizer.json",
+          "bytes": 2203239,
+          "sha256": "fb7b63191e9bb045082c79fd742a3106a12c99513ab30df4a0d47fa6cb6fd0ab"
+        },
+        {
+          "path": "vocabulary.txt",
+          "bytes": 459861,
+          "sha256": "34ce3fe1c5041027b3f8d42912270993f986dbc4bb34cf27f951e34a1e453913"
+        }
+      ],
+      "format": "ctranslate2",
+      "license_spdx": "MIT",
+      "commercial_safe": true,
+      "tier": [
+        "tier1"
+      ],
+      "min_vram_gb": 0.0,
+      "min_ram_gb": 2.0,
+      "languages": [
+        "en",
+        "hi",
+        "bn",
+        "te",
+        "mr",
+        "ta",
+        "gu",
+        "kn",
+        "ml",
+        "pa"
+      ],
+      "role": "asr",
+      "gated": false
+    },
+    {
+      "id": "faster-whisper-large-v3-turbo",
+      "source": "huggingface",
+      "repo_id": "mobiuslabsgmbh/faster-whisper-large-v3-turbo",
+      "revision": "0a363e9161cbc7ed1431c9597a8ceaf0c4f78fcf",
+      "files": [
+        {
+          "path": "model.bin",
+          "bytes": 1617884929,
+          "sha256": "e76620f83d5f5b69efd3d87e3dc180c1bd21df9fbebacfd4335e5e1efcc018da"
+        },
+        {
+          "path": "config.json",
+          "bytes": 2263,
+          "sha256": "b0253ea6c0d3bea6b1e19e91a02acfd3b53f4467362efcb5a3e6b16c9b3a9b7e"
+        },
+        {
+          "path": "preprocessor_config.json",
+          "bytes": 340,
+          "sha256": "7ccc62c6f2765af1f3b46c00c9b5894426835a05021c8b9c01eecb6dfb542711"
+        },
+        {
+          "path": "tokenizer.json",
+          "bytes": 2710337,
+          "sha256": "297b13372ac43916285644fb9687add3cc62ee2a1adb60da3dc25cc94c1871fd"
+        },
+        {
+          "path": "vocabulary.json",
+          "bytes": 1068114,
+          "sha256": "c69260f2ab26d659b7c398f9a2b2b48ed0df16c3b47d7326782fd9cba71690c1"
+        }
+      ],
+      "format": "ctranslate2",
+      "license_spdx": "MIT",
+      "commercial_safe": true,
+      "tier": [
+        "tier2",
+        "tier3"
+      ],
+      "min_vram_gb": 2.5,
+      "min_ram_gb": 4.0,
+      "languages": [
+        "en",
+        "hi",
+        "bn",
+        "te",
+        "mr",
+        "ta",
+        "gu",
+        "kn",
+        "ml",
+        "pa"
+      ],
+      "role": "asr",
+      "gated": false
+    },
+    {
+      "id": "indic-conformer-600m",
+      "source": "huggingface",
+      "repo_id": "ai4bharat/indic-conformer-600m-multilingual",
+      "revision": "2a77d305038dfc502fd9464e7d028b90381976cb",
+      "files": [
+        {
+          "path": "assets/encoder.onnx",
+          "bytes": 2976427,
+          "sha256": "566309af834aeea4df55600df42c804cde8a0746dada9592b5f0097ef387122f"
+        },
+        {
+          "path": "assets/ctc_decoder.onnx",
+          "bytes": 23095918,
+          "sha256": "9b79abea81daf271e77fcc0e24c9fb76f79e50323d771e1bb6049c972c18f6ea"
+        },
+        {
+          "path": "assets/joint_enc.onnx",
+          "bytes": 2628240,
+          "sha256": "123a28f8442b30241a871f2a34f71f6273653df153ffe40e6cfdecd14aad34b0"
+        },
+        {
+          "path": "assets/Constant_1970_attr__value",
+          "bytes": 40955904,
+          "sha256": "1465c92f236b194eca79e9ae640d9793ed043b755b2756e03347296a40ce3082"
+        },
+        {
+          "path": "assets/joint_post_net_hi.onnx",
+          "bytes": 663185,
+          "sha256": "fe7ef3a9a0835d9b265d315bf34214cd083e644bd891c0ae8ae0bdfe7cf2f7be"
+        },
+        {
+          "path": "assets/joint_post_net_bn.onnx",
+          "bytes": 663185,
+          "sha256": "0d69e6442ff6b3520ebf1e42bf2f3e97c3f1620ecea05a373c31a85f8d368f77"
+        },
+        {
+          "path": "assets/joint_post_net_te.onnx",
+          "bytes": 663185,
+          "sha256": "b6628733b9580492b5a516d6e4d4bd58588a16b52ff9ab37e3ac7aa5b91e47b7"
+        },
+        {
+          "path": "assets/joint_post_net_mr.onnx",
+          "bytes": 663185,
+          "sha256": "2f9cf259a760851d603679fc993a4c9f6875f7b90e687352ec6c08170c1f6421"
+        },
+        {
+          "path": "assets/joint_post_net_ta.onnx",
+          "bytes": 663185,
+          "sha256": "04ab7846716f69810def41ca94e088353bf03c189b5eb4ff0d745498e80d91d2"
+        },
+        {
+          "path": "assets/joint_post_net_gu.onnx",
+          "bytes": 663185,
+          "sha256": "c8c604c013e8866297a682f0b57f0065e71f5bb10bc1771bf0096b1141904e01"
+        },
+        {
+          "path": "assets/joint_post_net_kn.onnx",
+          "bytes": 663185,
+          "sha256": "38462f4de48d3affbda44a5de75576561f870d96c70d61af3a564012d2d3bfa6"
+        },
+        {
+          "path": "assets/joint_post_net_ml.onnx",
+          "bytes": 663185,
+          "sha256": "c32b6e5454bc04d5660c4479759babfed81517b4df6b7669ad2f4a8488af0610"
+        },
+        {
+          "path": "assets/joint_post_net_pa.onnx",
+          "bytes": 663185,
+          "sha256": "fe66c25c1185cd40b5c04438c2cbcb98ad82f9633df2fbd9d02b7dae031c0cf3"
+        },
+        {
+          "path": "assets/joint_post_net_or.onnx",
+          "bytes": 663185,
+          "sha256": "16f2882a04db60c27a89bf8256ffa52b03263e573f0fd3dbddf6a321d74900e7"
+        }
+      ],
+      "format": "onnx",
+      "license_spdx": "MIT",
+      "commercial_safe": true,
+      "tier": [
+        "tier1",
+        "tier2",
+        "tier3"
+      ],
+      "min_vram_gb": 1.5,
+      "min_ram_gb": 4.0,
+      "languages": [
+        "hi",
+        "bn",
+        "te",
+        "mr",
+        "ta",
+        "gu",
+        "kn",
+        "ml",
+        "pa",
+        "or"
+      ],
+      "role": "asr",
+      "gated": true
+    },
+    {
+      "id": "indictrans2-en-indic-dist-200m",
+      "source": "huggingface",
+      "repo_id": "ai4bharat/indictrans2-en-indic-dist-200M",
+      "revision": "2cfd0a20057756d756bf3e53528f492afc52f91a",
+      "files": [
+        {
+          "path": "model.safetensors",
+          "bytes": 1098427592,
+          "sha256": "0039e4304e9889acc5c8350a193311d07aa5399b6d9fb0445e8fde19e3533bb5"
+        },
+        {
+          "path": "model.TGT",
+          "bytes": 3256903,
+          "sha256": "ac9257c8e76b8b607705b959cc3d075656ea33032f7a974e467b8941df6e98d4"
+        },
+        {
+          "path": "config.json",
+          "bytes": 1371,
+          "git_blob_sha1": "75dac0ee17edc02e87ef9ea9aba2c4fc71ce6782"
+        },
+        {
+          "path": "configuration_indictrans.py",
+          "bytes": 14155,
+          "git_blob_sha1": "110d923f8fffda96398f05c30e00f94e341670ec"
+        },
+        {
+          "path": "dict.SRC.json",
+          "bytes": 645314,
+          "git_blob_sha1": "777afff23d0ca2c0f20c8c2ebac93ab5d9733e1e"
+        },
+        {
+          "path": "dict.TGT.json",
+          "bytes": 3390440,
+          "git_blob_sha1": "c36097374f97737a662ce1d1dd011fe386198561"
+        },
+        {
+          "path": "generation_config.json",
+          "bytes": 163,
+          "git_blob_sha1": "542cc0f13b067a9bd56e0334c422a1e51de28e19"
+        },
+        {
+          "path": "model.SRC",
+          "bytes": 759425,
+          "git_blob_sha1": "4841e2bc6e5116de279437e88fe9bcaa7656f813"
+        },
+        {
+          "path": "modeling_indictrans.py",
+          "bytes": 79786,
+          "git_blob_sha1": "dec79d3e6161c3e90dabcd14887198a62ce5783d"
+        },
+        {
+          "path": "special_tokens_map.json",
+          "bytes": 96,
+          "git_blob_sha1": "fdafe480f024ff444c7492147536765ce5d55a2d"
+        },
+        {
+          "path": "tokenization_indictrans.py",
+          "bytes": 8044,
+          "git_blob_sha1": "53c9be07a1dda3273ed8c2af4f30b635edff4b31"
+        },
+        {
+          "path": "tokenizer_config.json",
+          "bytes": 1106,
+          "git_blob_sha1": "c9b54b82b8cfd50c50700d885112176109f81107"
+        }
+      ],
+      "format": "safetensors",
+      "license_spdx": "MIT",
+      "commercial_safe": true,
+      "tier": [
+        "tier1"
+      ],
+      "min_vram_gb": 0.0,
+      "min_ram_gb": 2.0,
+      "languages": [
+        "en",
+        "hi",
+        "bn",
+        "te",
+        "mr",
+        "ta",
+        "gu",
+        "kn",
+        "ml",
+        "pa",
+        "or"
+      ],
+      "role": "mt",
+      "gated": true
+    },
+    {
+      "id": "indictrans2-indic-en-dist-200m",
+      "source": "huggingface",
+      "repo_id": "ai4bharat/indictrans2-indic-en-dist-200M",
+      "revision": "d66a2122ad6d28184f3dc3797b652bd80ae3f65f",
+      "files": [
+        {
+          "path": "model.safetensors",
+          "bytes": 913353672,
+          "sha256": "a9bff20ae94712db41c8dc99d2e381eb456ddccbcd48cb2c7cf077ccc5bc58d8"
+        },
+        {
+          "path": "model.SRC",
+          "bytes": 3256903,
+          "sha256": "ac9257c8e76b8b607705b959cc3d075656ea33032f7a974e467b8941df6e98d4"
+        },
+        {
+          "path": "config.json",
+          "bytes": 1370,
+          "git_blob_sha1": "35405f014dd62747bf5e6e6bb073df7d28b2e1a0"
+        },
+        {
+          "path": "configuration_indictrans.py",
+          "bytes": 14155,
+          "git_blob_sha1": "110d923f8fffda96398f05c30e00f94e341670ec"
+        },
+        {
+          "path": "dict.SRC.json",
+          "bytes": 3391208,
+          "git_blob_sha1": "417a049588f7d60df9b64b6735f79aa92fbe2e50"
+        },
+        {
+          "path": "dict.TGT.json",
+          "bytes": 644755,
+          "git_blob_sha1": "c02436a9fc89002a6aa0a9756d8fb7d74dc1c66c"
+        },
+        {
+          "path": "generation_config.json",
+          "bytes": 163,
+          "git_blob_sha1": "542cc0f13b067a9bd56e0334c422a1e51de28e19"
+        },
+        {
+          "path": "model.TGT",
+          "bytes": 759425,
+          "git_blob_sha1": "4841e2bc6e5116de279437e88fe9bcaa7656f813"
+        },
+        {
+          "path": "modeling_indictrans.py",
+          "bytes": 79785,
+          "git_blob_sha1": "efbe438f6f1e8f57bd0652e9458f2755adb87900"
+        },
+        {
+          "path": "tokenization_indictrans.py",
+          "bytes": 8044,
+          "git_blob_sha1": "53c9be07a1dda3273ed8c2af4f30b635edff4b31"
+        },
+        {
+          "path": "tokenizer_config.json",
+          "bytes": 1105,
+          "git_blob_sha1": "4d12aafc2cf58013deeffe761d6930af826949cb"
+        }
+      ],
+      "format": "safetensors",
+      "license_spdx": "MIT",
+      "commercial_safe": true,
+      "tier": [
+        "tier1"
+      ],
+      "min_vram_gb": 0.0,
+      "min_ram_gb": 2.0,
+      "languages": [
+        "en",
+        "hi",
+        "bn",
+        "te",
+        "mr",
+        "ta",
+        "gu",
+        "kn",
+        "ml",
+        "pa",
+        "or"
+      ],
+      "role": "mt",
+      "gated": true
+    },
+    {
+      "id": "indictrans2-en-indic-1b",
+      "source": "huggingface",
+      "repo_id": "ai4bharat/indictrans2-en-indic-1B",
+      "revision": "89cd0007fd7b9e0693a2fd4404d187e07dac79fd",
+      "files": [
+        {
+          "path": "model.safetensors",
+          "bytes": 4462265272,
+          "sha256": "35d28fe035cd6ac026536b555558b07762425c8b930670219063e4fc3666c96d"
+        },
+        {
+          "path": "model.TGT",
+          "bytes": 3256903,
+          "sha256": "ac9257c8e76b8b607705b959cc3d075656ea33032f7a974e467b8941df6e98d4"
+        },
+        {
+          "path": "config.json",
+          "bytes": 1371,
+          "git_blob_sha1": "f0bf4b3e7bc369ed9737568f511ad9d0f5a8fa46"
+        },
+        {
+          "path": "configuration_indictrans.py",
+          "bytes": 14155,
+          "git_blob_sha1": "110d923f8fffda96398f05c30e00f94e341670ec"
+        },
+        {
+          "path": "dict.SRC.json",
+          "bytes": 645314,
+          "git_blob_sha1": "777afff23d0ca2c0f20c8c2ebac93ab5d9733e1e"
+        },
+        {
+          "path": "dict.TGT.json",
+          "bytes": 3390440,
+          "git_blob_sha1": "c36097374f97737a662ce1d1dd011fe386198561"
+        },
+        {
+          "path": "generation_config.json",
+          "bytes": 163,
+          "git_blob_sha1": "542cc0f13b067a9bd56e0334c422a1e51de28e19"
+        },
+        {
+          "path": "model.SRC",
+          "bytes": 759425,
+          "git_blob_sha1": "4841e2bc6e5116de279437e88fe9bcaa7656f813"
+        },
+        {
+          "path": "modeling_indictrans.py",
+          "bytes": 79785,
+          "git_blob_sha1": "4a839de1506c24b8149ec7f86a4be118ee57628c"
+        },
+        {
+          "path": "special_tokens_map.json",
+          "bytes": 96,
+          "git_blob_sha1": "fdafe480f024ff444c7492147536765ce5d55a2d"
+        },
+        {
+          "path": "tokenization_indictrans.py",
+          "bytes": 8044,
+          "git_blob_sha1": "53c9be07a1dda3273ed8c2af4f30b635edff4b31"
+        },
+        {
+          "path": "tokenizer_config.json",
+          "bytes": 1099,
+          "git_blob_sha1": "0a528aaef4fddb810bff20e84cb6201bc47af4c8"
+        }
+      ],
+      "format": "safetensors",
+      "license_spdx": "MIT",
+      "commercial_safe": true,
+      "tier": [
+        "tier2",
+        "tier3"
+      ],
+      "min_vram_gb": 3.0,
+      "min_ram_gb": 6.0,
+      "languages": [
+        "en",
+        "hi",
+        "bn",
+        "te",
+        "mr",
+        "ta",
+        "gu",
+        "kn",
+        "ml",
+        "pa",
+        "or"
+      ],
+      "role": "mt",
+      "gated": true
+    },
+    {
+      "id": "indictrans2-indic-en-1b",
+      "source": "huggingface",
+      "repo_id": "ai4bharat/indictrans2-indic-en-1B",
+      "revision": "ac3daf0ecd37be3b6957764a9179ab2b07fa9d6a",
+      "files": [
+        {
+          "path": "model.safetensors",
+          "bytes": 4092117552,
+          "sha256": "9b030cdd001e669a4043ea70ebb39a59630f5af58e0d0329ac9edc663ce98448"
+        },
+        {
+          "path": "model.SRC",
+          "bytes": 3256903,
+          "sha256": "ac9257c8e76b8b607705b959cc3d075656ea33032f7a974e467b8941df6e98d4"
+        },
+        {
+          "path": "config.json",
+          "bytes": 1369,
+          "git_blob_sha1": "c2ca7f3de452ef9403ffafd7c902daf0d82e80bc"
+        },
+        {
+          "path": "configuration_indictrans.py",
+          "bytes": 14155,
+          "git_blob_sha1": "110d923f8fffda96398f05c30e00f94e341670ec"
+        },
+        {
+          "path": "dict.SRC.json",
+          "bytes": 3391208,
+          "git_blob_sha1": "417a049588f7d60df9b64b6735f79aa92fbe2e50"
+        },
+        {
+          "path": "dict.TGT.json",
+          "bytes": 644755,
+          "git_blob_sha1": "c02436a9fc89002a6aa0a9756d8fb7d74dc1c66c"
+        },
+        {
+          "path": "generation_config.json",
+          "bytes": 163,
+          "git_blob_sha1": "542cc0f13b067a9bd56e0334c422a1e51de28e19"
+        },
+        {
+          "path": "model.TGT",
+          "bytes": 759425,
+          "git_blob_sha1": "4841e2bc6e5116de279437e88fe9bcaa7656f813"
+        },
+        {
+          "path": "modeling_indictrans.py",
+          "bytes": 79782,
+          "git_blob_sha1": "6ba35ff92944ff1445c6a35849dc3b82b282207c"
+        },
+        {
+          "path": "special_tokens_map.json",
+          "bytes": 96,
+          "git_blob_sha1": "fdafe480f024ff444c7492147536765ce5d55a2d"
+        },
+        {
+          "path": "tokenization_indictrans.py",
+          "bytes": 8044,
+          "git_blob_sha1": "53c9be07a1dda3273ed8c2af4f30b635edff4b31"
+        },
+        {
+          "path": "tokenizer_config.json",
+          "bytes": 1099,
+          "git_blob_sha1": "ed0cd26eda48b9f566d43c2b0f2930069ccfd5d7"
+        }
+      ],
+      "format": "safetensors",
+      "license_spdx": "MIT",
+      "commercial_safe": true,
+      "tier": [
+        "tier2",
+        "tier3"
+      ],
+      "min_vram_gb": 3.0,
+      "min_ram_gb": 6.0,
+      "languages": [
+        "en",
+        "hi",
+        "bn",
+        "te",
+        "mr",
+        "ta",
+        "gu",
+        "kn",
+        "ml",
+        "pa",
+        "or"
+      ],
+      "role": "mt",
+      "gated": true
+    },
+    {
+      "id": "indictrans2-indic-indic-1b",
+      "source": "huggingface",
+      "repo_id": "ai4bharat/indictrans2-indic-indic-1B",
+      "revision": "24d732922a0a91d0998d5568e3af37b7a21cd705",
+      "files": [
+        {
+          "path": "model.safetensors",
+          "bytes": 4832478136,
+          "sha256": "574d4504d69fc60e06b80f75b83202586b271e296795ec0b6dcb8a03329d9a80"
+        },
+        {
+          "path": "model.SRC",
+          "bytes": 3256903,
+          "sha256": "ac9257c8e76b8b607705b959cc3d075656ea33032f7a974e467b8941df6e98d4"
+        },
+        {
+          "path": "model.TGT",
+          "bytes": 3256903,
+          "sha256": "ac9257c8e76b8b607705b959cc3d075656ea33032f7a974e467b8941df6e98d4"
+        },
+        {
+          "path": "config.json",
+          "bytes": 1380,
+          "git_blob_sha1": "460636d222545e55b145b95d82434f4d28fcb3d6"
+        },
+        {
+          "path": "configuration_indictrans.py",
+          "bytes": 14155,
+          "git_blob_sha1": "110d923f8fffda96398f05c30e00f94e341670ec"
+        },
+        {
+          "path": "dict.SRC.json",
+          "bytes": 3391208,
+          "git_blob_sha1": "417a049588f7d60df9b64b6735f79aa92fbe2e50"
+        },
+        {
+          "path": "dict.TGT.json",
+          "bytes": 3390440,
+          "git_blob_sha1": "c36097374f97737a662ce1d1dd011fe386198561"
+        },
+        {
+          "path": "generation_config.json",
+          "bytes": 168,
+          "git_blob_sha1": "308bae418d235860777cedc3fc11bed697af19d1"
+        },
+        {
+          "path": "modeling_indictrans.py",
+          "bytes": 79782,
+          "git_blob_sha1": "6ba35ff92944ff1445c6a35849dc3b82b282207c"
+        },
+        {
+          "path": "special_tokens_map.json",
+          "bytes": 96,
+          "git_blob_sha1": "fdafe480f024ff444c7492147536765ce5d55a2d"
+        },
+        {
+          "path": "tokenization_indictrans.py",
+          "bytes": 8044,
+          "git_blob_sha1": "53c9be07a1dda3273ed8c2af4f30b635edff4b31"
+        },
+        {
+          "path": "tokenizer_config.json",
+          "bytes": 1102,
+          "git_blob_sha1": "35ff1130951ac1e5f6e2875920e06dab95a45a01"
+        }
+      ],
+      "format": "safetensors",
+      "license_spdx": "MIT",
+      "commercial_safe": true,
+      "tier": [
+        "tier2",
+        "tier3"
+      ],
+      "min_vram_gb": 3.5,
+      "min_ram_gb": 6.0,
+      "languages": [
+        "hi",
+        "bn",
+        "te",
+        "mr",
+        "ta",
+        "gu",
+        "kn",
+        "ml",
+        "pa",
+        "or"
+      ],
+      "role": "mt",
+      "gated": true
+    },
+    {
+      "id": "indic-parler-tts",
+      "source": "huggingface",
+      "repo_id": "ai4bharat/indic-parler-tts",
+      "revision": "660bc53c64ae83150613264111708a0465211237",
+      "files": [
+        {
+          "path": "model.safetensors",
+          "bytes": 3751321772,
+          "sha256": "c68daecb60f80c8f1faf0a6d2e6ddd6de8e224fb19750f3e9a33bca43c552c90"
+        },
+        {
+          "path": "tokenizer.model",
+          "bytes": 1795391,
+          "sha256": "bc8fa773221597d09cfadb23a2b1bd717488a0481505469ea56d42cb044de9b5"
+        },
+        {
+          "path": "config.json",
+          "bytes": 7338,
+          "git_blob_sha1": "16b7203d25b7827bf0d3cd2eca43f687638866f1"
+        },
+        {
+          "path": "generation_config.json",
+          "bytes": 223,
+          "git_blob_sha1": "317ab0c2dcb070d9c6b6de9a8bfaea506311c49f"
+        },
+        {
+          "path": "preprocessor_config.json",
+          "bytes": 206,
+          "git_blob_sha1": "6a86814ebf860588057d969d67d7a3e1adacf636"
+        },
+        {
+          "path": "special_tokens_map.json",
+          "bytes": 552,
+          "git_blob_sha1": "8bedc05a6476080d7f473a9da72394f2cee48340"
+        },
+        {
+          "path": "tokenizer.json",
+          "bytes": 10272460,
+          "git_blob_sha1": "4e69255622d209ad444a019a340bfbab4a602fb5"
+        },
+        {
+          "path": "tokenizer_config.json",
+          "bytes": 990,
+          "git_blob_sha1": "77573bd5e710bb4ceca8d2947788a9bd6d4d75de"
+        }
+      ],
+      "format": "safetensors",
+      "license_spdx": "Apache-2.0",
+      "commercial_safe": true,
+      "tier": [
+        "tier1",
+        "tier2",
+        "tier3"
+      ],
+      "min_vram_gb": 3.5,
+      "min_ram_gb": 6.0,
+      "languages": [
+        "en",
+        "hi",
+        "bn",
+        "te",
+        "mr",
+        "ta",
+        "gu",
+        "kn",
+        "ml",
+        "pa",
+        "or"
+      ],
+      "role": "tts",
+      "gated": true
+    },
+    {
+      "id": "kokoro-82m-onnx",
+      "source": "huggingface",
+      "repo_id": "onnx-community/Kokoro-82M-v1.0-ONNX",
+      "revision": "1939ad2a8e416c0acfeecc08a694d14ef25f2231",
+      "files": [
+        {
+          "path": "onnx/model_quantized.onnx",
+          "bytes": 92361116,
+          "sha256": "fbae9257e1e05ffc727e951ef9b9c98418e6d79f1c9b6b13bd59f5c9028a1478"
+        },
+        {
+          "path": "voices/af_heart.bin",
+          "bytes": 522240,
+          "sha256": "d583ccff3cdca2f7fae535cb998ac07e9fcb90f09737b9a41fa2734ec44a8f0b"
+        },
+        {
+          "path": "voices/af_bella.bin",
+          "bytes": 522240,
+          "sha256": "f69d836209b78eb8c66e75e3cda491e26ea838a3674257e9d4e5703cbaf55c8b"
+        },
+        {
+          "path": "voices/am_adam.bin",
+          "bytes": 522240,
+          "sha256": "162b035ed91cfc48b6046982184c645f72edcdd1b82843347f605d7bf7b15716"
+        },
+        {
+          "path": "voices/bf_emma.bin",
+          "bytes": 522240,
+          "sha256": "669fe0647f9dd04fcab92f1439a40eeb4c8b4ab1f82e4996fe3d918ce4a63b73"
+        },
+        {
+          "path": "voices/bm_george.bin",
+          "bytes": 522240,
+          "sha256": "c4b235a4c1f2cd3b939fed08b899ce9385638b763f7b73a59616c4fc9bd6c9bc"
+        },
+        {
+          "path": "voices/hf_alpha.bin",
+          "bytes": 522240,
+          "sha256": "040be6a4425411cc01fda5fd06693c76bfa78572632852bc8cda9c99232ffb56"
+        },
+        {
+          "path": "voices/hf_beta.bin",
+          "bytes": 522240,
+          "sha256": "cd83ae0bb9b2e4e4fb92b4973bd8d1822ca0036d3c498bf4fc89aa8e33917cc7"
+        },
+        {
+          "path": "voices/hm_omega.bin",
+          "bytes": 522240,
+          "sha256": "b02d9222d9ed00ce26b302173a862c2c93f96cc40b5c422b8d14910b9ff34137"
+        },
+        {
+          "path": "voices/hm_psi.bin",
+          "bytes": 522240,
+          "sha256": "644daf88ba8aeb7bd08950bbdcd4453bb280864e49dc4df93fabc6be32e03f37"
+        },
+        {
+          "path": "config.json",
+          "bytes": 44,
+          "sha256": "df34b4f930b23447cd4dc410fabfb42eb3f24e803e6c3f97d618fb359380a36f"
+        },
+        {
+          "path": "tokenizer.json",
+          "bytes": 3497,
+          "sha256": "77a02c8e164413299b4b4c403b14f8e0e1c1b727db4d46a09d6327b861060a34"
+        },
+        {
+          "path": "tokenizer_config.json",
+          "bytes": 113,
+          "sha256": "be1cb066d6ef6b074b3f15e6a6dd21ac88ff3cdaedf325f0aaed686c70f75d20"
+        }
+      ],
+      "format": "onnx",
+      "license_spdx": "Apache-2.0",
+      "commercial_safe": true,
+      "tier": [
+        "tier1",
+        "tier2"
+      ],
+      "min_vram_gb": 0.0,
+      "min_ram_gb": 1.5,
+      "languages": [
+        "en",
+        "hi"
+      ],
+      "role": "tts",
+      "gated": false
+    },
+    {
+      "id": "piper-en-us-bryce-medium",
+      "source": "huggingface",
+      "repo_id": "rhasspy/piper-voices",
+      "revision": "c6f97394e50f7b497d4c739188a49a0f1b532767",
+      "files": [
+        {
+          "path": "en/en_US/bryce/medium/en_US-bryce-medium.onnx",
+          "bytes": 63531379,
+          "sha256": "dc9caa6c313199ffb5ac698b6e542fa6cba388aeaf2731e25262e33b9810aef1"
+        },
+        {
+          "path": "en/en_US/bryce/medium/en_US-bryce-medium.onnx.json",
+          "bytes": 4966,
+          "sha256": "7ceb1bc4af6d4e41b6d1edbb86c67e91e01eaa71f66db4cd0ae92ac704d415be"
+        }
+      ],
+      "format": "onnx",
+      "license_spdx": "CC0-1.0",
+      "commercial_safe": true,
+      "tier": [
+        "tier1"
+      ],
+      "min_vram_gb": 0.0,
+      "min_ram_gb": 0.5,
+      "languages": [
+        "en"
+      ],
+      "role": "tts",
+      "gated": false
+    },
+    {
+      "id": "piper-en-gb-cori-medium",
+      "source": "huggingface",
+      "repo_id": "rhasspy/piper-voices",
+      "revision": "c6f97394e50f7b497d4c739188a49a0f1b532767",
+      "files": [
+        {
+          "path": "en/en_GB/cori/medium/en_GB-cori-medium.onnx",
+          "bytes": 63221984,
+          "sha256": "2e0a55e140de672aa19b182602b407607bd2e6c35fc6020c0b1516053c02e995"
+        },
+        {
+          "path": "en/en_GB/cori/medium/en_GB-cori-medium.onnx.json",
+          "bytes": 6354,
+          "sha256": "7204f5ead17759278419129290e51ebb414f09f7ac6cd0e567532592956bbbac"
+        }
+      ],
+      "format": "onnx",
+      "license_spdx": "CC-BY-4.0",
+      "commercial_safe": true,
+      "tier": [
+        "tier1"
+      ],
+      "min_vram_gb": 0.0,
+      "min_ram_gb": 0.5,
+      "languages": [
+        "en"
+      ],
+      "role": "tts",
+      "gated": false
+    },
+    {
+      "id": "piper-en-gb-alba-medium",
+      "source": "huggingface",
+      "repo_id": "rhasspy/piper-voices",
+      "revision": "c6f97394e50f7b497d4c739188a49a0f1b532767",
+      "files": [
+        {
+          "path": "en/en_GB/alba/medium/en_GB-alba-medium.onnx",
+          "bytes": 63221984,
+          "sha256": "1f9da809b6da1ef4190bb5dd6cce4f4af803274539e9cf9e0693085150bac3d7"
+        },
+        {
+          "path": "en/en_GB/alba/medium/en_GB-alba-medium.onnx.json",
+          "bytes": 6295,
+          "sha256": "ed4b1f015a8aae5eb26d4bdeed7b712c660f5698a0dd954aa6df9c8be60b900b"
+        }
+      ],
+      "format": "onnx",
+      "license_spdx": "CC-BY-4.0",
+      "commercial_safe": true,
+      "tier": [
+        "tier1"
+      ],
+      "min_vram_gb": 0.0,
+      "min_ram_gb": 0.5,
+      "languages": [
+        "en"
+      ],
+      "role": "tts",
+      "gated": false
+    },
+    {
+      "id": "piper-en-gb-aru-medium",
+      "source": "huggingface",
+      "repo_id": "rhasspy/piper-voices",
+      "revision": "c6f97394e50f7b497d4c739188a49a0f1b532767",
+      "files": [
+        {
+          "path": "en/en_GB/aru/medium/en_GB-aru-medium.onnx",
+          "bytes": 76774323,
+          "sha256": "cbdeeec713222dc17fb8f52212b62b30b8ddbaa521a6781022ed86a4a136e5bc"
+        },
+        {
+          "path": "en/en_GB/aru/medium/en_GB-aru-medium.onnx.json",
+          "bytes": 6385,
+          "sha256": "3575c270d9bc0f8b3fe4e9a0190eef03492a4f35d4dffe5f1cbd0de258b6f3c8"
+        }
+      ],
+      "format": "onnx",
+      "license_spdx": "CC-BY-4.0",
+      "commercial_safe": true,
+      "tier": [
+        "tier1"
+      ],
+      "min_vram_gb": 0.0,
+      "min_ram_gb": 0.5,
+      "languages": [
+        "en"
+      ],
+      "role": "tts",
+      "gated": false
+    },
+    {
+      "id": "wav2vec2-en-ser",
+      "source": "huggingface",
+      "repo_id": "ehcalabres/wav2vec2-lg-xlsr-en-speech-emotion-recognition",
+      "revision": "b520c9c46a719e36e1b9a91cad2cb5d0668757d8",
+      "files": [
+        {
+          "path": "model.safetensors",
+          "bytes": 1266038848,
+          "sha256": "33bd858e5a4dc3241a60e99dd46818bead624f889244ce5d6b6618426915fea0"
+        },
+        {
+          "path": "config.json",
+          "bytes": 2282,
+          "sha256": "426c4ca049ca49a1aaf6193edefd825901cfdf9e475f26bb980d156ef3f84c84"
+        },
+        {
+          "path": "preprocessor_config.json",
+          "bytes": 214,
+          "sha256": "60ca5a31e13f69ee2fbf147504c8676db5f6398fd7a6b12294341dff838edfcf"
+        }
+      ],
+      "format": "safetensors",
+      "license_spdx": "Apache-2.0",
+      "commercial_safe": true,
+      "tier": [
+        "tier1",
+        "tier2",
+        "tier3"
+      ],
+      "min_vram_gb": 1.5,
+      "min_ram_gb": 2.0,
+      "languages": [
+        "en"
+      ],
+      "role": "ser",
+      "gated": false
+    },
+    {
+      "id": "paraphrase-multilingual-minilm-l12-v2",
+      "source": "huggingface",
+      "repo_id": "sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2",
+      "revision": "e8f8c211226b894fcb81acc59f3b34ba3efd5f42",
+      "files": [
+        {
+          "path": "model.safetensors",
+          "bytes": 470641600,
+          "sha256": "eaa086f0ffee582aeb45b36e34cdd1fe2d6de2bef61f8a559a1bbc9bd955917b"
+        },
+        {
+          "path": "tokenizer.json",
+          "bytes": 9081518,
+          "sha256": "2c3387be76557bd40970cec13153b3bbf80407865484b209e655e5e4729076b8"
+        },
+        {
+          "path": "config.json",
+          "bytes": 645,
+          "sha256": "6300193cb75e01cf80c96decef7187dfb33094d97cc1490b7ead6ff134476e4e"
+        },
+        {
+          "path": "config_sentence_transformers.json",
+          "bytes": 122,
+          "sha256": "b8c64b5cece00d8424b4896ea75b512b6008576088497609dfeb6bd63e6d36b8"
+        },
+        {
+          "path": "modules.json",
+          "bytes": 229,
+          "sha256": "8f4b264b80206c830bebbdcae377e137925650a433b689343a63bdc9b3145460"
+        },
+        {
+          "path": "sentence_bert_config.json",
+          "bytes": 53,
+          "sha256": "70f4448f31320443fe3557cacea5abf2dcc4915dda8c80646bec9f3bb0aa5a1f"
+        },
+        {
+          "path": "special_tokens_map.json",
+          "bytes": 239,
+          "sha256": "378eb3bf733eb16e65792d7e3fda5b8a4631387ca04d2015199c4d4f22ae554d"
+        },
+        {
+          "path": "tokenizer_config.json",
+          "bytes": 526,
+          "sha256": "5036ea374ffedd706e3bef33e2e0d6953cb868ef8a490e76e32ba0faa37a6b9b"
+        },
+        {
+          "path": "1_Pooling/config.json",
+          "bytes": 190,
+          "sha256": "4be450dde3b0273bb9787637cfbd28fe04a7ba6ab9d36ac48e92b11e350ffc23"
+        }
+      ],
+      "format": "safetensors",
+      "license_spdx": "Apache-2.0",
+      "commercial_safe": true,
+      "tier": [
+        "tier1",
+        "tier2",
+        "tier3"
+      ],
+      "min_vram_gb": 0.5,
+      "min_ram_gb": 1.0,
+      "languages": [
+        "en",
+        "hi",
+        "bn",
+        "te",
+        "mr",
+        "ta",
+        "gu",
+        "kn",
+        "ml",
+        "pa",
+        "or"
+      ],
+      "role": "embeddings",
+      "gated": false
+    },
+    {
+      "id": "htdemucs",
+      "source": "direct",
+      "repo_id": "facebookresearch/demucs",
+      "download_url": "https://dl.fbaipublicfiles.com/demucs/hybrid_transformer/955717e8-8726e21a.th",
+      "revision": "e976d93ecc3865e5757426930257e200846a520a",
+      "files": [
+        {
+          "path": "955717e8-8726e21a.th",
+          "bytes": 84141911,
+          "sha256": "8726e21a993978c7ba086d3872e7608d7d5bfca646ca4aca459ffda844faa8b4"
+        }
+      ],
+      "format": "safetensors",
+      "license_spdx": "MIT",
+      "commercial_safe": true,
+      "tier": [
+        "tier1",
+        "tier2",
+        "tier3"
+      ],
+      "min_vram_gb": 1.0,
+      "min_ram_gb": 2.0,
+      "languages": [
+        "en",
+        "hi",
+        "bn",
+        "te",
+        "mr",
+        "ta",
+        "gu",
+        "kn",
+        "ml",
+        "pa",
+        "or"
+      ],
+      "role": "separation",
+      "gated": false,
+      "isolated_weights_only": true
+    }
+  ]
+}

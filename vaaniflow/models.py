@@ -34,17 +34,22 @@ class SupportedLanguage(StrEnum):
 class TTSProvider(StrEnum):
     ELEVENLABS = "elevenlabs"
     SARVAM = "sarvam"
-    GTTS = "gtts"  # fallback
+    GTTS = "gtts"  # deprecated fallback
+    INDIC_PARLER = "indic_parler"
+    KOKORO = "kokoro"
+    PIPER = "piper"
 
 
 class TranslationProvider(StrEnum):
     GOOGLE = "google"
     SARVAM = "sarvam"
+    INDICTRANS2 = "indictrans2"
 
 
 class TranscriptionProvider(StrEnum):
     WHISPER = "whisper"
     ASSEMBLY = "assemblyai"
+    INDIC_CONFORMER = "indic_conformer"
 
 
 class JobStatus(StrEnum):
@@ -175,6 +180,8 @@ class DubbingJobRequest(BaseModel):
     target_language: SupportedLanguage
     source_language: SupportedLanguage = SupportedLanguage.ENGLISH
     tts_provider: TTSProvider = TTSProvider.SARVAM
+    translation_provider: Optional[TranslationProvider] = None
+    transcription_provider: Optional[TranscriptionProvider] = None
     voice_id: Optional[str] = None
     speaker_gender: Literal["Male", "Female"] = Field(
         default="Male", description="Speaker gender (Male/Female)"
@@ -202,6 +209,16 @@ class DubbingJobRequest(BaseModel):
             source_language=self.source_language,
             target_language=self.target_language,
             tts_provider=self.tts_provider,
+            translation_provider=(
+                self.translation_provider
+                if self.translation_provider is not None
+                else TranslationProvider.SARVAM
+            ),
+            transcription_provider=(
+                self.transcription_provider
+                if self.transcription_provider is not None
+                else TranscriptionProvider.WHISPER
+            ),
             voice_id=self.voice_id,
             speaker_gender=self.speaker_gender,
             translation_mode=self.translation_mode,

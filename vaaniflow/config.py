@@ -3,10 +3,17 @@ Application configuration using Pydantic Settings.
 Loads from environment variables / .env file.
 """
 
-from typing import Any
+import os
+from pathlib import Path
+from typing import TYPE_CHECKING, Any
 
-from pydantic import Field
+from pydantic import Field, field_validator
 from pydantic_settings import BaseSettings
+
+if TYPE_CHECKING:
+    from vaaniflow.runtime.hardware_profile import HardwareProfile
+
+VALID_HARDWARE_TIERS = frozenset({"auto", "tier1", "tier2", "tier3"})
 
 
 class Settings(BaseSettings):
@@ -127,16 +134,63 @@ class Settings(BaseSettings):
     sarvam_tts_model: str = Field(default="bulbul:v3", alias="SARVAM_TTS_MODEL")
     sarvam_translation_model: str = Field(default="mayura:v1", alias="SARVAM_TRANSLATION_MODEL")
 
+    # Phase 4: Offline-First Local AI Core & Hardware Runtime
+    offline_mode: bool = Field(default=False, alias="OFFLINE_MODE")
+    hardware_tier: str = Field(default="auto", alias="VAANIFLOW_HARDWARE_TIER")
+    models_dir: str = Field(default="models", alias="MODELS_DIR")
+    model_cache_dir: str = Field(default="", alias="MODEL_CACHE_DIR")
+    model_manifest_path: str = Field(default="models/manifest.json", alias="MODEL_MANIFEST_PATH")
+    vram_budget_gb: float = Field(default=0.0, ge=0.0, alias="VAANIFLOW_VRAM_BUDGET_GB")
+    espeak_ng_bin: str = Field(default="espeak-ng", alias="ESPEAK_NG_BIN")
+    local_tts_prefer_fast_cpu: bool = Field(default=True, alias="LOCAL_TTS_PREFER_FAST_CPU")
+
+    @field_validator("hardware_tier")
+    @classmethod
+    def validate_hardware_tier(cls, v: str) -> str:
+        normalized = v.strip().lower()
+        if normalized not in VALID_HARDWARE_TIERS:
+            raise ValueError(
+                f"Invalid hardware_tier '{v}'; must be one of {sorted(VALID_HARDWARE_TIERS)}"
+            )
+        return normalized
+
     model_config = {
         "env_file": ".env",
         "env_file_encoding": "utf-8",
         "extra": "ignore",
         "populate_by_name": True,
+        "protected_namespaces": ("settings_",),
     }
 
 
 # Singleton settings instance
 settings = Settings()
+
+
+def resolve_whisper_model_size(cfg: Settings, profile: "HardwareProfile") -> str:
+    """Resolve Whisper model size honoring explicit overrides before tier defaults."""
+    if "whisper_model_size" in cfg.model_fields_set:
+        return cfg.whisper_model_size
+    env_override = os.environ.get("WHISPER_MODEL_SIZE", "").strip()
+    if env_override:
+        return env_override
+    if cfg.whisper_model_size != "base":
+        return cfg.whisper_model_size
+    tier_val = getattr(profile, "whisper_model_size", "")
+    if isinstance(tier_val, str) and tier_val:
+        return tier_val
+    return "small" if str(getattr(profile, "tier", "")) == "tier1" else "large-v3-turbo"
+
+
+def apply_offline_env_guards(cfg: Settings | None = None) -> None:
+    """Set strict zero-egress environment variables only when offline_mode=True."""
+    active = cfg if cfg is not None else settings
+    if not active.offline_mode:
+        return
+    os.environ["HF_HUB_OFFLINE"] = "1"
+    os.environ["TRANSFORMERS_OFFLINE"] = "1"
+    os.environ["HF_DATASETS_OFFLINE"] = "1"
+    os.environ["TORCH_HOME"] = str(Path(active.models_dir) / "torch_cache")
 
 
 def build_redis_kwargs(url: str) -> dict[str, Any]:
@@ -152,7 +206,6 @@ def resolve_database_url(cfg: Settings | None = None) -> str:
     configured = active.database_url.strip()
     if configured:
         return configured
-    from pathlib import Path
 
     db_path = Path(active.data_dir).resolve() / "vaaniflow.db"
     db_path.parent.mkdir(parents=True, exist_ok=True)

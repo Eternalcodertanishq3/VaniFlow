@@ -16,8 +16,11 @@ from vaaniflow.cache.redis_cache import TranslationCache
 from vaaniflow.config import Settings, settings
 from vaaniflow.cost import CostTracker
 from vaaniflow.db.engine import DatabaseManager
+from vaaniflow.models_manager import ModelManager
 from vaaniflow.pipeline import PipelineDependencies, VaaniFlowPipeline
 from vaaniflow.repository.sql_job_repository import SQLJobRepository
+from vaaniflow.runtime.hardware_profile import HardwareProfile, HardwareProfiler
+from vaaniflow.runtime.vram_lease import StageModelLeaseManager
 from vaaniflow.storage.artifact_store import ArtifactStore
 from vaaniflow.utils.logging import redact_sensitive_text
 
@@ -35,6 +38,9 @@ class AppContainer:
     cache: TranslationCache
     cost_tracker: CostTracker
     pipeline: VaaniFlowPipeline
+    hardware_profile: HardwareProfile | None = None
+    model_manager: ModelManager | None = None
+    lease_manager: StageModelLeaseManager | None = None
 
     async def init(self) -> None:
         await self.db_manager.init_schema()
@@ -63,6 +69,19 @@ def build_app_container(app_settings: Settings | None = None) -> AppContainer:
     artifact_store = ArtifactStore(data_dir=cfg.data_dir, output_dir=cfg.output_dir)
     cache = TranslationCache()
     tracker = CostTracker.create_isolated()
+    hardware_profile = HardwareProfiler.detect(
+        override_tier=cfg.hardware_tier,
+        vram_budget_override_gb=cfg.vram_budget_gb,
+    )
+    model_manager = ModelManager(
+        manifest_path=cfg.model_manifest_path,
+        models_dir=cfg.models_dir,
+        offline_mode=bool(cfg.offline_mode),
+    )
+    lease_manager = StageModelLeaseManager(
+        max_vram_gb=hardware_profile.effective_vram_budget_gb,
+        gpu_backend=hardware_profile.gpu_backend,
+    )
     pipeline = VaaniFlowPipeline(
         deps=PipelineDependencies(
             app_settings=cfg,
@@ -70,6 +89,9 @@ def build_app_container(app_settings: Settings | None = None) -> AppContainer:
             job_repo=job_repo,
             cost_tracker=tracker,
             artifact_store=artifact_store,
+            hardware_profile=hardware_profile,
+            lease_manager=lease_manager,
+            model_manager=model_manager,
         )
     )
     return AppContainer(
@@ -80,6 +102,9 @@ def build_app_container(app_settings: Settings | None = None) -> AppContainer:
         cache=cache,
         cost_tracker=tracker,
         pipeline=pipeline,
+        hardware_profile=hardware_profile,
+        model_manager=model_manager,
+        lease_manager=lease_manager,
     )
 
 
@@ -135,3 +160,27 @@ def get_pipeline(request: Request) -> VaaniFlowPipeline:
 def get_cache(request: Request) -> TranslationCache:
     """Dependency: inject the translation cache."""
     return get_or_create_container(request.app).cache
+
+
+def get_hardware_profile(request: Request) -> HardwareProfile:
+    """Dependency: inject detected HardwareProfile."""
+    container = get_or_create_container(request.app)
+    if container.hardware_profile is None:
+        container.hardware_profile = container.pipeline.hardware_profile
+    return container.hardware_profile
+
+
+def get_model_manager(request: Request) -> ModelManager:
+    """Dependency: inject ModelManager."""
+    container = get_or_create_container(request.app)
+    if container.model_manager is None:
+        container.model_manager = container.pipeline.model_manager
+    return container.model_manager
+
+
+def get_lease_manager(request: Request) -> StageModelLeaseManager:
+    """Dependency: inject StageModelLeaseManager."""
+    container = get_or_create_container(request.app)
+    if container.lease_manager is None:
+        container.lease_manager = container.pipeline.lease_manager
+    return container.lease_manager

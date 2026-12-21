@@ -178,8 +178,7 @@ class AmbientAudioPreserver:
             )
 
         try:
-            loop = asyncio.get_event_loop()
-            return await loop.run_in_executor(None, self._separate_sync, audio_bytes)
+            return await asyncio.to_thread(self._separate_sync, audio_bytes)
         except Exception as e:
             log.warning("ambient_separation_failed", error=str(e))
             return SeparationResult(
@@ -256,10 +255,7 @@ class AmbientAudioPreserver:
             return dubbed_audio_bytes
 
         try:
-            loop = asyncio.get_event_loop()
-            return await loop.run_in_executor(
-                None, self._remix_sync, dubbed_audio_bytes, ambient_bytes
-            )
+            return await asyncio.to_thread(self._remix_sync, dubbed_audio_bytes, ambient_bytes)
         except Exception as e:
             log.warning("ambient_remix_failed", error=str(e))
             return dubbed_audio_bytes

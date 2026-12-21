@@ -48,6 +48,31 @@ PROVIDER_COSTS = {
         cost_per_translation_call=0.0,
         cost_per_tts_call=0.0,  # Free
     ),
+    "indic_conformer": ProviderCostRate(
+        name="indic_conformer",
+        cost_per_translation_call=0.0,
+        cost_per_tts_call=0.0,
+    ),
+    "indictrans2": ProviderCostRate(
+        name="indictrans2",
+        cost_per_translation_call=0.0,
+        cost_per_tts_call=0.0,
+    ),
+    "indic_parler": ProviderCostRate(
+        name="indic_parler",
+        cost_per_translation_call=0.0,
+        cost_per_tts_call=0.0,
+    ),
+    "kokoro": ProviderCostRate(
+        name="kokoro",
+        cost_per_translation_call=0.0,
+        cost_per_tts_call=0.0,
+    ),
+    "piper": ProviderCostRate(
+        name="piper",
+        cost_per_translation_call=0.0,
+        cost_per_tts_call=0.0,
+    ),
 }
 
 

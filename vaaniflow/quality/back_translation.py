@@ -72,18 +72,9 @@ class BackTranslationQualityScorer:
             threshold=embedding_threshold, enabled=embedding_enabled
         )
 
-    async def _ensure_nltk(self):
-        """Lazy-load NLTK data for BLEU scoring."""
-        if not self._nltk_ready:
-            try:
-                import nltk
-
-                loop = asyncio.get_event_loop()
-                await loop.run_in_executor(None, lambda: nltk.download("punkt", quiet=True))
-                await loop.run_in_executor(None, lambda: nltk.download("punkt_tab", quiet=True))
-                self._nltk_ready = True
-            except Exception:
-                pass
+    async def _ensure_nltk(self) -> None:
+        """Harmless local-only no-op retained for backward-compatible test patching."""
+        self._nltk_ready = True
 
     async def score(
         self,
@@ -163,8 +154,7 @@ class BackTranslationQualityScorer:
 
     async def _compute_bleu(self, reference: str, hypothesis: str) -> float:
         """Compute BLEU score between reference and hypothesis."""
-        loop = asyncio.get_event_loop()
-        return await loop.run_in_executor(None, self._bleu_sync, reference, hypothesis)
+        return await asyncio.to_thread(self._bleu_sync, reference, hypothesis)
 
     def _bleu_sync(self, reference: str, hypothesis: str) -> float:
         try:

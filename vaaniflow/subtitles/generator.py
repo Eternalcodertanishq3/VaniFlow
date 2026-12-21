@@ -103,6 +103,18 @@ class SubtitleGenerator:
         log.info("vtt_generated", path=str(vtt_path), segments=len(segments))
         return vtt_path
 
+    async def generate_srt_async(
+        self, segments: list[AudioSegment], job_id: str, use_translated: bool = True
+    ) -> Path | None:
+        """Asynchronously generate SRT subtitle file without blocking the event loop."""
+        return await asyncio.to_thread(self.generate_srt, segments, job_id, use_translated)
+
+    async def generate_vtt_async(
+        self, segments: list[AudioSegment], job_id: str, use_translated: bool = True
+    ) -> Path | None:
+        """Asynchronously generate WebVTT subtitle file without blocking the event loop."""
+        return await asyncio.to_thread(self.generate_vtt, segments, job_id, use_translated)
+
     async def burn_subtitles(
         self,
         video_path: Path,

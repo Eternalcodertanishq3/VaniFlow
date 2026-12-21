@@ -16,10 +16,16 @@ failure modes: BLEU catches lexical/numeric errors, embeddings catch
 meaning-preserving paraphrases that BLEU wrongly penalizes).
 """
 
+from __future__ import annotations
+
 import asyncio
 from dataclasses import dataclass
+from typing import Any
 
 import structlog
+
+from vaaniflow.config import settings
+from vaaniflow.models_manager import ModelManager
 
 log = structlog.get_logger(__name__)
 
@@ -35,20 +41,63 @@ class EmbeddingQualityScorer:
     """Scores translation quality using multilingual sentence embeddings."""
 
     MODEL_NAME = "paraphrase-multilingual-MiniLM-L12-v2"
+    MANIFEST_MODEL_ID = "paraphrase-multilingual-minilm-l12-v2"
 
-    def __init__(self, threshold: float = 0.75, enabled: bool = True):
+    def __init__(
+        self,
+        threshold: float = 0.75,
+        enabled: bool = True,
+        model_manager: ModelManager | None = None,
+        offline_mode: bool | None = None,
+    ):
         self.threshold = threshold
         self.enabled = enabled
-        self._model = None
+        self._model: Any = None
         self._model_load_failed = False
+        self._load_lock = asyncio.Lock()
+        self._model_manager = model_manager
+        self._offline_mode = offline_mode
 
-    def _get_model(self):
+    def _get_model(self) -> Any:
         if self._model is None and not self._model_load_failed:
+            is_offline = (
+                bool(settings.offline_mode)
+                if self._offline_mode is None
+                else bool(self._offline_mode)
+            )
             try:
                 from sentence_transformers import SentenceTransformer
 
-                self._model = SentenceTransformer(self.MODEL_NAME)
-                log.info("embedding_model_loaded", model=self.MODEL_NAME)
+                model_target = self.MODEL_NAME
+                manager = self._model_manager or ModelManager(
+                    manifest_path=settings.model_manifest_path,
+                    models_dir=settings.models_dir,
+                    offline_mode=is_offline,
+                )
+                try:
+                    resolved = manager.resolve_verified_path(
+                        self.MANIFEST_MODEL_ID, offline_mode=is_offline
+                    )
+                    if resolved.exists():
+                        model_target = str(resolved)
+                except Exception as resolve_err:
+                    log.debug(
+                        "embedding_manifest_resolve_skipped",
+                        model=self.MANIFEST_MODEL_ID,
+                        offline_mode=is_offline,
+                        reason=str(resolve_err),
+                    )
+
+                self._model = SentenceTransformer(
+                    model_target,
+                    local_files_only=is_offline,
+                )
+                log.info(
+                    "embedding_model_loaded",
+                    model=self.MODEL_NAME,
+                    source=model_target,
+                    offline_mode=is_offline,
+                )
             except Exception as e:
                 log.warning(
                     "embedding_model_load_failed",
@@ -58,11 +107,19 @@ class EmbeddingQualityScorer:
                 self._model_load_failed = True
         return self._model
 
+    async def _ensure_model(self) -> Any:
+        if self._model is not None or self._model_load_failed:
+            return self._model
+        async with self._load_lock:
+            if self._model is None and not self._model_load_failed:
+                return await asyncio.to_thread(self._get_model)
+            return self._model
+
     async def score(self, original_text: str, back_translated_text: str) -> EmbeddingScore:
         if not self.enabled:
             return EmbeddingScore(cosine_similarity=0.0, passed=False, model_used="disabled")
 
-        model = self._get_model()
+        model = await self._ensure_model()
         if model is None:
             return EmbeddingScore(cosine_similarity=0.0, passed=False, model_used="unavailable")
 
@@ -70,9 +127,8 @@ class EmbeddingQualityScorer:
             return EmbeddingScore(cosine_similarity=0.0, passed=False, model_used=self.MODEL_NAME)
 
         try:
-            loop = asyncio.get_event_loop()
-            similarity = await loop.run_in_executor(
-                None, self._compute_similarity_sync, model, original_text, back_translated_text
+            similarity = await asyncio.to_thread(
+                self._compute_similarity_sync, model, original_text, back_translated_text
             )
             passed = similarity >= self.threshold
             log.debug(
@@ -88,7 +144,7 @@ class EmbeddingQualityScorer:
             log.warning("embedding_scoring_failed", error=str(e))
             return EmbeddingScore(cosine_similarity=0.0, passed=False, model_used="error_fallback")
 
-    def _compute_similarity_sync(self, model, text_a: str, text_b: str) -> float:
+    def _compute_similarity_sync(self, model: Any, text_a: str, text_b: str) -> float:
         import numpy as np
 
         embeddings = model.encode([text_a, text_b], convert_to_numpy=True)

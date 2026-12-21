@@ -73,9 +73,9 @@ async def create_dubbing_job(
     file: UploadFile = File(...),
     target_language: SupportedLanguage = Form(...),
     source_language: SupportedLanguage = Form(default=SupportedLanguage.AUTO),
-    tts_provider: TTSProvider = Form(default=TTSProvider.SARVAM),
+    tts_provider: TTSProvider | None = Form(default=None),
     translation_provider: TranslationProvider | None = Form(default=None),
-    transcription_provider: TranscriptionProvider = Form(default=TranscriptionProvider.WHISPER),
+    transcription_provider: TranscriptionProvider | None = Form(default=None),
     voice_id: VoiceIdForm = None,
     speaker_gender: Literal["Male", "Female"] = Form(default="Male"),
     translation_mode: Literal["formal", "informal"] = Form(default="formal"),
@@ -130,6 +130,23 @@ async def create_dubbing_job(
             detail="gTTS consumer endpoint is blocked by STRICT_PRIVACY_MODE",
         )
 
+    if app_settings.offline_mode:
+        if tts_provider in {TTSProvider.SARVAM, TTSProvider.ELEVENLABS, TTSProvider.GTTS}:
+            raise HTTPException(
+                status_code=400,
+                detail=f"Cloud/consumer TTS provider '{tts_provider.value}' is blocked while OFFLINE_MODE=true",
+            )
+        if translation_provider in {TranslationProvider.SARVAM, TranslationProvider.GOOGLE}:
+            raise HTTPException(
+                status_code=400,
+                detail=f"Cloud translation provider '{translation_provider.value}' is blocked while OFFLINE_MODE=true",
+            )
+        if transcription_provider == TranscriptionProvider.ASSEMBLY:
+            raise HTTPException(
+                status_code=400,
+                detail="Cloud transcription provider 'assemblyai' is blocked while OFFLINE_MODE=true",
+            )
+
     # Validate uploaded file (size, format, content-type, magic bytes)
     content = await validate_upload(file)
     declared_ext = Path(file.filename).suffix.lower() if file.filename else None
@@ -137,9 +154,26 @@ async def create_dubbing_job(
     if suffix is None:
         raise HTTPException(status_code=400, detail="Invalid or spoofed media file signature")
 
+    chosen_tts_provider = (
+        tts_provider
+        if tts_provider is not None
+        else (TTSProvider.INDIC_PARLER if app_settings.offline_mode else TTSProvider.SARVAM)
+    )
+    chosen_transcription_provider = (
+        transcription_provider
+        if transcription_provider is not None
+        else (
+            TranscriptionProvider.INDIC_CONFORMER
+            if source_language == SupportedLanguage.ODIA
+            else TranscriptionProvider.WHISPER
+        )
+    )
+
     chosen_translation_provider = translation_provider
     if chosen_translation_provider is None:
-        if tts_provider == TTSProvider.SARVAM or not app_settings.google_translate_api_key:
+        if app_settings.offline_mode:
+            chosen_translation_provider = TranslationProvider.INDICTRANS2
+        elif chosen_tts_provider == TTSProvider.SARVAM or not app_settings.google_translate_api_key:
             chosen_translation_provider = TranslationProvider.SARVAM
         else:
             chosen_translation_provider = TranslationProvider.GOOGLE
@@ -148,9 +182,9 @@ async def create_dubbing_job(
         config = DubbingJobConfig(
             source_language=source_language,
             target_language=target_language,
-            tts_provider=tts_provider,
+            tts_provider=chosen_tts_provider,
             translation_provider=chosen_translation_provider,
-            transcription_provider=transcription_provider,
+            transcription_provider=chosen_transcription_provider,
             voice_id=voice_id,
             speaker_gender=speaker_gender,
             translation_mode=translation_mode,

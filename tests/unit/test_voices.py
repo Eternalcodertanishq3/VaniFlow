@@ -27,6 +27,23 @@ def test_list_all_voices(api_client):
     assert "sarvam" in data["voices"]
     assert "elevenlabs" in data["voices"]
     assert "gtts" in data["voices"]
+    assert "indic_parler" in data["voices"]
+    assert "kokoro" in data["voices"]
+    assert "piper" in data["voices"]
+
+
+def test_local_offline_voices_commercial_safe(api_client):
+    """Local offline voice entries exist and contain zero NC/non-commercial licenses."""
+    for provider in ("indic_parler", "kokoro", "piper"):
+        resp = api_client.get(f"/voices/?provider={provider}")
+        assert resp.status_code == 200
+        data = resp.json()
+        assert data["provider"] == provider
+        assert data["count"] > 0
+        for voice in data["voices"]:
+            lic = voice.get("license", "")
+            assert "nc" not in lic.lower(), f"NC license found in {provider} voice {voice}"
+            assert "pratham" not in voice["id"] and "priyamvada" not in voice["id"]
 
 
 def test_filter_voices_by_provider(api_client):

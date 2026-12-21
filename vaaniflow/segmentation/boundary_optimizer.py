@@ -9,17 +9,23 @@ These should be one segment for translation quality.
 Splitting them causes unnatural TTS and awkward dubbing.
 
 Solution:
-  1. Run spaCy sentence tokenizer on all transcription text
+  1. Run spaCy sentence tokenizer (or regex/Indic danda fallback when unavailable)
+     on all transcription text without ever making runtime network downloads
   2. Detect which Whisper segments break natural sentence boundaries
   3. Merge adjacent segments that form complete sentences
   4. Preserve original timing (merged segment spans both time ranges)
 """
 
+from __future__ import annotations
+
 import asyncio
+import re
+from dataclasses import dataclass
 from typing import Any
 
 import structlog
 
+from vaaniflow.config import settings
 from vaaniflow.models import AudioSegment, TranscriptionResult
 
 log = structlog.get_logger(__name__)
@@ -27,39 +33,101 @@ log = structlog.get_logger(__name__)
 MAX_MERGE_GAP_MS = 800  # Only merge segments within 800ms of each other
 MAX_MERGED_WORDS = 50  # Don't create segments longer than 50 words
 
+# Matches sentence-ending punctuation across Latin and Indic scripts (।, ॥, ., ?, !)
+_SENTENCE_END_RE = re.compile(r"[.!?।॥]+(?:[\"'”’\)\]]+)?(?=\s|$)")
+
+
+@dataclass(frozen=True)
+class _RegexSpan:
+    text: str
+    start_char: int
+    end_char: int
+
+
+@dataclass(frozen=True)
+class _RegexDoc:
+    sents: list[_RegexSpan]
+
+
+class _RegexSentenceSplitter:
+    """Offline regex + Indic danda (।, ॥) sentence splitter compatible with spaCy's doc.sents."""
+
+    def __call__(self, text: str) -> _RegexDoc:
+        spans: list[_RegexSpan] = []
+        start = 0
+        for match in _SENTENCE_END_RE.finditer(text):
+            end = match.end()
+            while start < end and text[start].isspace():
+                start += 1
+            if end > start:
+                spans.append(_RegexSpan(text=text[start:end], start_char=start, end_char=end))
+            start = end
+
+        tail_start = start
+        while tail_start < len(text) and text[tail_start].isspace():
+            tail_start += 1
+        if tail_start < len(text):
+            spans.append(
+                _RegexSpan(
+                    text=text[tail_start:],
+                    start_char=tail_start,
+                    end_char=len(text),
+                )
+            )
+        return _RegexDoc(sents=spans)
+
 
 class SmartSegmentBoundaryOptimizer:
     """
     Merges incomplete Whisper segments into complete sentences
-    using spaCy's sentence boundary detection.
+    using spaCy's sentence boundary detection or regex/Indic danda fallback.
     """
 
-    def __init__(self, enabled: bool = True, language: str = "en"):
+    def __init__(
+        self,
+        enabled: bool = True,
+        language: str = "en",
+        offline_mode: bool | None = None,
+    ):
         self.enabled = enabled
         self.language = language
+        self._offline_mode = offline_mode
         self._nlp: Any = None
+        self._nlp_lock = asyncio.Lock()
+        self._regex_splitter = _RegexSentenceSplitter()
 
-    def _get_nlp(self):
-        """Lazy-load spaCy model."""
+    def _get_nlp(self) -> Any:
+        """Lazy-load local spaCy model without network downloads, else regex/Indic danda fallback."""
         if self._nlp is None:
+            is_offline = (
+                bool(settings.offline_mode)
+                if self._offline_mode is None
+                else bool(self._offline_mode)
+            )
+            if self.language != "en":
+                self._nlp = self._regex_splitter
+                return self._nlp
             try:
                 import spacy
 
-                try:
-                    self._nlp = spacy.load("en_core_web_sm")
-                except OSError:
-                    import subprocess
-
-                    subprocess.run(
-                        ["python", "-m", "spacy", "download", "en_core_web_sm"], capture_output=True
-                    )
-                    self._nlp = spacy.load("en_core_web_sm")
-            except ImportError:
-                log.warning(
-                    "spacy_not_installed", message="pip install spacy for boundary optimization"
+                self._nlp = spacy.load("en_core_web_sm")
+            except (ImportError, OSError) as err:
+                log.info(
+                    "spacy_model_unavailable_using_regex_fallback",
+                    language=self.language,
+                    offline_mode=is_offline,
+                    reason=str(err),
                 )
-                return None
+                self._nlp = self._regex_splitter
         return self._nlp
+
+    async def _ensure_nlp(self) -> Any:
+        if self._nlp is not None:
+            return self._nlp
+        async with self._nlp_lock:
+            if self._nlp is None:
+                return await asyncio.to_thread(self._get_nlp)
+            return self._nlp
 
     async def optimize(self, transcription: TranscriptionResult) -> TranscriptionResult:
         """
@@ -69,14 +137,13 @@ class SmartSegmentBoundaryOptimizer:
         if not self.enabled or len(transcription.segments) <= 1:
             return transcription
 
-        nlp = self._get_nlp()
+        nlp = await self._ensure_nlp()
         if nlp is None:
             return transcription
 
         try:
-            loop = asyncio.get_event_loop()
-            optimized_segments = await loop.run_in_executor(
-                None, self._optimize_sync, transcription.segments, nlp
+            optimized_segments = await asyncio.to_thread(
+                self._optimize_sync, transcription.segments, nlp
             )
 
             log.info(
@@ -96,7 +163,7 @@ class SmartSegmentBoundaryOptimizer:
             log.warning("boundary_optimization_failed", error=str(e))
             return transcription
 
-    def _optimize_sync(self, segments: list[AudioSegment], nlp) -> list[AudioSegment]:
+    def _optimize_sync(self, segments: list[AudioSegment], nlp: Any) -> list[AudioSegment]:
         """Synchronous boundary optimization."""
         if not segments:
             return segments
@@ -104,10 +171,14 @@ class SmartSegmentBoundaryOptimizer:
         full_text = " ".join(seg.original_text.strip() for seg in segments)
         doc = nlp(full_text)
         sentence_boundaries = {sent.end_char for sent in doc.sents}
+        if "।" in full_text or "॥" in full_text:
+            sentence_boundaries |= {
+                sent.end_char for sent in self._regex_splitter(full_text).sents
+            }
 
         merged: list[AudioSegment] = []
         buffer_segments = [segments[0]]
-        char_pos = len(segments[0].original_text)
+        char_pos = len(segments[0].original_text.strip())
 
         for seg in segments[1:]:
             prev = buffer_segments[-1]
@@ -125,7 +196,7 @@ class SmartSegmentBoundaryOptimizer:
             else:
                 buffer_segments.append(seg)
 
-            char_pos += 1 + len(seg.original_text)  # +1 for space
+            char_pos += 1 + len(seg.original_text.strip())  # +1 for space
 
         if buffer_segments:
             merged.append(self._merge_segments(buffer_segments, len(merged)))

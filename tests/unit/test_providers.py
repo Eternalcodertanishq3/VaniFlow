@@ -311,10 +311,11 @@ class TestSarvamTranslationProvider:
 class TestWhisperProvider:
     """Tests for the Whisper transcription provider."""
 
-    def test_supports_all_languages(self):
+    def test_supports_supported_languages_and_excludes_odia(self):
         provider = WhisperProvider()
-        for lang in ["en", "hi", "bn", "te", "mr", "ta", "gu", "kn", "ml", "pa", "or"]:
+        for lang in ["en", "hi", "bn", "te", "mr", "ta", "gu", "kn", "ml", "pa"]:
             assert provider.supports_language(lang), f"Whisper should support {lang}"
+        assert provider.supports_language("or") is False
 
     def test_provider_name(self):
         provider = WhisperProvider()

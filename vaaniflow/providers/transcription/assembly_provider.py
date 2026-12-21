@@ -99,11 +99,11 @@ class AssemblyAIProvider(BaseTranscriptionProvider):
 
     async def _upload_file(self, session: aiohttp.ClientSession, audio_path: Path) -> str:
         """Upload audio file to AssemblyAI and return the upload URL."""
-        with open(audio_path, "rb") as f:
-            async with session.post(ASSEMBLYAI_UPLOAD_URL, data=f) as resp:
-                self._handle_http_error(resp.status)
-                data = await resp.json()
-                return data["upload_url"]
+        audio_bytes = await asyncio.to_thread(audio_path.read_bytes)
+        async with session.post(ASSEMBLYAI_UPLOAD_URL, data=audio_bytes) as resp:
+            self._handle_http_error(resp.status)
+            data = await resp.json()
+            return data["upload_url"]
 
     async def _poll_transcription(
         self,

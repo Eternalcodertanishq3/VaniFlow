@@ -1,0 +1,186 @@
+{
+  "seed": 20261219,
+  "sample_rate": 16000,
+  "clips": [
+    {
+      "file": "neutral_en_01.wav",
+      "label": "neutral",
+      "language": "en"
+    },
+    {
+      "file": "neutral_en_02.wav",
+      "label": "neutral",
+      "language": "en"
+    },
+    {
+      "file": "neutral_en_03.wav",
+      "label": "neutral",
+      "language": "en"
+    },
+    {
+      "file": "neutral_hi_01.wav",
+      "label": "neutral",
+      "language": "hi"
+    },
+    {
+      "file": "neutral_hi_02.wav",
+      "label": "neutral",
+      "language": "hi"
+    },
+    {
+      "file": "neutral_hi_03.wav",
+      "label": "neutral",
+      "language": "hi"
+    },
+    {
+      "file": "happy_en_01.wav",
+      "label": "happy",
+      "language": "en"
+    },
+    {
+      "file": "happy_en_02.wav",
+      "label": "happy",
+      "language": "en"
+    },
+    {
+      "file": "happy_en_03.wav",
+      "label": "happy",
+      "language": "en"
+    },
+    {
+      "file": "happy_hi_01.wav",
+      "label": "happy",
+      "language": "hi"
+    },
+    {
+      "file": "happy_hi_02.wav",
+      "label": "happy",
+      "language": "hi"
+    },
+    {
+      "file": "happy_hi_03.wav",
+      "label": "happy",
+      "language": "hi"
+    },
+    {
+      "file": "sad_en_01.wav",
+      "label": "sad",
+      "language": "en"
+    },
+    {
+      "file": "sad_en_02.wav",
+      "label": "sad",
+      "language": "en"
+    },
+    {
+      "file": "sad_en_03.wav",
+      "label": "sad",
+      "language": "en"
+    },
+    {
+      "file": "sad_hi_01.wav",
+      "label": "sad",
+      "language": "hi"
+    },
+    {
+      "file": "sad_hi_02.wav",
+      "label": "sad",
+      "language": "hi"
+    },
+    {
+      "file": "sad_hi_03.wav",
+      "label": "sad",
+      "language": "hi"
+    },
+    {
+      "file": "angry_en_01.wav",
+      "label": "angry",
+      "language": "en"
+    },
+    {
+      "file": "angry_en_02.wav",
+      "label": "angry",
+      "language": "en"
+    },
+    {
+      "file": "angry_en_03.wav",
+      "label": "angry",
+      "language": "en"
+    },
+    {
+      "file": "angry_hi_01.wav",
+      "label": "angry",
+      "language": "hi"
+    },
+    {
+      "file": "angry_hi_02.wav",
+      "label": "angry",
+      "language": "hi"
+    },
+    {
+      "file": "angry_hi_03.wav",
+      "label": "angry",
+      "language": "hi"
+    },
+    {
+      "file": "excited_en_01.wav",
+      "label": "excited",
+      "language": "en"
+    },
+    {
+      "file": "excited_en_02.wav",
+      "label": "excited",
+      "language": "en"
+    },
+    {
+      "file": "excited_en_03.wav",
+      "label": "excited",
+      "language": "en"
+    },
+    {
+      "file": "excited_hi_01.wav",
+      "label": "excited",
+      "language": "hi"
+    },
+    {
+      "file": "excited_hi_02.wav",
+      "label": "excited",
+      "language": "hi"
+    },
+    {
+      "file": "excited_hi_03.wav",
+      "label": "excited",
+      "language": "hi"
+    },
+    {
+      "file": "fearful_en_01.wav",
+      "label": "fearful",
+      "language": "en"
+    },
+    {
+      "file": "fearful_en_02.wav",
+      "label": "fearful",
+      "language": "en"
+    },
+    {
+      "file": "fearful_en_03.wav",
+      "label": "fearful",
+      "language": "en"
+    },
+    {
+      "file": "fearful_hi_01.wav",
+      "label": "fearful",
+      "language": "hi"
+    },
+    {
+      "file": "fearful_hi_02.wav",
+      "label": "fearful",
+      "language": "hi"
+    },
+    {
+      "file": "fearful_hi_03.wav",
+      "label": "fearful",
+      "language": "hi"
+    }
+  ]
+}

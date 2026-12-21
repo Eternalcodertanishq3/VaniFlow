@@ -42,10 +42,12 @@ pytest-mock>=3.14.0
 # Phase 2: Metrics
 prometheus-client>=0.20.0
 
-# Phase 2: Emotion detection
-librosa>=0.10.0
+# Phase 2: Emotion detection & audio separation
+soundfile>=0.12.0
 numpy>=1.26.0
 scipy>=1.12.0
+demucs>=4.0.0
+torchaudio>=2.0.0
 
 # Phase 2: Back-translation quality
 nltk>=3.8.0
@@ -53,3 +55,11 @@ sentence-transformers>=2.7.0
 
 # Phase 2: Boundary optimization
 spacy>=3.7.0
+
+# Phase 4: Offline-First Local AI Core
+ctranslate2>=4.0.0
+onnxruntime>=1.17.0
+sentencepiece>=0.2.0
+zstandard>=0.22.0
+huggingface-hub>=0.25.0
+safetensors>=0.4.0
