@@ -275,6 +275,9 @@ class SarvamTranslationProvider(BaseTranslationProvider):
             return texts
         max_conc = max(1, int(settings.sarvam_max_translation_concurrency))
         sem = asyncio.Semaphore(max_conc)
+        forwarded_kwargs = {
+            k: v for k, v in kwargs.items() if k not in ("context_prev", "context_next")
+        }
 
         async def _bounded_one(idx: int, txt: str) -> str:
             prev_txt = texts[idx - 1] if idx > 0 else None
@@ -289,7 +292,7 @@ class SarvamTranslationProvider(BaseTranslationProvider):
                     glossary=glossary,
                     context_prev=prev_txt,
                     context_next=next_txt,
-                    **kwargs,
+                    **forwarded_kwargs,
                 )
 
         return await asyncio.gather(*(_bounded_one(i, t) for i, t in enumerate(texts)))

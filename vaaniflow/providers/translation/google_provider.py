@@ -92,6 +92,9 @@ class GoogleTranslationProvider(BaseTranslationProvider):
         if source == target:
             return text
 
+        active_glossary = glossary if glossary is not None else kwargs.get("glossary")
+        locked_text, replacements = lock_glossary_terms(text, active_glossary)
+
         if not self.api_key:
             if settings.strict_privacy_mode or not settings.allow_unauthenticated_consumer_fallback:
                 raise AuthenticationError(
@@ -99,10 +102,9 @@ class GoogleTranslationProvider(BaseTranslationProvider):
                     "Google Translate API key missing and consumer gtx fallback disabled by STRICT_PRIVACY_MODE",
                 )
             log.info("google_translate_using_free_endpoint", text_length=len(text))
-            return await self._translate_free_gtx(text, source, target)
+            raw_gtx = await self._translate_free_gtx(locked_text, source, target)
+            return restore_glossary_terms(raw_gtx, replacements)
 
-        active_glossary = glossary if glossary is not None else kwargs.get("glossary")
-        locked_text, replacements = lock_glossary_terms(text, active_glossary)
         payload: dict[str, Any] = {
             "q": locked_text,
             "source": source,
@@ -178,6 +180,10 @@ class GoogleTranslationProvider(BaseTranslationProvider):
         if source == target:
             return texts
 
+        active_glossary = glossary if glossary is not None else kwargs.get("glossary")
+        locked_pairs = [lock_glossary_terms(t, active_glossary) for t in texts]
+        locked_texts = [p[0] for p in locked_pairs]
+
         if not self.api_key:
             if settings.strict_privacy_mode or not settings.allow_unauthenticated_consumer_fallback:
                 raise AuthenticationError(
@@ -185,12 +191,13 @@ class GoogleTranslationProvider(BaseTranslationProvider):
                     "Google Translate API key missing and consumer gtx fallback disabled by STRICT_PRIVACY_MODE",
                 )
             log.info("google_translate_batch_using_free_endpoint", count=len(texts))
-            tasks = [self._translate_free_gtx(text, source, target) for text in texts]
-            return await asyncio.gather(*tasks)
+            tasks = [self._translate_free_gtx(lt, source, target) for lt in locked_texts]
+            gtx_results = await asyncio.gather(*tasks)
+            return [
+                restore_glossary_terms(res, pair[1])
+                for res, pair in zip(gtx_results, locked_pairs)
+            ]
 
-        active_glossary = glossary if glossary is not None else kwargs.get("glossary")
-        locked_pairs = [lock_glossary_terms(t, active_glossary) for t in texts]
-        locked_texts = [p[0] for p in locked_pairs]
         headers = {"X-Goog-Api-Key": self.api_key}
         results: list[str] = []
 
@@ -219,6 +226,10 @@ class GoogleTranslationProvider(BaseTranslationProvider):
                     translations = data.get("data", {}).get("translations", [])
                     results.extend(t["translatedText"] for t in translations)
 
+            if len(results) != len(locked_pairs):
+                raise TranslationError(
+                    f"Google Translate batch returned {len(results)} items for {len(locked_pairs)} inputs"
+                )
             return [
                 restore_glossary_terms(res, pair[1])
                 for res, pair in zip(results, locked_pairs)

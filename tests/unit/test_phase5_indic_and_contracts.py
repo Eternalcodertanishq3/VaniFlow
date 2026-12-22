@@ -1138,3 +1138,344 @@ def test_glossary_fuzzy_restore_does_not_collide_multi_digit_indices():
         == "Use ALPHA and OMEGA"
     )
 
+
+@pytest.mark.asyncio
+async def test_speaker_patch_clears_clone_reference_artifact_id_and_preserves_when_omitted(
+    tmp_path: Path,
+):
+    """PATCH must preserve clone_reference_artifact_id when omitted and clear it on null/empty."""
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+
+    from api.dependencies import get_current_principal, get_job_repo
+    from api.middleware.auth_middleware import AuthPrincipal
+    from api.routes.jobs import router as jobs_router
+    from vaaniflow.db.engine import DatabaseManager
+    from vaaniflow.models import DubbingJob, DubbingJobConfig, JobStatus, SpeakerProfile
+    from vaaniflow.repository.sql_job_repository import SQLJobRepository
+
+    db = DatabaseManager(f"sqlite+aiosqlite:///{tmp_path / 'clear_ref.db'}")
+    await db.ensure_initialized()
+    repo = SQLJobRepository(db)
+
+    job = DubbingJob(
+        status=JobStatus.QUEUED,
+        owner_id="user_a",
+        tenant_id="t1",
+        config=DubbingJobConfig(source_language="en", target_language="hi"),
+    )
+    await repo.save(job)
+    ref_file = tmp_path / "ref.wav"
+    ref_file.write_bytes(b"RIFF" + b"\x00" * 36)
+    art_id = await repo.register_artifact(job.job_id, "speaker_reference", str(ref_file))
+    await repo.save_speakers(
+        job.job_id,
+        [
+            SpeakerProfile(
+                speaker_id="SPEAKER_00",
+                display_name="Host",
+                target_voice_id="shubh",
+                clone_reference_artifact_id=art_id,
+            )
+        ],
+    )
+
+    test_app = FastAPI()
+    test_app.include_router(jobs_router, prefix="/jobs")
+    test_app.dependency_overrides[get_job_repo] = lambda: repo
+    test_app.dependency_overrides[get_current_principal] = lambda: AuthPrincipal(
+        user_id="user_a", tenant_id="t1", auth_method="test"
+    )
+    client = TestClient(test_app)
+
+    # Omitting clone_reference_artifact_id must preserve it
+    r1 = client.patch(f"/jobs/{job.job_id}/speakers/SPEAKER_00", json={"display_name": "Anchor"})
+    assert r1.status_code == 200
+    assert r1.json()["clone_reference_artifact_id"] == art_id
+    assert r1.json()["display_name"] == "Anchor"
+
+    # Explicit null must clear clone_reference_artifact_id
+    r2 = client.patch(
+        f"/jobs/{job.job_id}/speakers/SPEAKER_00",
+        json={"clone_reference_artifact_id": None},
+    )
+    assert r2.status_code == 200
+    assert r2.json()["clone_reference_artifact_id"] is None
+
+    # Re-set, then clear with empty string
+    r3 = client.patch(
+        f"/jobs/{job.job_id}/speakers/SPEAKER_00",
+        json={"clone_reference_artifact_id": art_id},
+    )
+    assert r3.status_code == 200
+    assert r3.json()["clone_reference_artifact_id"] == art_id
+
+    r4 = client.patch(
+        f"/jobs/{job.job_id}/speakers/SPEAKER_00",
+        json={"clone_reference_artifact_id": "   "},
+    )
+    assert r4.status_code == 200
+    assert r4.json()["clone_reference_artifact_id"] is None
+
+    await db.close()
+
+
+@pytest.mark.asyncio
+async def test_google_translate_batch_length_mismatch_and_gtx_glossary(monkeypatch):
+    """Google batch rejects mismatched response counts and gtx fallback preserves glossary."""
+    from unittest.mock import AsyncMock, MagicMock
+
+    from vaaniflow.config import settings
+    from vaaniflow.exceptions import TranslationError
+    from vaaniflow.providers.translation.google_provider import GoogleTranslationProvider
+
+    provider = GoogleTranslationProvider()
+    provider.api_key = "fake-key"
+
+    mock_resp = MagicMock()
+    mock_resp.status = 200
+    mock_resp.raise_for_status = MagicMock()
+    mock_resp.json = AsyncMock(
+        return_value={"data": {"translations": [{"translatedText": "Only one"}]}}
+    )
+    mock_cm = MagicMock()
+    mock_cm.__aenter__ = AsyncMock(return_value=mock_resp)
+    mock_cm.__aexit__ = AsyncMock(return_value=None)
+    mock_session = MagicMock()
+    mock_session.post = MagicMock(return_value=mock_cm)
+    provider._get_session = AsyncMock(return_value=mock_session)  # type: ignore[method-assign]
+
+    with pytest.raises(TranslationError, match="returned 1 items for 2 inputs"):
+        await provider.translate_batch(
+            ["Use Alpha", "Use Beta"],
+            "en",
+            "hi",
+            glossary={"Alpha": "अल्फा", "Beta": "बीटा"},
+        )
+
+    # Free-gtx fallback (when explicitly opted in) locks and restores glossary terms
+    provider.api_key = ""
+    monkeypatch.setattr(settings, "strict_privacy_mode", False)
+    monkeypatch.setattr(settings, "allow_unauthenticated_consumer_fallback", True)
+    seen_gtx_inputs: list[str] = []
+
+    async def _fake_gtx(text: str, source: str, target: str) -> str:
+        seen_gtx_inputs.append(text)
+        return f"अनुवाद {text}"
+
+    provider._translate_free_gtx = _fake_gtx  # type: ignore[method-assign]
+    single = await provider.translate("Use VaaniFlow", "en", "hi", glossary={"VaaniFlow": "वाणीफ्लो"})
+    batch = await provider.translate_batch(
+        ["Open VaaniFlow"], "en", "hi", glossary={"VaaniFlow": "वाणीफ्लो"}
+    )
+    assert all("VFGLOSS_0" in inp for inp in seen_gtx_inputs)
+    assert "वाणीफ्लो" in single and "VFGLOSS" not in single
+    assert "वाणीफ्लो" in batch[0] and "VFGLOSS" not in batch[0]
+
+
+@pytest.mark.asyncio
+async def test_sarvam_translate_batch_accepts_context_kwargs():
+    """Passing context_prev/context_next to Sarvam translate_batch must not raise TypeError."""
+    from unittest.mock import AsyncMock
+
+    from vaaniflow.providers.translation.sarvam_provider import SarvamTranslationProvider
+
+    provider = SarvamTranslationProvider()
+    provider.translate = AsyncMock(side_effect=["नमस्ते", "दुनिया"])  # type: ignore[method-assign]
+
+    res = await provider.translate_batch(
+        ["Hello", "World"],
+        "en",
+        "hi",
+        context_prev="ignored",
+        context_next="ignored",
+    )
+    assert res == ["नमस्ते", "दुनिया"]
+
+
+@pytest.mark.asyncio
+async def test_pipeline_respects_explicitly_cleared_speaker_voice_override(tmp_path: Path):
+    """When DB SpeakerProfile override clears target_voice_id to None, config.speaker_voice_map is not resurrected."""
+    from unittest.mock import AsyncMock, MagicMock
+
+    from vaaniflow.config import Settings
+    from vaaniflow.db.engine import DatabaseManager
+    from vaaniflow.diarization.diarizer import DiarizationResult, DiarizationTurn
+    from vaaniflow.models import (
+        AudioSegment,
+        DubbingJob,
+        DubbingJobConfig,
+        JobStatus,
+        SpeakerProfile,
+        SupportedLanguage,
+        TranscriptionProvider,
+        TranscriptionResult,
+        TranslationProvider,
+        TTSProvider,
+    )
+    from vaaniflow.pipeline import PipelineDependencies, VaaniFlowPipeline
+    from vaaniflow.providers.tts.base import TTSSynthesisResponse
+    from vaaniflow.qc.pipeline import PipelineQCResult, QCStatus
+    from vaaniflow.repository.sql_job_repository import SQLJobRepository
+
+    input_wav = tmp_path / "input.wav"
+    input_wav.write_bytes(b"RIFF" + b"\x00" * 40)
+
+    db = DatabaseManager(f"sqlite+aiosqlite:///{tmp_path / 'cleared_voice.db'}")
+    await db.ensure_initialized()
+    repo = SQLJobRepository(db)
+
+    job = DubbingJob(
+        status=JobStatus.QUEUED,
+        owner_id="user_a",
+        tenant_id="t1",
+        config=DubbingJobConfig(
+            source_language=SupportedLanguage.ENGLISH,
+            target_language=SupportedLanguage.HINDI,
+            tts_provider=TTSProvider.SARVAM,
+            translation_provider=TranslationProvider.SARVAM,
+            transcription_provider=TranscriptionProvider.WHISPER,
+            voice_id="aditya",
+            speaker_voice_map={"SPEAKER_00": "shubh"},
+        ),
+    )
+    await repo.save(job)
+    # Persist explicit clear: target_voice_id=None
+    await repo.save_speakers(
+        job.job_id,
+        [SpeakerProfile(speaker_id="SPEAKER_00", display_name="Host", target_voice_id=None)],
+    )
+
+    fake_extractor = MagicMock()
+    fake_extractor.extract = AsyncMock(return_value=input_wav)
+    fake_extractor.get_duration_ms = AsyncMock(return_value=1500.0)
+    fake_cache = MagicMock()
+    fake_cache.build_key = MagicMock(side_effect=lambda *a, **kw: f"k:{a[2]}")
+    fake_cache.get = AsyncMock(return_value=None)
+    fake_cache.set = AsyncMock(return_value=True)
+    fake_cache.close = AsyncMock()
+    fake_ambient = MagicMock()
+    fake_ambient.enabled = False
+    fake_ambient._demucs_available = False
+    fake_ambient.separate = AsyncMock(
+        return_value=MagicMock(ambient_bytes=b"", has_significant_ambient=False, ambient_level_db=-96.0)
+    )
+    fake_asr = MagicMock()
+    fake_asr.provider_name = "whisper"
+    fake_asr.transcribe = AsyncMock(
+        return_value=TranscriptionResult(
+            segments=[
+                AudioSegment(
+                    index=0, start_ms=0.0, end_ms=1500.0, duration_ms=1500.0, original_text="Hello"
+                )
+            ],
+            source_language="en",
+            total_duration_ms=1500.0,
+            provider_used=TranscriptionProvider.WHISPER,
+        )
+    )
+    fake_diarizer = MagicMock()
+    fake_diarizer.diarize = AsyncMock(
+        return_value=DiarizationResult(
+            turns=[DiarizationTurn(start_ms=0.0, end_ms=1500.0, speaker_id="SPEAKER_00")],
+            speakers=[SpeakerProfile(speaker_id="SPEAKER_00", detected_gender="Male")],
+            backend_used="mock",
+        )
+    )
+    from vaaniflow.emotion.detector import EmotionLabel, EmotionResult
+
+    fake_mt = MagicMock()
+    fake_mt.provider_name = "sarvam"
+    fake_mt.translate_batch = AsyncMock(return_value=["नमस्ते"])
+    fake_mt.translate = AsyncMock(return_value="Hello")
+    fake_mt.close = AsyncMock()
+    fake_emotion = MagicMock()
+    fake_emotion.enabled = False
+    fake_emotion.detect = AsyncMock(
+        return_value=EmotionResult(
+            label=EmotionLabel.NEUTRAL,
+            confidence=1.0,
+            pitch_mean_hz=150.0,
+            energy_rms=0.1,
+            tempo_bpm=120.0,
+            speaking_rate=1.0,
+            pitch_shift=0.0,
+            tts_stability=0.5,
+        )
+    )
+    fake_bt = MagicMock()
+    fake_bt.enabled = False
+    fake_bt.score = AsyncMock(
+        return_value=MagicMock(bleu_score=1.0, should_retry=False, passed=True)
+    )
+    fake_bt.score_direct = AsyncMock(
+        return_value=MagicMock(bleu_score=1.0, should_retry=False, passed=True)
+    )
+    fake_aligner = MagicMock()
+    fake_aligner.enabled = False
+    fake_aligner.align = AsyncMock(side_effect=lambda _, tr: tr)
+    fake_subs = MagicMock()
+    fake_subs.generate_srt = AsyncMock(return_value=tmp_path / "out.srt")
+    fake_subs.generate_vtt = AsyncMock(return_value=tmp_path / "out.vtt")
+    fake_lipsync = MagicMock()
+    fake_lipsync.enabled = False
+    fake_qc = MagicMock()
+    fake_qc.config = MagicMock(auto_retry_on_fail=False)
+    fake_qc.validate_pipeline_output = AsyncMock(
+        return_value=PipelineQCResult(
+            overall_status=QCStatus.PASS,
+            segments=[],
+            pass_count=1,
+            warn_count=0,
+            fail_count=0,
+            retry_segments=[],
+        )
+    )
+    out_wav = tmp_path / "out.wav"
+    out_wav.write_bytes(b"RIFF" + b"\x00" * 40)
+    fake_stitcher = MagicMock()
+    fake_stitcher.stitch = AsyncMock(return_value=out_wav)
+
+    captured_voices: list[str] = []
+
+    class _CaptureTTS:
+        provider_name = "sarvam"
+
+        async def synthesize_with_logging(self, req):
+            captured_voices.append(req.voice_id)
+            return TTSSynthesisResponse(audio_bytes=b"RIFF" + b"\x00" * 100, duration_ms=1500.0, provider="sarvam")
+
+        async def close(self):
+            return None
+
+    cfg = Settings(
+        OFFLINE_MODE=False,
+        QC_ENABLED=False,
+        BOUNDARY_OPTIMIZATION_ENABLED=False,
+        OUTPUT_DIR=str(tmp_path / "out"),
+        DATA_DIR=str(tmp_path / "data"),
+    )
+    deps = PipelineDependencies(
+        app_settings=cfg,
+        extractor=fake_extractor,
+        stitcher=fake_stitcher,
+        cache=fake_cache,
+        tts_providers={TTSProvider.SARVAM: _CaptureTTS(), TTSProvider.GTTS: _CaptureTTS()},  # type: ignore[dict-item]
+        translation_providers={TranslationProvider.SARVAM: fake_mt, TranslationProvider.GOOGLE: fake_mt},
+        transcription_providers={TranscriptionProvider.WHISPER: fake_asr},
+        diarizer=fake_diarizer,
+        ambient_preserver=fake_ambient,
+        emotion_preserver=fake_emotion,
+        back_translation_scorer=fake_bt,
+        aligner=fake_aligner,
+        subtitle_generator=fake_subs,
+        lipsync_exporter=fake_lipsync,
+        qc_controller=fake_qc,
+    )
+    pipeline = VaaniFlowPipeline(deps=deps)
+    await pipeline.run(job, input_wav, job_repo=repo)
+
+    assert captured_voices == ["aditya"]
+    await db.close()
+
+

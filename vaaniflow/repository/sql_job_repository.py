@@ -853,6 +853,7 @@ class SQLJobRepository:
         target_voice_id: str | None = None,
         target_voice_id_set: bool = False,
         clone_reference_artifact_id: str | None = None,
+        clone_reference_artifact_id_set: bool = False,
         clone_consent_attested: bool | None = None,
     ) -> SpeakerProfile | None:
         await self.db.ensure_initialized()
@@ -874,7 +875,7 @@ class SQLJobRepository:
                     row.detected_gender = detected_gender
                 if target_voice_id_set:
                     row.target_voice_id = target_voice_id
-                if clone_reference_artifact_id is not None:
+                if clone_reference_artifact_id_set or clone_reference_artifact_id is not None:
                     row.clone_reference_artifact_id = clone_reference_artifact_id
                 if clone_consent_attested is not None:
                     row.clone_consent_attested = bool(clone_consent_attested)

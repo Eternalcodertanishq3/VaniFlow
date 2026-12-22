@@ -41,3 +41,6 @@ htmlcov/
 
 # Redis
 dump.rdb
+
+# Machine-local verified model lock file
+models/installed.lock

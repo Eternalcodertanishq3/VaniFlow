@@ -876,6 +876,7 @@ class VaaniFlowPipeline:
                     for sid in seen_spks
                 ]
 
+            overridden_speaker_ids: set[str] = set()
             if active_repo is not None and hasattr(active_repo, "get_speakers") and speaker_profiles:
                 try:
                     existing_speakers = await active_repo.get_speakers(job.job_id)
@@ -884,6 +885,7 @@ class VaaniFlowPipeline:
                     for sp in speaker_profiles:
                         override = existing_map.get(sp.speaker_id)
                         if override is not None:
+                            overridden_speaker_ids.add(sp.speaker_id)
                             if override.display_name:
                                 sp.display_name = override.display_name
                             # Explicit persisted DB profile override takes precedence over initial config map
@@ -1072,6 +1074,7 @@ class VaaniFlowPipeline:
                     cancellation_token=cancellation_token,
                     speakers=speaker_profiles,
                     reference_clips=reference_clips,
+                    overridden_speaker_ids=overridden_speaker_ids,
                 )
             await self._persist_stage(
                 active_repo,
@@ -1137,6 +1140,11 @@ class VaaniFlowPipeline:
                                         reference_clips.get(seg.speaker_id)
                                         if seg.speaker_id
                                         else None
+                                    ),
+                                    respect_cleared_voice=(
+                                        seg.speaker_id in overridden_speaker_ids
+                                        if seg.speaker_id
+                                        else False
                                     ),
                                 )
                             except (AuthenticationError, JobCancelledError):
@@ -1874,10 +1882,12 @@ class VaaniFlowPipeline:
         cancellation_token: CancellationToken | None = None,
         speakers: list[SpeakerProfile] | None = None,
         reference_clips: dict[str, ReferenceClip] | None = None,
+        overridden_speaker_ids: set[str] | None = None,
     ) -> TTSResult:
         primary_provider, fallback_provider = self._resolve_tts_providers(config)
         speaker_map = {sp.speaker_id: sp for sp in (speakers or [])}
         ref_map = reference_clips or {}
+        overridden_ids = overridden_speaker_ids or set()
 
         effective_source = (
             source_language
@@ -1956,6 +1966,11 @@ class VaaniFlowPipeline:
                     reference_clip=ref_map.get(segment.speaker_id)
                     if segment.speaker_id
                     else None,
+                    respect_cleared_voice=(
+                        segment.speaker_id in overridden_ids
+                        if segment.speaker_id
+                        else False
+                    ),
                 )
                 for segment in translation.segments
             ]
@@ -1984,6 +1999,7 @@ class VaaniFlowPipeline:
         cancellation_token: CancellationToken | None = None,
         speaker_profile: SpeakerProfile | None = None,
         reference_clip: ReferenceClip | None = None,
+        respect_cleared_voice: bool = False,
     ) -> bytes:
         """Re-synthesize a single failed QC segment once."""
         emo_enabled = bool(
@@ -2030,6 +2046,7 @@ class VaaniFlowPipeline:
                 cancellation_token=cancellation_token,
                 speaker_profile=speaker_profile,
                 reference_clip=reference_clip,
+                respect_cleared_voice=respect_cleared_voice,
             )
 
     async def _synthesize_segment(
@@ -2046,6 +2063,7 @@ class VaaniFlowPipeline:
         cancellation_token: CancellationToken | None = None,
         speaker_profile: SpeakerProfile | None = None,
         reference_clip: ReferenceClip | None = None,
+        respect_cleared_voice: bool = False,
     ) -> bytes:
         from vaaniflow.providers.tts.base import TTSSynthesisRequest
 
@@ -2103,11 +2121,16 @@ class VaaniFlowPipeline:
 
         EMOTION_DETECTIONS.labels(emotion=emotion.label.value).inc()
 
-        # Phase 5: Per-speaker voice resolution (runtime SpeakerProfile override takes precedence)
+        # Phase 5: Per-speaker voice resolution (runtime SpeakerProfile override takes precedence,
+        # including an explicit DB clear back to None instead of resurrecting speaker_voice_map)
         resolved_voice_id = config.voice_id
         if speaker_profile is not None and speaker_profile.target_voice_id:
             resolved_voice_id = speaker_profile.target_voice_id
-        elif segment.speaker_id and segment.speaker_id in config.speaker_voice_map:
+        elif (
+            not respect_cleared_voice
+            and segment.speaker_id
+            and segment.speaker_id in config.speaker_voice_map
+        ):
             resolved_voice_id = config.speaker_voice_map[segment.speaker_id]
 
         request = TTSSynthesisRequest(

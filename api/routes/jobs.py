@@ -520,9 +520,11 @@ async def update_job_speaker(
     update_kwargs: dict[str, Any] = {
         "display_name": payload.display_name,
         "detected_gender": payload.detected_gender,
-        "clone_reference_artifact_id": validated_ref_artifact_id,
         "clone_consent_attested": payload.clone_consent_attested,
     }
+    if "clone_reference_artifact_id" in payload.model_fields_set:
+        update_kwargs["clone_reference_artifact_id"] = validated_ref_artifact_id
+        update_kwargs["clone_reference_artifact_id_set"] = True
     if "target_voice_id" in payload.model_fields_set:
         update_kwargs["target_voice_id"] = payload.target_voice_id
         update_kwargs["target_voice_id_set"] = True
