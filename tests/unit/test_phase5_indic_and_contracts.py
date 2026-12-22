@@ -1115,3 +1115,26 @@ async def test_speaker_patch_rejects_foreign_artifact_and_persists_ref_clip(
     assert resumed_segs[0]["word_timestamps"][0]["word"] == "Hello"
 
     await db.close()
+
+
+def test_glossary_fuzzy_restore_does_not_collide_multi_digit_indices():
+    """VFGLOSS_1 must not match the prefix of VFGLOSS_10 during fuzzy restoration."""
+    from vaaniflow.providers.translation.glossary import restore_glossary_terms
+
+    replacements = {
+        "__VFGLOSS_1__": "ALPHA",
+        "__VFGLOSS_10__": "OMEGA",
+    }
+    assert (
+        restore_glossary_terms("Use VFGLOSS_1 and VFGLOSS_10 today", replacements)
+        == "Use ALPHA and OMEGA today"
+    )
+    assert (
+        restore_glossary_terms("Use VFGLOSS 10 only", {"__VFGLOSS_1__": "ALPHA", "__VFGLOSS_10__": "OMEGA"})
+        == "Use OMEGA only ALPHA"
+    )
+    assert (
+        restore_glossary_terms("Use vfgloss_1__ and __VFGLOSS 10_", replacements)
+        == "Use ALPHA and OMEGA"
+    )
+

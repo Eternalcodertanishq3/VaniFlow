@@ -62,7 +62,7 @@ def restore_glossary_terms(
             inner = token.strip("_")
             idx_part = inner.rsplit("_", 1)[-1]
             fuzzy = re.compile(
-                rf"(?:_+\s*)?{re.escape(_PLACEHOLDER_PREFIX)}[_\s]*{re.escape(idx_part)}(?:\s*_+)?",
+                rf"(?:_+\s*)?{re.escape(_PLACEHOLDER_PREFIX)}[_\s]*{re.escape(idx_part)}(?!\d)(?:\s*_+)?",
                 re.IGNORECASE,
             )
             if fuzzy.search(result):
