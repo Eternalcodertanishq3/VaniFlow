@@ -11,6 +11,8 @@ import re
 
 _PLACEHOLDER_PREFIX = "VFGLOSS"
 _SPLIT_PUNCT_RE = re.compile(r"(?<=[.!?।॥;:,])\s+")
+# Unicode word characters plus Indic script blocks (incl. combining vowel marks / matras)
+_WORD_CHAR_CLASS = r"[\w\u0900-\u0D7F]"
 
 
 def lock_glossary_terms(
@@ -20,7 +22,7 @@ def lock_glossary_terms(
     """
     Replace glossary source terms in `text` with opaque tokens before MT,
     returning `(locked_text, token_to_target_map)`.
-    Longest source phrases are matched first (case-insensitive word boundaries).
+    Longest source phrases are matched first (case-insensitive Unicode boundaries).
     """
     if not text or not glossary:
         return text, {}
@@ -32,7 +34,10 @@ def lock_glossary_terms(
         key=lambda kv: -len(kv[0]),
     )
     for idx, (src_term, tgt_term) in enumerate(items):
-        pattern = re.compile(rf"(?<!\w){re.escape(src_term)}(?!\w)", re.IGNORECASE)
+        pattern = re.compile(
+            rf"(?<!{_WORD_CHAR_CLASS}){re.escape(src_term)}(?!{_WORD_CHAR_CLASS})",
+            re.IGNORECASE,
+        )
         if pattern.search(locked):
             token = f"__{_PLACEHOLDER_PREFIX}_{idx}__"
             locked = pattern.sub(token, locked)
@@ -53,12 +58,16 @@ def restore_glossary_terms(
         if token in result:
             result = result.replace(token, tgt_term)
         else:
-            # Handle minor MT spacing/casing mutations around underscores
+            # Handle minor MT spacing/casing mutations around underscores or spaces
             inner = token.strip("_")
-            fuzzy = re.compile(rf"_*\s*{re.escape(inner)}\s*_*", re.IGNORECASE)
+            idx_part = inner.rsplit("_", 1)[-1]
+            fuzzy = re.compile(
+                rf"(?:_+\s*)?{re.escape(_PLACEHOLDER_PREFIX)}[_\s]*{re.escape(idx_part)}(?:\s*_+)?",
+                re.IGNORECASE,
+            )
             if fuzzy.search(result):
-                result = fuzzy.sub(tgt_term, result)
-            else:
+                result = fuzzy.sub(lambda _: tgt_term, result)
+            elif tgt_term.lower() not in result.lower():
                 # Guarantee glossary term is still preserved if MT dropped placeholder
                 result = f"{result} {tgt_term}".strip()
     return result
@@ -68,7 +77,7 @@ def split_text_for_limit(text: str, max_chars: int = 900) -> list[str]:
     """Split text along sentence/clause/word boundaries so every chunk is <= max_chars."""
     cleaned = text.strip()
     if len(cleaned) <= max_chars:
-        return [text]
+        return [cleaned]
 
     parts = _SPLIT_PUNCT_RE.split(cleaned)
     chunks: list[str] = []

@@ -92,11 +92,12 @@ class RegisteredSpeaker:
     target_voice_id: str | None = None
     clone_reference_artifact_id: str | None = None
     clone_consent_attested: bool = False
+    fallback_gender: Literal["Male", "Female", "Unknown"] = "Unknown"
 
     @property
     def detected_gender(self) -> Literal["Male", "Female", "Unknown"]:
         if not self.f0_samples:
-            return "Unknown"
+            return self.fallback_gender
         return classify_gender_from_f0(float(np.median(self.f0_samples)))
 
     def to_profile(self) -> SpeakerProfile:
@@ -148,6 +149,7 @@ class SpeakerRegistry:
                 target_voice_id=p.target_voice_id,
                 clone_reference_artifact_id=p.clone_reference_artifact_id,
                 clone_consent_attested=p.clone_consent_attested,
+                fallback_gender=p.detected_gender,
             )
 
     def match_or_register(

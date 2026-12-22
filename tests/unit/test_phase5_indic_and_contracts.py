@@ -566,3 +566,552 @@ async def test_pipeline_multi_speaker_voice_casting_and_tag_stripping(tmp_path: 
     assert voice_by_spk == {"SPEAKER_00": "shubh", "SPEAKER_01": "kavitha"}
     for req in captured_requests:
         assert "[EN:" not in req.text
+
+
+def test_glossary_edge_cases_and_split_limit():
+    from vaaniflow.providers.translation.glossary import (
+        lock_glossary_terms,
+        restore_glossary_terms,
+        split_text_for_limit,
+    )
+
+    # 1. Backslash in target term must not trigger re.error in fuzzy replacement
+    out = restore_glossary_terms(
+        "path is VFGLOSS_0 here", {"__VFGLOSS_0__": r"C:\new\1\model"}
+    )
+    assert out == r"path is C:\new\1\model here"
+
+    # 2. Space-mutated placeholder ("VFGLOSS 0") matches and restores
+    out2 = restore_glossary_terms("hello VFGLOSS 0 world", {"__VFGLOSS_0__": "VaaniFlow"})
+    assert out2 == "hello VaaniFlow world"
+
+    # 3. Dropped placeholder does not duplicate target term if already present
+    out3 = restore_glossary_terms("Welcome to VaaniFlow", {"__VFGLOSS_0__": "VaaniFlow"})
+    assert out3 == "Welcome to VaaniFlow"
+
+    # 4. Indic script word boundaries with combining vowel signs (matras)
+    locked, repl = lock_glossary_terms("मेरा नाम भारत है और भारतीय नहीं", {"भारत": "India"})
+    assert "__VFGLOSS_0__" in locked
+    assert "भारतीय" in locked  # must NOT match prefix inside longer Indic word
+    assert "India" in restore_glossary_terms(locked, repl)
+
+    # 5. split_text_for_limit strips whitespace padding so len <= max_chars
+    padded = "   " + ("a" * 10) + "   "
+    chunks = split_text_for_limit(padded, max_chars=10)
+    assert chunks == ["a" * 10]
+    assert all(len(c) <= 10 for c in chunks)
+
+
+@pytest.mark.asyncio
+async def test_assemblyai_timeout_propagates_without_wrapping(tmp_path: Path):
+    from vaaniflow.exceptions import ProviderTimeoutError
+    from vaaniflow.providers.transcription.assembly_provider import AssemblyAIProvider
+
+    wav = tmp_path / "sample.wav"
+    wav.write_bytes(b"RIFF" + b"\x00" * 40)
+
+    provider = AssemblyAIProvider()
+    provider.api_key = "test-key"
+    provider._upload_file = AsyncMock(return_value="https://cdn.example/upload")  # type: ignore[method-assign]
+    provider._poll_transcription = AsyncMock(  # type: ignore[method-assign]
+        side_effect=ProviderTimeoutError("assemblyai", "polling timed out")
+    )
+    provider._delete_transcript = AsyncMock()  # type: ignore[method-assign]
+
+    fake_resp = MagicMock()
+    fake_resp.status = 200
+    fake_resp.json = AsyncMock(return_value={"id": "tx-123"})
+    fake_cm = MagicMock()
+    fake_cm.__aenter__ = AsyncMock(return_value=fake_resp)
+    fake_cm.__aexit__ = AsyncMock(return_value=None)
+    fake_session = MagicMock()
+    fake_session.post = MagicMock(return_value=fake_cm)
+    provider._get_session = AsyncMock(return_value=fake_session)  # type: ignore[method-assign]
+
+    with pytest.raises(ProviderTimeoutError):
+        await provider.transcribe(wav, "en")
+    provider._delete_transcript.assert_awaited_once_with(fake_session, "tx-123")
+
+
+def test_speaker_registry_seed_preserves_detected_gender():
+    from vaaniflow.diarization.speaker_registry import SpeakerRegistry
+    from vaaniflow.models import SpeakerProfile
+
+    reg = SpeakerRegistry()
+    reg.seed_profiles(
+        [
+            SpeakerProfile(
+                speaker_id="SPEAKER_00",
+                display_name="Host",
+                detected_gender="Female",
+                embedding_centroid=[1.0, 0.0, 0.0],
+            )
+        ]
+    )
+    exported = reg.export_profiles()
+    assert len(exported) == 1
+    assert exported[0].detected_gender == "Female"
+    assert exported[0].display_name == "Host"
+
+
+@pytest.mark.asyncio
+async def test_ref_extractor_trims_text_and_ranks_clean_audio(tmp_path: Path):
+    import wave
+
+    import numpy as np
+
+    from vaaniflow.diarization.ref_extractor import ReferenceClipExtractor
+    from vaaniflow.models import AudioSegment, SpeakerProfile
+
+    sr = 16000
+    t_long = np.arange(sr * 12, dtype=np.float32) / float(sr)
+    long_clip = (0.5 * np.sin(2.0 * np.pi * 200.0 * t_long)).astype(np.float32)
+    wav_path = tmp_path / "long.wav"
+    pcm = np.clip(long_clip * 32767.0, -32768.0, 32767.0).astype("<i2")
+    with wave.open(str(wav_path), "wb") as wf:
+        wf.setnchannels(1)
+        wf.setsampwidth(2)
+        wf.setframerate(sr)
+        wf.writeframes(pcm.tobytes())
+
+    seg = AudioSegment(
+        index=0,
+        start_ms=0.0,
+        end_ms=12000.0,
+        duration_ms=12000.0,
+        original_text="one two three four five six seven eight nine ten eleven twelve",
+        speaker_id="SPEAKER_00",
+    )
+    extractor = ReferenceClipExtractor(min_duration_s=5.0, max_duration_s=10.0)
+    clips = await extractor.extract_all(
+        wav_path, [seg], [SpeakerProfile(speaker_id="SPEAKER_00")], tmp_path / "refs"
+    )
+    clip = clips["SPEAKER_00"]
+    assert clip.duration_ms == pytest.approx(10000.0, abs=10.0)
+    assert len(clip.reference_text.split()) == 10
+
+    # Among two 6s segments, higher-SNR clip beats noisy steady clip
+    rng = np.random.default_rng(0)
+    noisy = (rng.normal(0.0, 0.25, int(sr * 6.0))).astype(np.float32)
+    clean_sil = np.zeros(int(sr * 1.0), dtype=np.float32)
+    clean_tone = (0.6 * np.sin(2.0 * np.pi * 220.0 * (np.arange(int(sr * 5.0)) / sr))).astype(
+        np.float32
+    )
+    combo = np.concatenate([noisy, clean_sil, clean_tone])
+    wav2 = tmp_path / "rank.wav"
+    pcm2 = np.clip(combo * 32767.0, -32768.0, 32767.0).astype("<i2")
+    with wave.open(str(wav2), "wb") as wf:
+        wf.setnchannels(1)
+        wf.setsampwidth(2)
+        wf.setframerate(sr)
+        wf.writeframes(pcm2.tobytes())
+
+    segs2 = [
+        AudioSegment(
+            index=0,
+            start_ms=0.0,
+            end_ms=6000.0,
+            duration_ms=6000.0,
+            original_text="noisy clip",
+            speaker_id="SPEAKER_00",
+        ),
+        AudioSegment(
+            index=1,
+            start_ms=6000.0,
+            end_ms=12000.0,
+            duration_ms=6000.0,
+            original_text="clean clip",
+            speaker_id="SPEAKER_00",
+        ),
+    ]
+    clips2 = await extractor.extract_all(
+        wav2, segs2, [SpeakerProfile(speaker_id="SPEAKER_00")], tmp_path / "refs2"
+    )
+    assert clips2["SPEAKER_00"].reference_text == "clean clip"
+
+
+def test_diarizer_and_aligner_resample_to_16khz():
+    import numpy as np
+
+    from vaaniflow.diarization.diarizer import SpeakerDiarizer
+    from vaaniflow.models import AudioSegment
+    from vaaniflow.providers.transcription.aligner import ForcedAligner
+
+    # 48 kHz 1-second signal
+    samples_48k = np.sin(np.linspace(0, 200, 48000, dtype=np.float32))
+
+    # Diarizer ONNX session must receive fbank computed at 16 kHz (~97 frames, not ~297)
+    captured_shapes: list[tuple[int, ...]] = []
+
+    class _FakeSession:
+        def get_inputs(self):
+            return [MagicMock(name="feats", shape=["batch", "frames", 80])]
+
+        def run(self, _, feeds):
+            arr = next(iter(feeds.values()))
+            captured_shapes.append(arr.shape)
+            return [np.ones((1, 4), dtype=np.float32)]
+
+    diarizer = SpeakerDiarizer()
+    diarizer._embed_waveform(samples_48k, 48000, _FakeSession())
+    assert captured_shapes
+    assert captured_shapes[0][1] < 120
+
+    # Aligner CTC path must pass sampling_rate=16000 and resampled audio
+    captured_sr: list[int] = []
+    captured_len: list[int] = []
+
+    class _FakeProcessor:
+        tokenizer = MagicMock(pad_token_id=0)
+
+        def __call__(self, wav, sampling_rate, return_tensors):
+            captured_sr.append(sampling_rate)
+            captured_len.append(len(wav))
+            return {"input_values": wav}
+
+    class _FakeModel:
+        def __call__(self, **kwargs):
+            import torch
+
+            logits = torch.zeros((1, 10, 4), dtype=torch.float32)
+            logits[0, 2:8, 1] = 5.0
+            return MagicMock(logits=logits)
+
+    seg = AudioSegment(
+        index=0, start_ms=0.0, end_ms=1000.0, duration_ms=1000.0, original_text="hello world"
+    )
+    ForcedAligner._align_ctc(samples_48k, 48000, seg, _FakeModel(), _FakeProcessor())
+    assert captured_sr == [16000]
+    assert captured_len == [16000]
+
+
+@pytest.mark.asyncio
+async def test_speaker_patch_rejects_foreign_artifact_and_persists_ref_clip(
+    api_client, tmp_path: Path
+):
+    import wave
+
+    import numpy as np
+
+    from api.dependencies import get_current_principal, get_job_repo
+    from api.middleware.auth_middleware import AuthPrincipal
+    from vaaniflow.db.engine import DatabaseManager
+    from vaaniflow.models import (
+        AudioSegment,
+        DubbingJob,
+        DubbingJobConfig,
+        JobStatus,
+        SpeakerProfile,
+        SupportedLanguage,
+        TranscriptionProvider,
+        TranscriptionResult,
+        TranslationProvider,
+        TTSProvider,
+        WordTimestamp,
+    )
+    from vaaniflow.pipeline import PipelineDependencies, VaaniFlowPipeline
+    from vaaniflow.repository.sql_job_repository import SQLJobRepository
+    from vaaniflow.storage.artifact_store import ArtifactStore
+
+    db = DatabaseManager(f"sqlite+aiosqlite:///{tmp_path / 'test.db'}")
+    await db.ensure_initialized()
+    repo = SQLJobRepository(db)
+    store = ArtifactStore(tmp_path / "data")
+
+    job_a = DubbingJob(
+        status=JobStatus.QUEUED,
+        owner_id="user_a",
+        tenant_id="t1",
+        config=DubbingJobConfig(
+            source_language=SupportedLanguage.ENGLISH,
+            target_language=SupportedLanguage.HINDI,
+            speaker_voice_map={"SPEAKER_00": "aditya"},
+        ),
+    )
+    job_b = DubbingJob(
+        status=JobStatus.COMPLETED,
+        owner_id="user_b",
+        tenant_id="t1",
+        config=DubbingJobConfig(
+            source_language=SupportedLanguage.ENGLISH,
+            target_language=SupportedLanguage.HINDI,
+        ),
+    )
+    await repo.save(job_a)
+    await repo.save(job_b)
+    await repo.save_speakers(
+        job_a.job_id,
+        [SpeakerProfile(speaker_id="SPEAKER_00", target_voice_id="aditya")],
+    )
+    foreign_art_id = await repo.register_artifact(
+        job_b.job_id, "speaker_reference", str(tmp_path / "foreign.wav")
+    )
+
+    prev_repo = api_client.app.dependency_overrides.get(get_job_repo)
+    prev_principal = api_client.app.dependency_overrides.get(get_current_principal)
+    api_client.app.dependency_overrides[get_job_repo] = lambda: repo
+    api_client.app.dependency_overrides[get_current_principal] = lambda: AuthPrincipal(
+        user_id="user_a", tenant_id="t1", auth_method="test"
+    )
+    try:
+        resp_missing = api_client.patch(
+            f"/jobs/{job_a.job_id}/speakers/SPEAKER_00",
+            json={"clone_reference_artifact_id": "nonexistent-artifact-id"},
+        )
+        assert resp_missing.status_code == 404
+
+        resp_foreign = api_client.patch(
+            f"/jobs/{job_a.job_id}/speakers/SPEAKER_00",
+            json={"clone_reference_artifact_id": foreign_art_id},
+        )
+        assert resp_foreign.status_code == 404
+    finally:
+        if prev_repo is None:
+            api_client.app.dependency_overrides.pop(get_job_repo, None)
+        else:
+            api_client.app.dependency_overrides[get_job_repo] = prev_repo
+        if prev_principal is None:
+            api_client.app.dependency_overrides.pop(get_current_principal, None)
+        else:
+            api_client.app.dependency_overrides[get_current_principal] = prev_principal
+
+    # Pipeline cloning job persists speaker_reference outside ephemeral job_temp_dir
+    # AND honors DB PATCH override over config.speaker_voice_map
+    # AND passes reference_clip into QC retry
+    await repo.update_speaker(job_a.job_id, "SPEAKER_00", target_voice_id="rohan", target_voice_id_set=True)
+
+    input_wav = tmp_path / "in.wav"
+    sr = 16000
+    t = np.arange(sr * 2, dtype=np.float32) / float(sr)
+    tone = (0.5 * np.sin(2.0 * np.pi * 150.0 * t)).astype(np.float32)
+    pcm = np.clip(tone * 32767.0, -32768.0, 32767.0).astype("<i2")
+    with wave.open(str(input_wav), "wb") as wf:
+        wf.setnchannels(1)
+        wf.setsampwidth(2)
+        wf.setframerate(sr)
+        wf.writeframes(pcm.tobytes())
+
+    captured_reqs: list[object] = []
+
+    class _CloneTTS:
+        provider_name = "indicf5"
+
+        def supports_language(self, lang: str) -> bool:
+            return True
+
+        async def synthesize(self, req):
+            captured_reqs.append(req)
+            return MagicMock(audio_bytes=b"RIFF" + b"\x00" * 1000, duration_ms=500.0)
+
+        async def synthesize_with_logging(self, req):
+            return await self.synthesize(req)
+
+        async def close(self):
+            return None
+
+    fake_extractor = MagicMock()
+    fake_extractor.extract = AsyncMock(return_value=input_wav)
+    fake_extractor.get_duration_ms = AsyncMock(return_value=2000.0)
+    fake_asr = MagicMock()
+    fake_asr.transcribe = AsyncMock(
+        return_value=TranscriptionResult(
+            segments=[
+                AudioSegment(
+                    index=0,
+                    start_ms=0.0,
+                    end_ms=2000.0,
+                    duration_ms=2000.0,
+                    original_text="Hello world",
+                    speaker_id="SPEAKER_00",
+                    word_timestamps=[WordTimestamp(word="Hello", start_ms=0.0, end_ms=900.0)],
+                )
+            ],
+            source_language="en",
+            total_duration_ms=2000.0,
+            provider_used=TranscriptionProvider.WHISPER,
+        )
+    )
+    fake_mt = MagicMock()
+    fake_mt.translate_batch = AsyncMock(return_value=["नमस्ते दुनिया"])
+    fake_mt.translate = AsyncMock(return_value="नमस्ते दुनिया")
+    fake_mt.close = AsyncMock()
+    fake_cache = MagicMock()
+    fake_cache.build_key = MagicMock(side_effect=lambda *a, **kw: f"k:{a[2]}")
+    fake_cache.get = AsyncMock(return_value=None)
+    fake_cache.set = AsyncMock(return_value=True)
+    fake_cache.close = AsyncMock()
+    out_wav = tmp_path / "out.wav"
+    out_wav.write_bytes(b"RIFF" + b"\x00" * 40)
+    fake_stitcher = MagicMock()
+    fake_stitcher.stitch = AsyncMock(return_value=out_wav)
+    from vaaniflow.emotion.detector import EmotionLabel, EmotionResult
+
+    fake_ambient = MagicMock()
+    fake_ambient._demucs_available = False
+    fake_ambient.separate = AsyncMock(
+        return_value=MagicMock(ambient_bytes=b"", has_significant_ambient=False, ambient_level_db=-96.0)
+    )
+    fake_emotion = MagicMock()
+    fake_emotion.enabled = True
+    fake_emotion.detect = AsyncMock(
+        return_value=EmotionResult(
+            label=EmotionLabel.NEUTRAL,
+            confidence=1.0,
+            pitch_mean_hz=150.0,
+            energy_rms=0.1,
+            tempo_bpm=120.0,
+            speaking_rate=1.0,
+            pitch_shift=0.0,
+            tts_stability=0.5,
+        )
+    )
+    fake_bt = MagicMock()
+    fake_bt.enabled = False
+    fake_bt.score = AsyncMock(
+        return_value=MagicMock(bleu_score=1.0, should_retry=False, passed=True)
+    )
+    fake_bt.score_direct = AsyncMock(
+        return_value=MagicMock(bleu_score=1.0, should_retry=False, passed=True)
+    )
+    fake_qc = MagicMock()
+    fake_qc.config = MagicMock(auto_retry_on_fail=True)
+    fake_qc.validate_pipeline_output = AsyncMock(
+        side_effect=[
+            MagicMock(
+                segments=[],
+                retry_segments=[0],
+                overall_status="fail",
+                pass_count=0,
+                warn_count=0,
+                fail_count=1,
+            ),
+            MagicMock(
+                segments=[],
+                retry_segments=[],
+                overall_status="pass",
+                pass_count=1,
+                warn_count=0,
+                fail_count=0,
+            ),
+            MagicMock(
+                segments=[],
+                retry_segments=[],
+                overall_status="pass",
+                pass_count=1,
+                warn_count=0,
+                fail_count=0,
+            ),
+        ]
+    )
+    fake_aligner = MagicMock()
+    fake_aligner.align = AsyncMock(side_effect=lambda path, tx: tx)
+    fake_subs = MagicMock()
+    fake_subs.generate_srt = MagicMock(return_value=tmp_path / "o.srt")
+    fake_subs.generate_vtt = MagicMock(return_value=tmp_path / "o.vtt")
+    fake_lipsync = MagicMock()
+    fake_lipsync.export = AsyncMock(return_value=None)
+    fake_diarizer = MagicMock()
+    fake_diarizer.diarize = AsyncMock(
+        return_value=MagicMock(turns=[], speakers=[], backend_used="mock")
+    )
+
+    clone_job = DubbingJob(
+        job_id=job_a.job_id,
+        status=JobStatus.QUEUED,
+        owner_id="user_a",
+        tenant_id="t1",
+        config=DubbingJobConfig(
+            source_language=SupportedLanguage.ENGLISH,
+            target_language=SupportedLanguage.HINDI,
+            tts_provider=TTSProvider.INDIC_F5,
+            translation_provider=TranslationProvider.SARVAM,
+            enable_diarization=False,
+            speaker_voice_map={"SPEAKER_00": "aditya"},
+            enable_voice_cloning=True,
+            clone_consent_attested=True,
+        ),
+    )
+    deps = PipelineDependencies(
+        extractor=fake_extractor,
+        stitcher=fake_stitcher,
+        cache=fake_cache,
+        tts_providers={TTSProvider.INDIC_F5: _CloneTTS()},  # type: ignore[dict-item]
+        translation_providers={
+            TranslationProvider.SARVAM: fake_mt,
+            TranslationProvider.GOOGLE: fake_mt,
+        },
+        transcription_providers={TranscriptionProvider.WHISPER: fake_asr},
+        diarizer=fake_diarizer,
+        ambient_preserver=fake_ambient,
+        emotion_preserver=fake_emotion,
+        back_translation_scorer=fake_bt,
+        aligner=fake_aligner,
+        subtitle_generator=fake_subs,
+        lipsync_exporter=fake_lipsync,
+        qc_controller=fake_qc,
+        artifact_store=store,
+    )
+    pipeline = VaaniFlowPipeline(deps=deps)
+    await pipeline.run(clone_job, input_wav, job_repo=repo)
+
+    # 1. Both primary synthesis and QC retry received voice_id="rohan" (DB override) and reference_audio_path
+    assert len(captured_reqs) == 2
+    for req in captured_reqs:
+        assert req.voice_id == "rohan"  # type: ignore[attr-defined]
+        assert req.reference_audio_path is not None  # type: ignore[attr-defined]
+        assert Path(req.reference_audio_path).exists()  # type: ignore[attr-defined]
+
+    # 2. Registered speaker_reference artifact file survived job_temp_dir cleanup
+    arts = await repo.get_artifacts(job_a.job_id, kind="speaker_reference")
+    assert len(arts) == 1
+    assert Path(arts[0]["storage_path"]).exists()
+
+    # 3. Saved segment checkpoint preserves speaker_id and word_timestamps
+    saved_segs = await repo.get_segments(job_a.job_id)
+    assert saved_segs[0]["speaker_id"] == "SPEAKER_00"
+    assert saved_segs[0]["word_timestamps"][0]["word"] == "Hello"
+
+    # 4. Resuming a crashed (non-terminal) job from transcribe/translate checkpoints preserves speaker_id & word_timestamps
+    job_c = DubbingJob(
+        status=JobStatus.QUEUED,
+        owner_id="user_a",
+        tenant_id="t1",
+        config=clone_job.config,
+    )
+    await repo.save(job_c)
+    await repo.save_speakers(
+        job_c.job_id,
+        [SpeakerProfile(speaker_id="SPEAKER_00", target_voice_id="rohan")],
+    )
+    await repo.save_segments(
+        job_c.job_id,
+        [
+            AudioSegment(
+                index=0,
+                start_ms=0.0,
+                end_ms=2000.0,
+                duration_ms=2000.0,
+                original_text="Hello world",
+                translated_text="नमस्ते दुनिया",
+                speaker_id="SPEAKER_00",
+                word_timestamps=[WordTimestamp(word="Hello", start_ms=0.0, end_ms=900.0)],
+            )
+        ],
+    )
+    await repo.save_stage(
+        job_c.job_id,
+        "transcribe",
+        "completed",
+        30.0,
+        metadata={"segments": 1, "source_language": "en", "duration_ms": 2000.0},
+    )
+    await repo.save_stage(job_c.job_id, "translate", "completed", 50.0)
+    captured_reqs.clear()
+    await pipeline.run(job_c, input_wav, job_repo=repo)
+    assert captured_reqs[0].speaker_id == "SPEAKER_00"  # type: ignore[attr-defined]
+    assert captured_reqs[0].voice_id == "rohan"  # type: ignore[attr-defined]
+    resumed_segs = await repo.get_segments(job_c.job_id)
+    assert resumed_segs[0]["speaker_id"] == "SPEAKER_00"
+    assert resumed_segs[0]["word_timestamps"][0]["word"] == "Hello"
+
+    await db.close()

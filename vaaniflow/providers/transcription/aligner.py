@@ -13,7 +13,7 @@ import numpy as np
 import structlog
 
 from vaaniflow.config import settings
-from vaaniflow.diarization.vad import load_wav_mono_float32
+from vaaniflow.diarization.vad import _resample_linear, load_wav_mono_float32
 from vaaniflow.models import AudioSegment, TranscriptionResult, WordTimestamp
 from vaaniflow.models_manager import ModelManager
 
@@ -232,7 +232,8 @@ class ForcedAligner:
         if seg_wav.size < 320:
             return _align_energy_proportional(samples, sample_rate, segment)
 
-        inputs = processor(seg_wav, sampling_rate=sample_rate, return_tensors="pt")
+        seg_wav = _resample_linear(seg_wav, sample_rate, 16000)
+        inputs = processor(seg_wav, sampling_rate=16000, return_tensors="pt")
         with torch.no_grad():
             logits = model(**inputs).logits
         probs = torch.softmax(logits[0], dim=-1).cpu().numpy()

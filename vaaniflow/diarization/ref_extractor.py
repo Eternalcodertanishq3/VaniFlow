@@ -106,7 +106,7 @@ class ReferenceClipExtractor:
                     continue
                 wav_slice = samples[i0:i1]
                 snr = _estimate_snr_db(wav_slice, sr)
-                in_target = seg.duration_ms >= self.min_duration_ms
+                in_target = self.min_duration_ms <= seg.duration_ms <= self.max_duration_ms
                 scored.append((in_target, snr, seg, wav_slice))
 
             if not scored:
@@ -129,8 +129,17 @@ class ReferenceClipExtractor:
                     break
                 clipped = wav_slice[:remaining]
                 selected_wavs.append(clipped)
-                if seg.original_text.strip():
-                    selected_texts.append(seg.original_text.strip())
+                raw_text = seg.original_text.strip()
+                if raw_text:
+                    if clipped.size < wav_slice.size and wav_slice.size > 0:
+                        # Proportionally trim reference_text so ref_text matches truncated audio
+                        ratio = float(clipped.size) / float(wav_slice.size)
+                        words = raw_text.split()
+                        if words:
+                            keep = max(1, int(round(len(words) * ratio)))
+                            selected_texts.append(" ".join(words[:keep]))
+                    else:
+                        selected_texts.append(raw_text)
                 total_samples += clipped.size
 
             if not selected_wavs:

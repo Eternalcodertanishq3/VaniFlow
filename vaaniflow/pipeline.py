@@ -91,6 +91,7 @@ from vaaniflow.models import (
     TranslationResult,
     TTSProvider,
     TTSResult,
+    WordTimestamp,
 )
 from vaaniflow.models_manager import ModelManager
 from vaaniflow.normalization.code_switch_normalizer import CodeSwitchNormalizer
@@ -796,6 +797,12 @@ class VaaniFlowPipeline:
                         duration_ms=max(0.0, float(r["end_ms"]) - float(r["start_ms"])),
                         original_text=str(r["original_text"]),
                         translated_text=r.get("translated_text"),
+                        speaker_id=r.get("speaker_id"),
+                        word_timestamps=(
+                            [WordTimestamp(**wt) for wt in r["word_timestamps"]]
+                            if r.get("word_timestamps")
+                            else None
+                        ),
                     )
                     for r in saved_segments
                 ]
@@ -879,15 +886,15 @@ class VaaniFlowPipeline:
                         if override is not None:
                             if override.display_name:
                                 sp.display_name = override.display_name
-                            if override.target_voice_id is not None:
-                                sp.target_voice_id = override.target_voice_id
+                            # Explicit persisted DB profile override takes precedence over initial config map
+                            sp.target_voice_id = override.target_voice_id
                             if override.detected_gender != "Unknown":
                                 sp.detected_gender = override.detected_gender
                             if override.clone_consent_attested:
                                 sp.clone_consent_attested = True
                             if override.clone_reference_artifact_id:
                                 sp.clone_reference_artifact_id = override.clone_reference_artifact_id
-                        if sp.speaker_id in job.config.speaker_voice_map:
+                        elif sp.speaker_id in job.config.speaker_voice_map:
                             sp.target_voice_id = job.config.speaker_voice_map[sp.speaker_id]
                         merged_profiles.append(sp)
                     speaker_profiles = merged_profiles
@@ -935,7 +942,11 @@ class VaaniFlowPipeline:
                         "Zero-shot voice cloning requires explicit clone_consent_attested=True"
                     )
                 if raw_audio_path is not None and raw_audio_path.exists() and speaker_profiles:
-                    ref_dir = job_temp_dir / "speaker_refs"
+                    ref_dir = (
+                        self.artifact_store.artifact_dir(job.job_id) / "speaker_refs"
+                        if self.artifact_store is not None
+                        else job_temp_dir / "speaker_refs"
+                    )
                     reference_clips = await self.ref_extractor.extract_all(
                         raw_audio_path,
                         transcription.segments,
@@ -983,6 +994,12 @@ class VaaniFlowPipeline:
                         duration_ms=max(0.0, float(r["end_ms"]) - float(r["start_ms"])),
                         original_text=str(r["original_text"]),
                         translated_text=str(r["translated_text"]),
+                        speaker_id=r.get("speaker_id"),
+                        word_timestamps=(
+                            [WordTimestamp(**wt) for wt in r["word_timestamps"]]
+                            if r.get("word_timestamps")
+                            else None
+                        ),
                     )
                     for r in saved_segments
                 ]
@@ -1087,6 +1104,7 @@ class VaaniFlowPipeline:
 
                     if self.qc_controller.config.auto_retry_on_fail and qc_result.retry_segments:
                         seg_map = {seg.index: seg for seg in tts_result.segments}
+                        retry_speaker_map = {sp.speaker_id: sp for sp in speaker_profiles}
                         seen_indices: set[int] = set()
                         for seg_idx in qc_result.retry_segments:
                             await self._check_cancelled(job, cancellation_token, active_repo)
@@ -1110,6 +1128,16 @@ class VaaniFlowPipeline:
                                     job=job,
                                     job_repo=active_repo,
                                     cancellation_token=cancellation_token,
+                                    speaker_profile=(
+                                        retry_speaker_map.get(seg.speaker_id)
+                                        if seg.speaker_id
+                                        else None
+                                    ),
+                                    reference_clip=(
+                                        reference_clips.get(seg.speaker_id)
+                                        if seg.speaker_id
+                                        else None
+                                    ),
                                 )
                             except (AuthenticationError, JobCancelledError):
                                 raise
@@ -1954,6 +1982,8 @@ class VaaniFlowPipeline:
         job: DubbingJob | None = None,
         job_repo: Any | None = None,
         cancellation_token: CancellationToken | None = None,
+        speaker_profile: SpeakerProfile | None = None,
+        reference_clip: ReferenceClip | None = None,
     ) -> bytes:
         """Re-synthesize a single failed QC segment once."""
         emo_enabled = bool(
@@ -1998,6 +2028,8 @@ class VaaniFlowPipeline:
                 job=job,
                 job_repo=job_repo,
                 cancellation_token=cancellation_token,
+                speaker_profile=speaker_profile,
+                reference_clip=reference_clip,
             )
 
     async def _synthesize_segment(
@@ -2071,12 +2103,12 @@ class VaaniFlowPipeline:
 
         EMOTION_DETECTIONS.labels(emotion=emotion.label.value).inc()
 
-        # Phase 5: Per-speaker voice resolution
+        # Phase 5: Per-speaker voice resolution (runtime SpeakerProfile override takes precedence)
         resolved_voice_id = config.voice_id
-        if segment.speaker_id and segment.speaker_id in config.speaker_voice_map:
-            resolved_voice_id = config.speaker_voice_map[segment.speaker_id]
-        elif speaker_profile is not None and speaker_profile.target_voice_id:
+        if speaker_profile is not None and speaker_profile.target_voice_id:
             resolved_voice_id = speaker_profile.target_voice_id
+        elif segment.speaker_id and segment.speaker_id in config.speaker_voice_map:
+            resolved_voice_id = config.speaker_voice_map[segment.speaker_id]
 
         request = TTSSynthesisRequest(
             text=text_for_tts,

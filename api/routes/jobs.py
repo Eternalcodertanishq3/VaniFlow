@@ -506,10 +506,21 @@ async def update_job_speaker(
             status_code=404,
             detail=f"Speaker {speaker_id} not found for job {job_id_str}",
         )
+    validated_ref_artifact_id: str | None = None
+    if payload.clone_reference_artifact_id is not None:
+        ref_id = payload.clone_reference_artifact_id.strip()
+        if ref_id:
+            job_artifacts = await job_repo.get_artifacts(job_id_str)
+            if not any(a.get("artifact_id") == ref_id for a in job_artifacts):
+                raise HTTPException(
+                    status_code=404,
+                    detail=f"Artifact {ref_id} not found for job {job_id_str}",
+                )
+            validated_ref_artifact_id = ref_id
     update_kwargs: dict[str, Any] = {
         "display_name": payload.display_name,
         "detected_gender": payload.detected_gender,
-        "clone_reference_artifact_id": payload.clone_reference_artifact_id,
+        "clone_reference_artifact_id": validated_ref_artifact_id,
         "clone_consent_attested": payload.clone_consent_attested,
     }
     if "target_voice_id" in payload.model_fields_set:

@@ -115,7 +115,7 @@ class AssemblyAIProvider(BaseTranscriptionProvider):
             result = await self._poll_transcription(session, transcript_id)
             return result
 
-        except (RateLimitError, AuthenticationError, ProviderServerError):
+        except (RateLimitError, AuthenticationError, ProviderServerError, ProviderTimeoutError):
             raise
         except asyncio.TimeoutError:
             raise ProviderTimeoutError(self.provider_name, "Request timed out")

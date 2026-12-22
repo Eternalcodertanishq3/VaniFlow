@@ -20,7 +20,12 @@ from vaaniflow.diarization.speaker_registry import (
     cosine_similarity,
     estimate_f0_hz,
 )
-from vaaniflow.diarization.vad import SileroVAD, SpeechRegion, load_wav_mono_float32
+from vaaniflow.diarization.vad import (
+    SileroVAD,
+    SpeechRegion,
+    _resample_linear,
+    load_wav_mono_float32,
+)
 from vaaniflow.models import AudioSegment, SpeakerProfile
 from vaaniflow.models_manager import ModelManager
 
@@ -267,7 +272,8 @@ class SpeakerDiarizer:
                 inp_name = session.get_inputs()[0].name
                 inp_shape = session.get_inputs()[0].shape
                 if len(inp_shape) == 3 and inp_shape[-1] == 80:
-                    fbank = self._compute_fbank80(samples, sample_rate)
+                    wav16 = _resample_linear(samples, sample_rate, 16000)
+                    fbank = self._compute_fbank80(wav16, 16000)
                     out = session.run(None, {inp_name: fbank[None, :, :]})
                     vec = np.asarray(out[0], dtype=np.float32).ravel()
                     norm = float(np.linalg.norm(vec))
