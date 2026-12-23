@@ -191,8 +191,14 @@ class GoogleTranslationProvider(BaseTranslationProvider):
                     "Google Translate API key missing and consumer gtx fallback disabled by STRICT_PRIVACY_MODE",
                 )
             log.info("google_translate_batch_using_free_endpoint", count=len(texts))
-            tasks = [self._translate_free_gtx(lt, source, target) for lt in locked_texts]
-            gtx_results = await asyncio.gather(*tasks)
+            max_conc = max(1, int(getattr(settings, "max_provider_concurrency", 6)))
+            sem = asyncio.Semaphore(max_conc)
+
+            async def _bounded_gtx(lt: str) -> str:
+                async with sem:
+                    return await self._translate_free_gtx(lt, source, target)
+
+            gtx_results = await asyncio.gather(*(_bounded_gtx(lt) for lt in locked_texts))
             return [
                 restore_glossary_terms(res, pair[1])
                 for res, pair in zip(gtx_results, locked_pairs)

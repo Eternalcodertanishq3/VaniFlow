@@ -329,8 +329,10 @@ async def test_dubbing_job_config_ignored_fields_are_wired(tmp_path):
          patch.object(stitcher, "_get_duration", return_value=1.0), \
          patch("vaaniflow.audio.stitcher.run_subprocess_cancellable", side_effect=fake_run):
         await stitcher.stitch([seg], total_duration_ms=500.0, job_id="notime", preserve_timing=False)
-    filtergraph = captured_cmds[0][captured_cmds[0].index("-filter_complex") + 1]
-    assert "atempo" not in filtergraph
+    assert captured_cmds
+    assert all("atempo" not in " ".join(cmd) for cmd in captured_cmds)
+    assert all("-filter_complex" not in cmd for cmd in captured_cmds)
+    assert any("-f" in cmd and cmd[cmd.index("-f") + 1] == "concat" for cmd in captured_cmds)
 
 
 def test_api_jobs_route_has_no_module_level_pipeline_or_repo_and_dockerfile_single_worker():

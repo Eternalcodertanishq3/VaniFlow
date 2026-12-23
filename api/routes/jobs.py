@@ -25,7 +25,7 @@ from api.dependencies import (
 )
 from api.middleware.auth_middleware import AuthPrincipal
 from api.middleware.rate_limit import job_submission_limiter
-from api.middleware.upload_validation import detect_canonical_extension, validate_upload
+from api.middleware.upload_validation import stream_upload_to_file
 from vaaniflow.config import Settings
 from vaaniflow.models import (
     CLONING_TTS_PROVIDERS,
@@ -86,6 +86,7 @@ async def create_dubbing_job(
     loudness: float = Form(default=1.5, ge=0.5, le=2.5),
     preserve_ambient: bool = Form(default=True),
     preserve_timing: bool = Form(default=True),
+    burn_subtitles: bool = Form(default=False),
     enable_diarization: bool = Form(default=True),
     speaker_voice_map: str | None = Form(default=None),
     glossary: str | None = Form(default=None),
@@ -190,12 +191,14 @@ async def create_dubbing_job(
                 status_code=422, detail=f"Invalid glossary JSON: {exc}"
             ) from exc
 
-    # Validate uploaded file (size, format, content-type, magic bytes)
-    content = await validate_upload(file)
-    declared_ext = Path(file.filename).suffix.lower() if file.filename else None
-    suffix = detect_canonical_extension(content, declared_ext=declared_ext)
-    if suffix is None:
-        raise HTTPException(status_code=400, detail="Invalid or spoofed media file signature")
+    # Stream upload directly to job-scoped disk workspace (zero full-file RAM buffering)
+    staging_dir = artifact_store.workspaces_dir / "_incoming"
+    tmp_upload_path, input_sha256, upload_size_bytes, suffix = await stream_upload_to_file(
+        file,
+        staging_dir,
+        chunk_timeout=app_settings.upload_chunk_timeout_seconds,
+        max_bytes=app_settings.max_upload_size_mb * 1024 * 1024,
+    )
 
     chosen_tts_provider = (
         tts_provider
@@ -232,6 +235,7 @@ async def create_dubbing_job(
             speaker_gender=speaker_gender,
             translation_mode=translation_mode,
             loudness=loudness,
+            burn_subtitles=burn_subtitles,
             preserve_ambient=preserve_ambient,
             preserve_timing=preserve_timing,
             enable_diarization=enable_diarization,
@@ -243,6 +247,7 @@ async def create_dubbing_job(
             timeout_seconds=app_settings.provider_timeout_seconds,
         )
     except ValidationError as exc:
+        tmp_upload_path.unlink(missing_ok=True)
         raise HTTPException(status_code=422, detail="Invalid job configuration") from exc
 
     job = DubbingJob(
@@ -252,9 +257,13 @@ async def create_dubbing_job(
         tenant_id=principal.tenant_id,
     )
 
-    input_path, input_sha256 = await asyncio.to_thread(
-        artifact_store.save_input, job.job_id, content, suffix
-    )
+    try:
+        input_path = await asyncio.to_thread(
+            artifact_store.commit_input_file, job.job_id, tmp_upload_path, suffix
+        )
+    except Exception:
+        tmp_upload_path.unlink(missing_ok=True)
+        raise
     job.input_path = str(input_path)
     job.input_sha256 = input_sha256
 
@@ -273,7 +282,7 @@ async def create_dubbing_job(
         kind="input",
         storage_path=str(input_path),
         sha256=input_sha256,
-        size_bytes=len(content),
+        size_bytes=upload_size_bytes,
         expires_at=expires_at,
     )
 
@@ -283,7 +292,7 @@ async def create_dubbing_job(
         owner_id=principal.user_id,
         tenant_id=principal.tenant_id,
         target_lang=target_language,
-        size_bytes=len(content),
+        size_bytes=upload_size_bytes,
         speaker_gender=speaker_gender,
         translation_mode=translation_mode,
     )

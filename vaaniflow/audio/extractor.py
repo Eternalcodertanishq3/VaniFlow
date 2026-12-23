@@ -12,6 +12,7 @@ from pathlib import Path
 
 import structlog
 
+from vaaniflow.audio.stitcher import compute_ffmpeg_timeout
 from vaaniflow.cancellation import CancellationToken, JobCancelledError
 from vaaniflow.exceptions import AudioProcessingError
 from vaaniflow.utils.subprocess_utils import run_subprocess_cancellable
@@ -161,6 +162,7 @@ class AudioExtractor:
                 raise AudioProcessingError("ffmpeg not found in PATH")
 
             ffprobe_path = _resolve_ffprobe()
+            probed_duration_ms = 0.0
             if ffprobe_path:
                 probe_cmd = [
                     ffprobe_path,
@@ -169,9 +171,9 @@ class AudioExtractor:
                     "-protocol_whitelist",
                     "file,pipe",
                     "-show_entries",
-                    "format=format_name",
+                    "format=format_name,duration",
                     "-of",
-                    "default=noprint_wrappers=1:nokey=1",
+                    "default=noprint_wrappers=1",
                     str(input_path),
                 ]
                 probe_rc, probe_stdout, probe_stderr = await run_subprocess_cancellable(
@@ -188,7 +190,26 @@ class AudioExtractor:
                     raise AudioProcessingError(
                         f"ffprobe preflight rejected input (code {probe_rc}): {probe_err[:500]}"
                     )
-                format_name = probe_stdout.decode(errors="replace").strip().lower()
+                raw_probe = probe_stdout.decode(errors="replace").strip()
+                format_name = ""
+                for line in raw_probe.splitlines():
+                    stripped = line.strip()
+                    if not stripped:
+                        continue
+                    if "=" in stripped:
+                        key, val = stripped.split("=", 1)
+                        k_low = key.strip().lower()
+                        if k_low == "format_name":
+                            format_name = val.strip().lower()
+                        elif k_low == "duration":
+                            try:
+                                parsed_s = float(val.strip())
+                                if parsed_s > 0.0:
+                                    probed_duration_ms = parsed_s * 1000.0
+                            except ValueError:
+                                pass
+                    elif not format_name:
+                        format_name = stripped.lower()
                 demuxers = {tok.strip() for tok in format_name.split(",") if tok.strip()}
                 if not demuxers or (demuxers & BLOCKED_DEMUXERS):
                     raise AudioProcessingError(
@@ -215,7 +236,7 @@ class AudioExtractor:
 
             rc, _stdout, stderr = await run_subprocess_cancellable(
                 cmd,
-                timeout=120.0,
+                timeout=compute_ffmpeg_timeout(probed_duration_ms, minimum=120.0),
                 cancellation_token=cancellation_token,
             )
 

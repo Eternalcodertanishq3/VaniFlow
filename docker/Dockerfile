@@ -1,8 +1,9 @@
 FROM python:3.12-slim
 
-# Install ffmpeg for audio processing
-RUN apt-get update && apt-get install -y \
+# Install ffmpeg for audio processing and Noto fonts for Indic subtitle burn-in
+RUN apt-get update && apt-get install -y --no-install-recommends \
     ffmpeg \
+    fonts-noto-core \
     && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /app

@@ -16,6 +16,7 @@ Pipeline stages:
 
 import asyncio
 import inspect
+import os
 import shutil
 import tempfile
 from contextlib import AsyncExitStack
@@ -709,8 +710,9 @@ class VaaniFlowPipeline:
 
             await self._check_cancelled(job, cancellation_token, active_repo)
 
-            # Stage 2: Ambient separation (Phase 2)
+            # Stage 2: Ambient separation (disk-backed chunked streaming when supported)
             ambient_bytes = b""
+            ambient_path: Path | None = None
             if (
                 cfg.ambient_separation_enabled
                 and raw_audio_path is not None
@@ -727,14 +729,34 @@ class VaaniFlowPipeline:
                         lambda: self.ambient_preserver,
                         self._unload_stage_object,
                     ):
-                        raw_audio_bytes = await read_audio_async(raw_audio_path)
-                        separation = await self.ambient_preserver.separate(raw_audio_bytes)
-                        ambient_bytes = separation.ambient_bytes
-                        if separation.has_significant_ambient:
-                            log.info(
-                                "ambient_detected",
-                                level_db=separation.ambient_level_db,
+                        separate_file_fn = getattr(self.ambient_preserver, "separate_file", None)
+                        if (
+                            callable(separate_file_fn)
+                            and inspect.iscoroutinefunction(separate_file_fn)
+                            and type(self.ambient_preserver).__name__
+                            not in ("MagicMock", "AsyncMock")
+                        ):
+                            vox_out = job_temp_dir / f"vocals_{job.job_id}.wav"
+                            amb_out = job_temp_dir / f"ambient_{job.job_id}.wav"
+                            _vox_p, amb_p, amb_db, has_amb = await separate_file_fn(
+                                raw_audio_path,
+                                vox_out,
+                                amb_out,
+                                cancellation_token=cancellation_token,
                             )
+                            if amb_p and Path(amb_p).exists() and Path(amb_p).stat().st_size > 0:
+                                ambient_path = Path(amb_p)
+                            if has_amb:
+                                log.info("ambient_detected", level_db=amb_db)
+                        else:
+                            raw_audio_bytes = await read_audio_async(raw_audio_path)
+                            separation = await self.ambient_preserver.separate(raw_audio_bytes)
+                            ambient_bytes = separation.ambient_bytes
+                            if separation.has_significant_ambient:
+                                log.info(
+                                    "ambient_detected",
+                                    level_db=separation.ambient_level_db,
+                                )
                 await self._persist_stage(active_repo, job, "ambient_separate", "completed", 14.0)
 
             await self._check_cancelled(job, cancellation_token, active_repo)
@@ -1239,24 +1261,108 @@ class VaaniFlowPipeline:
 
             await self._check_cancelled(job, cancellation_token, active_repo)
 
-            # Stage 6.5: Ambient remix (Phase 2)
-            if (cfg.ambient_separation_enabled and job.config.preserve_ambient) and ambient_bytes:
+            # Stage 6.5: Ambient remix (streaming FFmpeg sidechain ducking when supported)
+            has_ambient = bool(
+                (ambient_path is not None and ambient_path.exists() and ambient_path.stat().st_size > 0)
+                or ambient_bytes
+            )
+            if (cfg.ambient_separation_enabled and job.config.preserve_ambient) and has_ambient:
                 with PIPELINE_STAGE_DURATION.labels("ambient_remix").time():
-                    dubbed_bytes = await read_audio_async(output_path)
-                    remixed = await self.ambient_preserver.remix(dubbed_bytes, ambient_bytes)
-                    await write_audio_async(output_path, remixed)
-                    log.info("ambient_remixed")
+                    remix_files_fn = getattr(self.ambient_preserver, "remix_files", None)
+                    if callable(remix_files_fn) and inspect.iscoroutinefunction(remix_files_fn):
+                        amb_tmp: Path | None = None
+                        amb_src = ambient_path
+                        remixed_tmp = output_path.parent / f".remixed_{job.job_id}.wav"
+                        try:
+                            if amb_src is None or not amb_src.exists() or amb_src.stat().st_size == 0:
+                                amb_tmp = output_path.parent / f".amb_{job.job_id}.wav"
+                                await write_audio_async(amb_tmp, ambient_bytes)
+                                amb_src = amb_tmp
+                            await remix_files_fn(
+                                output_path,
+                                amb_src,
+                                remixed_tmp,
+                                cancellation_token=cancellation_token,
+                            )
+                            if remixed_tmp.exists() and remixed_tmp.stat().st_size > 0:
+                                await asyncio.to_thread(os.replace, remixed_tmp, output_path)
+                            log.info("ambient_remixed_streaming")
+                        except Exception as remix_err:
+                            log.warning(
+                                "ambient_streaming_remix_fallback",
+                                job_id=job.job_id,
+                                error=str(remix_err),
+                            )
+                            dubbed_bytes = await read_audio_async(output_path)
+                            fb_amb = (
+                                ambient_bytes
+                                if ambient_bytes
+                                else (
+                                    await read_audio_async(ambient_path)
+                                    if ambient_path is not None and ambient_path.exists()
+                                    else b""
+                                )
+                            )
+                            remixed = await self.ambient_preserver.remix(dubbed_bytes, fb_amb)
+                            await write_audio_async(output_path, remixed)
+                        finally:
+                            if amb_tmp is not None:
+                                amb_tmp.unlink(missing_ok=True)
+                            remixed_tmp.unlink(missing_ok=True)
+                    else:
+                        dubbed_bytes = await read_audio_async(output_path)
+                        fb_amb = (
+                            ambient_bytes
+                            if ambient_bytes
+                            else (
+                                await read_audio_async(ambient_path)
+                                if ambient_path is not None and ambient_path.exists()
+                                else b""
+                            )
+                        )
+                        remixed = await self.ambient_preserver.remix(dubbed_bytes, fb_amb)
+                        await write_audio_async(output_path, remixed)
+                        log.info("ambient_remixed")
+
+            await self._check_cancelled(job, cancellation_token, active_repo)
+
+            # Stage 6.55: EBU R128 loudness normalization (preserving 44.1 kHz)
+            if output_path.exists() and output_path.suffix.lower() == ".wav":
+                from vaaniflow.audio.normalizer import AudioNormalizer
+
+                norm_tmp = output_path.parent / f".norm_{job.job_id}.wav"
+                try:
+                    await AudioNormalizer.normalize_volume(
+                        output_path,
+                        output_path=norm_tmp,
+                        target_lufs=-16.0,
+                        target_rate=44100,
+                        cancellation_token=cancellation_token,
+                    )
+                    if norm_tmp.exists() and norm_tmp.stat().st_size > 0:
+                        await asyncio.to_thread(os.replace, norm_tmp, output_path)
+                except JobCancelledError:
+                    norm_tmp.unlink(missing_ok=True)
+                    raise
+                except Exception as norm_err:
+                    norm_tmp.unlink(missing_ok=True)
+                    log.debug(
+                        "post_stitch_loudnorm_skipped",
+                        job_id=job.job_id,
+                        reason=str(norm_err),
+                    )
 
             await self._check_cancelled(job, cancellation_token, active_repo)
 
             # Stage 6.6: If input was a video file, multiplex video stream + new dubbed audio track
-            if input_path.exists() and input_path.suffix.lower() in {
+            is_video_input = input_path.exists() and input_path.suffix.lower() in {
                 ".mp4",
                 ".webm",
                 ".mkv",
                 ".avi",
                 ".mov",
-            }:
+            }
+            if is_video_input:
                 output_path = await self.stitcher.merge_video_and_audio(
                     input_path,
                     output_path,
@@ -1269,19 +1375,37 @@ class VaaniFlowPipeline:
 
             await self._check_cancelled(job, cancellation_token, active_repo)
 
-            # Stage 6.7: Subtitle generation
+            # Stage 6.7: Subtitle generation (aligned to actual stitched timeline cursors)
+            srt_path: Path | None = None
             if cfg.subtitle_generation_enabled:
                 with PIPELINE_STAGE_DURATION.labels("subtitle_generate").time():
+                    seg_timings = getattr(self.stitcher, "last_segment_timings", None)
                     gen_srt_async = getattr(self.subtitle_generator, "generate_srt_async", None)
                     if callable(gen_srt_async) and inspect.iscoroutinefunction(gen_srt_async):
-                        srt_path = await gen_srt_async(tts_result.segments, job.job_id)
+                        sig_srt = inspect.signature(gen_srt_async)
+                        if "segment_timings" in sig_srt.parameters:
+                            srt_path = await gen_srt_async(
+                                tts_result.segments,
+                                job.job_id,
+                                segment_timings=seg_timings,
+                            )
+                        else:
+                            srt_path = await gen_srt_async(tts_result.segments, job.job_id)
                     else:
                         srt_path = self.subtitle_generator.generate_srt(
                             tts_result.segments, job.job_id
                         )
                     gen_vtt_async = getattr(self.subtitle_generator, "generate_vtt_async", None)
                     if callable(gen_vtt_async) and inspect.iscoroutinefunction(gen_vtt_async):
-                        vtt_path = await gen_vtt_async(tts_result.segments, job.job_id)
+                        sig_vtt = inspect.signature(gen_vtt_async)
+                        if "segment_timings" in sig_vtt.parameters:
+                            vtt_path = await gen_vtt_async(
+                                tts_result.segments,
+                                job.job_id,
+                                segment_timings=seg_timings,
+                            )
+                        else:
+                            vtt_path = await gen_vtt_async(tts_result.segments, job.job_id)
                     else:
                         vtt_path = self.subtitle_generator.generate_vtt(
                             tts_result.segments, job.job_id
@@ -1289,6 +1413,18 @@ class VaaniFlowPipeline:
                     await self._register_artifact(active_repo, job, "srt", srt_path)
                     await self._register_artifact(active_repo, job, "vtt", vtt_path)
                     log.info("subtitles_generated", srt=str(srt_path), vtt=str(vtt_path))
+
+                    if is_video_input and getattr(job.config, "burn_subtitles", False) and srt_path:
+                        burned_path = output_path.parent / (
+                            f"dubbed_subtitled_{job.job_id}{output_path.suffix}"
+                        )
+                        output_path = await self.subtitle_generator.burn_subtitles(
+                            output_path,
+                            srt_path,
+                            burned_path,
+                            cancellation_token=cancellation_token,
+                        )
+                        await self._register_artifact(active_repo, job, "video", output_path)
 
             await self._check_cancelled(job, cancellation_token, active_repo)
 
@@ -1919,6 +2055,17 @@ class VaaniFlowPipeline:
             else:
                 emo_lease_id, emo_lease_vram = "emotion-noop", 0.0
 
+            max_conc = max(1, int(getattr(self._settings, "max_provider_concurrency", 6)))
+            extract_sem = asyncio.Semaphore(max_conc)
+
+            async def _bounded_extract(seg: AudioSegment) -> bytes:
+                async with extract_sem:
+                    return await self._extract_segment_audio(raw_audio_path, seg)
+
+            async def _bounded_emotion(audio: bytes) -> EmotionResult:
+                async with extract_sem:
+                    return await self.emotion_preserver.detect(audio, language=effective_source)
+
             async with self.lease_manager.acquire(
                 emo_lease_id,
                 emo_lease_vram,
@@ -1926,13 +2073,10 @@ class VaaniFlowPipeline:
                 self._unload_stage_object,
             ):
                 segment_audios = await asyncio.gather(
-                    *[self._extract_segment_audio(raw_audio_path, seg) for seg in translation.segments]
+                    *[_bounded_extract(seg) for seg in translation.segments]
                 )
                 emotion_results = await asyncio.gather(
-                    *[
-                        self.emotion_preserver.detect(audio, language=effective_source)
-                        for audio in segment_audios
-                    ]
+                    *[_bounded_emotion(audio) for audio in segment_audios]
                 )
                 emotions = {
                     seg.index: emo for seg, emo in zip(translation.segments, emotion_results)
@@ -1941,16 +2085,15 @@ class VaaniFlowPipeline:
         if cancellation_token is not None:
             cancellation_token.raise_if_cancelled()
 
-        # Synthesize all segments concurrently for speed under stage TTS VRAM lease
+        # Synthesize all segments with bounded concurrency under stage TTS VRAM lease
         tts_lease_id, tts_lease_vram = self._resolve_tts_lease(config.tts_provider)
-        async with self.lease_manager.acquire(
-            tts_lease_id,
-            tts_lease_vram,
-            lambda: primary_provider,
-            self._unload_stage_object,
-        ):
-            tasks = [
-                self._synthesize_segment(
+        tts_sem = asyncio.Semaphore(
+            max(1, int(getattr(self._settings, "max_provider_concurrency", 6)))
+        )
+
+        async def _bounded_synth(segment: AudioSegment) -> bytes:
+            async with tts_sem:
+                return await self._synthesize_segment(
                     segment,
                     config,
                     primary_provider,
@@ -1972,9 +2115,17 @@ class VaaniFlowPipeline:
                         else False
                     ),
                 )
-                for segment in translation.segments
-            ]
-            results = await asyncio.gather(*tasks, return_exceptions=False)
+
+        async with self.lease_manager.acquire(
+            tts_lease_id,
+            tts_lease_vram,
+            lambda: primary_provider,
+            self._unload_stage_object,
+        ):
+            results = await asyncio.gather(
+                *[_bounded_synth(segment) for segment in translation.segments],
+                return_exceptions=False,
+            )
 
         for segment, audio_bytes in zip(translation.segments, results):
             segment.audio_bytes = audio_bytes

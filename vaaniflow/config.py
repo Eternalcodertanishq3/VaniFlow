@@ -122,13 +122,24 @@ class Settings(BaseSettings):
     max_concurrent_jobs_per_tenant: int = Field(default=5, alias="MAX_CONCURRENT_JOBS_PER_TENANT")
     max_concurrent_jobs_global: int = Field(default=10, alias="MAX_CONCURRENT_JOBS_GLOBAL")
 
-    # Upload limits
-    max_upload_size_mb: int = Field(default=100, alias="MAX_UPLOAD_SIZE_MB")
+    # Upload limits & Phase 6 long-form streaming / concurrency
+    max_upload_size_mb: int = Field(default=2048, alias="MAX_UPLOAD_SIZE_MB")
+    upload_chunk_timeout_seconds: float = Field(
+        default=30.0, gt=0.0, alias="UPLOAD_CHUNK_TIMEOUT_SECONDS"
+    )
     max_audio_bytes: int = Field(default=524_288_000, alias="MAX_AUDIO_BYTES")  # 500MB
     allowed_upload_formats: str = Field(
         default=".mp3,.mp4,.wav,.webm,.ogg,.m4a,.flac,.mkv",
         alias="ALLOWED_UPLOAD_FORMATS",
     )
+    max_provider_concurrency: int = Field(
+        default=6, ge=1, le=64, alias="MAX_PROVIDER_CONCURRENCY"
+    )
+    demucs_chunk_seconds: float = Field(default=240.0, ge=10.0, alias="DEMUCS_CHUNK_SECONDS")
+    subtitle_max_chars_per_line: int = Field(
+        default=42, ge=16, le=80, alias="SUBTITLE_MAX_CHARS_PER_LINE"
+    )
+    subtitle_max_lines: int = Field(default=2, ge=1, le=4, alias="SUBTITLE_MAX_LINES")
 
     # Sarvam Model Versions
     sarvam_tts_model: str = Field(default="bulbul:v3", alias="SARVAM_TTS_MODEL")

@@ -14,14 +14,20 @@ Technique: Spectral subtraction using scipy.
 import asyncio
 import io
 import math
+import os
 import shutil
 import subprocess
 from dataclasses import dataclass
+from pathlib import Path
 
 import numpy as np
 import structlog
 
+from vaaniflow.audio.stitcher import _read_wav_duration_sec, compute_ffmpeg_timeout
+from vaaniflow.cancellation import CancellationToken, JobCancelledError
 from vaaniflow.exceptions import AudioProcessingError
+from vaaniflow.storage.artifact_store import make_atomic_temp_path
+from vaaniflow.utils.subprocess_utils import run_subprocess_cancellable
 
 log = structlog.get_logger(__name__)
 
@@ -246,6 +252,91 @@ class AmbientAudioPreserver:
                 ambient_level_db=-96.0,
                 has_significant_ambient=False,
             )
+
+    async def remix_files(
+        self,
+        dubbed_path: Path,
+        ambient_path: Path,
+        output_path: Path,
+        *,
+        cancellation_token: CancellationToken | None = None,
+    ) -> Path:
+        """
+        Streaming FFmpeg ambient remix with sidechain ducking and true-peak limiting.
+        Avoids full-file RAM buffering and int16 clipping on long-form media.
+        """
+        if not self.enabled or not ambient_path.exists() or ambient_path.stat().st_size == 0:
+            if dubbed_path.resolve() != output_path.resolve():
+                await asyncio.to_thread(shutil.copyfile, dubbed_path, output_path)
+            return output_path
+
+        ffmpeg_path = shutil.which("ffmpeg")
+        if not ffmpeg_path:
+            raise AudioProcessingError("ffmpeg not found in PATH for streaming ambient remix")
+
+        output_path.parent.mkdir(parents=True, exist_ok=True)
+        tmp_out = make_atomic_temp_path(output_path)
+        gain_linear = 10.0 ** (self.ambient_gain_db / 20.0)
+        # Sidechain-duck ambient under active speech, mix, and limit peak below -1.0 dBTP
+        filtergraph = (
+            f"[0:a]aformat=sample_rates=44100:channel_layouts=mono,asplit=2[vox_mix][vox_sc];"
+            f"[1:a]aformat=sample_rates=44100:channel_layouts=mono,volume={gain_linear:.4f}[amb];"
+            f"[amb][vox_sc]sidechaincompress=threshold=0.05:ratio=6:attack=20:release=250[amb_duck];"
+            f"[vox_mix][amb_duck]amix=inputs=2:duration=first:normalize=0,"
+            f"alimiter=limit=0.891:level=disabled[outa]"
+        )
+        cmd = [
+            ffmpeg_path,
+            "-nostdin",
+            "-y",
+            "-v",
+            "error",
+            "-protocol_whitelist",
+            "file,pipe",
+            "-i",
+            str(dubbed_path),
+            "-protocol_whitelist",
+            "file,pipe",
+            "-i",
+            str(ambient_path),
+            "-filter_complex",
+            filtergraph,
+            "-map",
+            "[outa]",
+            "-ac",
+            "1",
+            "-ar",
+            "44100",
+            "-c:a",
+            "pcm_s16le",
+            "-f",
+            "wav",
+            str(tmp_out),
+        ]
+        dur_s = await asyncio.to_thread(_read_wav_duration_sec, dubbed_path)
+        timeout_s = compute_ffmpeg_timeout((dur_s or 0.0) * 1000.0, minimum=120.0)
+        try:
+            rc, _stdout, stderr = await run_subprocess_cancellable(
+                cmd,
+                timeout=timeout_s,
+                cancellation_token=cancellation_token,
+            )
+            if rc != 0 or not tmp_out.exists():
+                err = stderr.decode(errors="replace") if stderr else "unknown error"
+                raise AudioProcessingError(f"FFmpeg ambient remix failed: {err[:400]}")
+            await asyncio.to_thread(os.replace, tmp_out, output_path)
+            log.info(
+                "ambient_remixed_streaming",
+                output=str(output_path),
+                ambient_gain_db=self.ambient_gain_db,
+            )
+            return output_path
+        except (AudioProcessingError, JobCancelledError):
+            tmp_out.unlink(missing_ok=True)
+            raise
+        except Exception as e:
+            tmp_out.unlink(missing_ok=True)
+            raise AudioProcessingError(f"Streaming ambient remix failed: {e}") from e
 
     async def remix(self, dubbed_audio_bytes: bytes, ambient_bytes: bytes) -> bytes:
         """

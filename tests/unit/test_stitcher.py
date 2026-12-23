@@ -153,8 +153,11 @@ class TestAudioStitcher:
              patch("vaaniflow.audio.stitcher.run_subprocess_cancellable", side_effect=fake_run):
             await stitcher.stitch(segments, total_duration_ms=2000.0, job_id="mp3ext")
 
-        assert len(recorded_inputs) == 2
-        assert all(p.endswith(".mp3") for p in recorded_inputs)
+        segment_inputs = [p for p in recorded_inputs if not p.endswith("concat_list.txt")]
+        concat_inputs = [p for p in recorded_inputs if p.endswith("concat_list.txt")]
+        assert len(segment_inputs) == 2
+        assert all(p.endswith(".mp3") for p in segment_inputs)
+        assert len(concat_inputs) == 1
 
     @pytest.mark.asyncio
     async def test_merge_video_and_audio_raises_and_cleans_partial_on_failure(self, tmp_path):
@@ -205,7 +208,8 @@ class TestAudioStitcher:
         probe_cmds = [c for c in captured_cmds if "ffprobe" in c[0]]
         ffmpeg_cmds = [c for c in captured_cmds if "ffmpeg" in c[0]]
         assert len(probe_cmds) == 2
-        assert len(ffmpeg_cmds) == 2
+        # 2 per-segment normalize commands + 1 O(1) concat demuxer command + 1 video/audio merge
+        assert len(ffmpeg_cmds) == 4
 
         for pc in probe_cmds:
             wl_idx = pc.index("-protocol_whitelist")
@@ -215,6 +219,10 @@ class TestAudioStitcher:
         for fc in ffmpeg_cmds:
             assert fc[1] == "-nostdin"
             i_indices = [idx for idx, tok in enumerate(fc) if tok == "-i"]
-            assert len(i_indices) == 2
+            assert len(i_indices) >= 1
             for idx in i_indices:
                 assert fc[idx - 2 : idx] == ["-protocol_whitelist", "file,pipe"]
+        # Final merge command has both video and dubbed audio inputs; concat command has 1 list input
+        assert sum(1 for tok in ffmpeg_cmds[-2] if tok == "-i") == 1
+        assert "-f" in ffmpeg_cmds[-2] and ffmpeg_cmds[-2][ffmpeg_cmds[-2].index("-f") + 1] == "concat"
+        assert sum(1 for tok in ffmpeg_cmds[-1] if tok == "-i") == 2

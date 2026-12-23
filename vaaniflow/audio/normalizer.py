@@ -3,11 +3,13 @@ Audio normalization utilities.
 Volume leveling and sample rate conversion.
 """
 
+import asyncio
 import shutil
 from pathlib import Path
 
 import structlog
 
+from vaaniflow.audio.stitcher import _read_wav_duration_sec, compute_ffmpeg_timeout
 from vaaniflow.cancellation import CancellationToken, JobCancelledError
 from vaaniflow.exceptions import AudioProcessingError
 from vaaniflow.utils.subprocess_utils import run_subprocess_cancellable
@@ -31,6 +33,8 @@ class AudioNormalizer:
         output_path: Path | None = None,
         target_lufs: float = -16.0,
         *,
+        target_rate: int | None = 16000,
+        true_peak_db: float = -1.5,
         cancellation_token: CancellationToken | None = None,
     ) -> Path:
         """
@@ -38,8 +42,10 @@ class AudioNormalizer:
 
         Args:
             input_path: Path to input audio.
-            output_path: Path to output audio. If None, overwrites input.
+            output_path: Path to output audio. If None, creates sibling .normalized.wav.
             target_lufs: Target loudness in LUFS (default -16.0).
+            target_rate: Output sample rate in Hz (None preserves input sample rate).
+            true_peak_db: True peak ceiling in dBTP (default -1.5).
 
         Returns:
             Path to normalized audio file.
@@ -54,6 +60,9 @@ class AudioNormalizer:
         if not ffmpeg_path:
             raise AudioProcessingError("ffmpeg not found in PATH")
 
+        dur_s = await asyncio.to_thread(_read_wav_duration_sec, input_path)
+        timeout_s = compute_ffmpeg_timeout((dur_s or 0.0) * 1000.0, minimum=120.0)
+
         try:
             cmd = [
                 ffmpeg_path,
@@ -63,18 +72,22 @@ class AudioNormalizer:
                 "-i",
                 str(input_path),
                 "-af",
-                f"loudnorm=I={target_lufs}:TP=-1.5:LRA=11",
-                "-ar",
-                "16000",
-                "-ac",
-                "1",
-                "-y",
-                str(output_path),
+                f"loudnorm=I={target_lufs}:TP={true_peak_db}:LRA=11",
             ]
+            if target_rate is not None:
+                cmd.extend(["-ar", str(target_rate)])
+            cmd.extend(
+                [
+                    "-ac",
+                    "1",
+                    "-y",
+                    str(output_path),
+                ]
+            )
 
             rc, _stdout, stderr = await run_subprocess_cancellable(
                 cmd,
-                timeout=60.0,
+                timeout=timeout_s,
                 cancellation_token=cancellation_token,
             )
             if rc != 0:
@@ -121,6 +134,8 @@ class AudioNormalizer:
         if not ffmpeg_path:
             raise AudioProcessingError("ffmpeg not found in PATH")
 
+        dur_s = await asyncio.to_thread(_read_wav_duration_sec, input_path)
+        timeout_s = compute_ffmpeg_timeout((dur_s or 0.0) * 1000.0, minimum=120.0)
         try:
             cmd = [
                 ffmpeg_path,
@@ -139,7 +154,7 @@ class AudioNormalizer:
 
             rc, _stdout, _stderr = await run_subprocess_cancellable(
                 cmd,
-                timeout=60.0,
+                timeout=timeout_s,
                 cancellation_token=cancellation_token,
             )
             if rc != 0:

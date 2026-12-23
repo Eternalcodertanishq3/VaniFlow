@@ -3,6 +3,10 @@ File upload validation for dubbing job creation.
 Enforces file size limits, format whitelist, and content-type checks.
 """
 
+import asyncio
+import hashlib
+import os
+import uuid
 from pathlib import Path
 
 import structlog
@@ -267,3 +271,145 @@ async def validate_upload(file: UploadFile) -> bytes:
     )
 
     return content
+
+
+async def stream_upload_to_file(
+    file: UploadFile,
+    dest_dir: Path,
+    *,
+    chunk_size: int = 1024 * 1024,
+    chunk_timeout: float | None = None,
+    max_bytes: int | None = None,
+) -> tuple[Path, str, int, str]:
+    """
+    Validate and stream an UploadFile directly to disk without full-file RAM buffering.
+
+    Validates extension, content-type, chunk-0 magic bytes, incremental SHA-256,
+    per-chunk read timeout, and max size ceiling. Removes any partial temp file
+    on validation failure, disconnect, timeout, or write error.
+
+    Returns:
+        (temp_file_path, sha256_hex, size_bytes, canonical_ext)
+    """
+    if not file.filename:
+        raise HTTPException(status_code=400, detail="Filename is required")
+
+    ext = Path(file.filename).suffix.lower()
+    allowed_extensions = get_allowed_extensions()
+    if ext not in allowed_extensions:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Unsupported file format '{ext}'. Allowed: {', '.join(sorted(allowed_extensions))}",
+        )
+
+    content_type = file.content_type or ""
+    if content_type and content_type not in ALLOWED_CONTENT_TYPES:
+        log.warning(
+            "upload_content_type_rejected",
+            filename=file.filename,
+            content_type=content_type,
+        )
+        raise HTTPException(
+            status_code=400,
+            detail=f"Unsupported content type '{content_type}'. Expected audio or video file.",
+        )
+
+    max_upload_bytes = max_bytes if max_bytes is not None else get_max_upload_bytes()
+    timeout_s = (
+        chunk_timeout
+        if chunk_timeout is not None
+        else float(getattr(settings, "upload_chunk_timeout_seconds", 30.0))
+    )
+
+    dest_dir.mkdir(parents=True, exist_ok=True)
+    tmp_path = dest_dir / f".upload.{os.getpid()}.{uuid.uuid4().hex[:12]}.part"
+    digest = hashlib.sha256()
+    total_size = 0
+    canonical_ext: str | None = None
+    header_buf = bytearray()
+    fh = None
+
+    try:
+        fh = open(tmp_path, "wb")
+        while True:
+            try:
+                chunk = await asyncio.wait_for(file.read(chunk_size), timeout=timeout_s)
+            except asyncio.TimeoutError as exc:
+                raise HTTPException(
+                    status_code=408,
+                    detail="Upload timed out while reading media stream",
+                ) from exc
+
+            if not chunk:
+                break
+
+            if canonical_ext is None:
+                need = 32 - len(header_buf)
+                if need > 0:
+                    header_buf.extend(chunk[:need])
+                if len(header_buf) >= 32:
+                    canonical_ext = detect_canonical_extension(
+                        bytes(header_buf), declared_ext=ext
+                    )
+                    if canonical_ext is None or not _is_compatible_extension(canonical_ext, ext):
+                        log.warning(
+                            "upload_magic_bytes_rejected",
+                            filename=file.filename,
+                            declared_ext=ext,
+                            detected_ext=canonical_ext,
+                        )
+                        raise HTTPException(
+                            status_code=400,
+                            detail="Invalid or spoofed media file signature",
+                        )
+
+            total_size += len(chunk)
+            if total_size > max_upload_bytes:
+                max_mb = max_upload_bytes / (1024 * 1024)
+                raise HTTPException(
+                    status_code=413,
+                    detail=(
+                        f"File too large ({total_size / 1024 / 1024:.1f}MB). "
+                        f"Maximum: {max_mb:.0f}MB"
+                    ),
+                )
+
+            digest.update(chunk)
+            await asyncio.to_thread(fh.write, chunk)
+
+        if total_size == 0:
+            raise HTTPException(status_code=400, detail="Uploaded file is empty")
+
+        if canonical_ext is None:
+            canonical_ext = detect_canonical_extension(bytes(header_buf), declared_ext=ext)
+            if canonical_ext is None or not _is_compatible_extension(canonical_ext, ext):
+                log.warning(
+                    "upload_magic_bytes_rejected",
+                    filename=file.filename,
+                    declared_ext=ext,
+                    detected_ext=canonical_ext,
+                )
+                raise HTTPException(
+                    status_code=400,
+                    detail="Invalid or spoofed media file signature",
+                )
+
+        await asyncio.to_thread(fh.flush)
+        await asyncio.to_thread(os.fsync, fh.fileno())
+        fh.close()
+        fh = None
+
+        sha256_hex = digest.hexdigest()
+        log.info(
+            "upload_streamed_validated",
+            filename=file.filename,
+            size_bytes=total_size,
+            content_type=content_type,
+            canonical_ext=canonical_ext,
+        )
+        return tmp_path, sha256_hex, total_size, canonical_ext
+    except Exception:
+        if fh is not None:
+            fh.close()
+        tmp_path.unlink(missing_ok=True)
+        raise

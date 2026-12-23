@@ -8,6 +8,7 @@ import math
 import os
 import shutil
 import tempfile
+import wave
 from pathlib import Path
 
 import structlog
@@ -28,6 +29,45 @@ def _resolve_ffmpeg() -> str | None:
 
 def _resolve_ffprobe() -> str | None:
     return shutil.which("ffprobe")
+
+
+def compute_ffmpeg_timeout(duration_ms: float, minimum: float = 120.0) -> float:
+    """Compute a duration-scaled FFmpeg timeout for long-form media."""
+    duration_s = max(0.0, float(duration_ms) / 1000.0)
+    return max(minimum, duration_s * 1.5)
+
+
+def _read_wav_duration_sec(file_path: Path) -> float | None:
+    """Read PCM WAV duration directly from headers in O(1) without spawning ffprobe."""
+    try:
+        with wave.open(str(file_path), "rb") as wf:
+            frames = wf.getnframes()
+            rate = wf.getframerate()
+            if rate > 0 and frames >= 0:
+                return float(frames) / float(rate)
+    except Exception:
+        return None
+    return None
+
+
+def _escape_concat_path(path: Path) -> str:
+    """Escape a filesystem path for FFmpeg concat demuxer single-quoted entries."""
+    return str(path).replace("\\", "/").replace("'", "'\\''")
+
+
+def _write_silence_wav(path: Path, duration_ms: float, sample_rate: int = 44100) -> None:
+    """Write a mono 16-bit PCM silence WAV file in pure Python (no subprocess)."""
+    n_frames = max(1, int(round((duration_ms / 1000.0) * sample_rate)))
+    zero_block = b"\x00\x00" * 4096
+    with wave.open(str(path), "wb") as wf:
+        wf.setnchannels(1)
+        wf.setsampwidth(2)
+        wf.setframerate(sample_rate)
+        remaining = n_frames
+        while remaining > 0:
+            take = min(remaining, 4096)
+            wf.writeframes(zero_block[: take * 2])
+            remaining -= take
 
 
 def _detect_audio_suffix(audio_bytes: bytes) -> str:
@@ -100,15 +140,20 @@ class AudioStitcher:
             raise AudioProcessingError("ffmpeg not found in PATH")
 
         try:
-            # Use a temporary directory to store individual segments for ffmpeg
+            # Use a temporary directory for normalized PCM WAV pieces + concat_list.txt.
+            # This keeps FFmpeg CLI length and open file descriptors O(1) for N=2,000+ segments.
             with tempfile.TemporaryDirectory() as temp_dir:
                 temp_dir_path = Path(temp_dir)
-                inputs: list[str] = []
-                filter_parts: list[str] = []
-                concat_inputs: list[str] = []
+                concat_entries: list[Path] = []
 
                 cursor_ms: float = 0.0
-                input_idx = 0
+                piece_idx = 0
+
+                def _next_piece(prefix: str) -> Path:
+                    nonlocal piece_idx
+                    p = temp_dir_path / f"{prefix}_{piece_idx:05d}.wav"
+                    piece_idx += 1
+                    return p
 
                 for i, segment in enumerate(segments):
                     if cancellation_token is not None:
@@ -122,12 +167,9 @@ class AudioStitcher:
                     gap_ms = segment.start_ms - cursor_ms
                     overlap_ms = 0.0
                     if preserve_timing and gap_ms > 0.5:
-                        gap_sec = gap_ms / 1000.0
-                        silence_label = f"silence{i}"
-                        filter_parts.append(
-                            f"aevalsrc=exprs=0:d={gap_sec:.6f}:s=44100:c=mono[{silence_label}]"
-                        )
-                        concat_inputs.append(f"[{silence_label}]")
+                        sil_path = _next_piece("sil")
+                        await asyncio.to_thread(_write_silence_wav, sil_path, gap_ms)
+                        concat_entries.append(sil_path)
                         cursor_ms += gap_ms
                         log.debug("gap_silence_added", index=i, gap_ms=round(gap_ms, 1))
                     elif preserve_timing and gap_ms < -0.5:
@@ -144,49 +186,44 @@ class AudioStitcher:
                     suffix = _detect_audio_suffix(segment.audio_bytes)
                     seg_file = temp_dir_path / f"seg_{i}{suffix}"
                     await asyncio.to_thread(seg_file.write_bytes, segment.audio_bytes)
-                    inputs.append(str(seg_file))
 
-                    # Get actual duration to determine time-fit adjustments
-                    duration_sec = await self._get_duration(
-                        seg_file, cancellation_token=cancellation_token
+                    # Prefer O(1) WAV-header duration read (0 ffprobe spawns for PCM WAVs)
+                    wav_dur = (
+                        await asyncio.to_thread(_read_wav_duration_sec, seg_file)
+                        if suffix == ".wav"
+                        else None
                     )
+                    if wav_dur is not None:
+                        duration_sec = wav_dur
+                    else:
+                        duration_sec = await self._get_duration(
+                            seg_file, cancellation_token=cancellation_token
+                        )
                     actual_ms = duration_sec * 1000.0
                     expected_ms = max(0.0, segment.end_ms - segment.start_ms)
 
-                    audio_label = f"audio{i}"
+                    af_filters: list[str] = []
                     overflow_ms = 0.0
                     placed_ms = 0.0
+                    trail_ms = 0.0
 
                     if not preserve_timing:
-                        filter_parts.append(
-                            f"[{input_idx}:a]aformat=sample_rates=44100:channel_layouts=mono[{audio_label}]"
-                        )
-                        concat_inputs.append(f"[{audio_label}]")
                         placed_ms = actual_ms if actual_ms > 0 else expected_ms
                         cursor_ms += placed_ms
                     elif expected_ms > 0 and actual_ms > expected_ms + 1.0:
                         ratio = actual_ms / expected_ms
                         if ratio <= 1.5:
-                            filter_parts.append(
-                                f"[{input_idx}:a]atempo={ratio:.6f},"
-                                f"aformat=sample_rates=44100:channel_layouts=mono[{audio_label}]"
-                            )
+                            af_filters.append(f"atempo={ratio:.6f}")
                             placed_ms = expected_ms
                             log.debug("segment_sped_up", index=i, factor=round(ratio, 3))
                         elif ratio <= 1.75:
                             stage = math.sqrt(ratio)
-                            filter_parts.append(
-                                f"[{input_idx}:a]atempo={stage:.6f},atempo={stage:.6f},"
-                                f"aformat=sample_rates=44100:channel_layouts=mono[{audio_label}]"
-                            )
+                            af_filters.append(f"atempo={stage:.6f},atempo={stage:.6f}")
                             placed_ms = expected_ms
                             log.debug("segment_sped_up_two_stage", index=i, factor=round(ratio, 3))
                         else:
                             stage = math.sqrt(1.75)
-                            filter_parts.append(
-                                f"[{input_idx}:a]atempo={stage:.6f},atempo={stage:.6f},"
-                                f"aformat=sample_rates=44100:channel_layouts=mono[{audio_label}]"
-                            )
+                            af_filters.append(f"atempo={stage:.6f},atempo={stage:.6f}")
                             placed_ms = actual_ms / 1.75
                             overflow_ms = placed_ms - expected_ms
                             log.warning(
@@ -195,28 +232,65 @@ class AudioStitcher:
                                 ratio=round(ratio, 3),
                                 overflow_ms=round(overflow_ms, 1),
                             )
-                        concat_inputs.append(f"[{audio_label}]")
                         cursor_ms += placed_ms
                     elif expected_ms > 0 and actual_ms > 0 and actual_ms < expected_ms - 1.0:
-                        filter_parts.append(
-                            f"[{input_idx}:a]aformat=sample_rates=44100:channel_layouts=mono[{audio_label}]"
-                        )
-                        concat_inputs.append(f"[{audio_label}]")
                         trail_ms = expected_ms - actual_ms
-                        trail_label = f"trail{i}"
-                        filter_parts.append(
-                            f"aevalsrc=exprs=0:d={trail_ms / 1000.0:.6f}:s=44100:c=mono[{trail_label}]"
-                        )
-                        concat_inputs.append(f"[{trail_label}]")
                         placed_ms = expected_ms
                         cursor_ms += expected_ms
                     else:
-                        filter_parts.append(
-                            f"[{input_idx}:a]aformat=sample_rates=44100:channel_layouts=mono[{audio_label}]"
-                        )
-                        concat_inputs.append(f"[{audio_label}]")
                         placed_ms = actual_ms if actual_ms > 0 else expected_ms
                         cursor_ms += placed_ms
+
+                    # Fast-path: copy uniform 44.1kHz mono 16-bit PCM WAV directly when no filter needed
+                    norm_path = _next_piece("norm")
+                    fast_copied = False
+                    if not af_filters and suffix == ".wav":
+                        fast_copied = await asyncio.to_thread(
+                            self._try_fast_copy_pcm_wav, seg_file, norm_path
+                        )
+                    if not fast_copied:
+                        seg_cmd = [
+                            ffmpeg_path,
+                            "-nostdin",
+                            "-y",
+                            "-v",
+                            "error",
+                            "-protocol_whitelist",
+                            "file,pipe",
+                            "-i",
+                            str(seg_file),
+                        ]
+                        if af_filters:
+                            seg_cmd.extend(["-af", ",".join(af_filters)])
+                        seg_cmd.extend(
+                            [
+                                "-ac",
+                                "1",
+                                "-ar",
+                                "44100",
+                                "-c:a",
+                                "pcm_s16le",
+                                "-f",
+                                "wav",
+                                str(norm_path),
+                            ]
+                        )
+                        rc_seg, _out_seg, err_seg = await run_subprocess_cancellable(
+                            seg_cmd,
+                            timeout=compute_ffmpeg_timeout(actual_ms, minimum=60.0),
+                            cancellation_token=cancellation_token,
+                        )
+                        if rc_seg != 0:
+                            err_txt = err_seg.decode(errors="replace") if err_seg else "Unknown"
+                            raise AudioProcessingError(
+                                f"FFmpeg segment normalization failed (seg {segment.index}): {err_txt[:400]}"
+                            )
+                    concat_entries.append(norm_path)
+
+                    if trail_ms > 0.5:
+                        trail_path = _next_piece("trail")
+                        await asyncio.to_thread(_write_silence_wav, trail_path, trail_ms)
+                        concat_entries.append(trail_path)
 
                     self.last_segment_timings.append(
                         {
@@ -230,59 +304,64 @@ class AudioStitcher:
                             "overlap_ms": float(overlap_ms),
                         }
                     )
-                    input_idx += 1
 
                 # Add final padding to match total duration when preserve_timing is enabled
-                if preserve_timing and concat_inputs and total_duration_ms > cursor_ms + 0.5:
+                if preserve_timing and concat_entries and total_duration_ms > cursor_ms + 0.5:
                     pad_ms = total_duration_ms - cursor_ms
-                    pad_sec = pad_ms / 1000.0
-                    filter_parts.append(
-                        f"aevalsrc=exprs=0:d={pad_sec:.6f}:s=44100:c=mono[padding]"
-                    )
-                    concat_inputs.append("[padding]")
+                    pad_path = _next_piece("pad")
+                    await asyncio.to_thread(_write_silence_wav, pad_path, pad_ms)
+                    concat_entries.append(pad_path)
 
-                if not concat_inputs:
-                    # Fallback if no valid segments
-                    total_sec = max(total_duration_ms, 100.0) / 1000.0
-                    filter_parts.append(
-                        f"aevalsrc=exprs=0:d={total_sec:.6f}:s=44100:c=mono[outa]"
-                    )
-                else:
-                    concat_filter = (
-                        "".join(concat_inputs) + f"concat=n={len(concat_inputs)}:v=0:a=1[outa]"
-                    )
-                    filter_parts.append(concat_filter)
+                if not concat_entries:
+                    fallback_ms = max(total_duration_ms, 100.0)
+                    fallback_path = _next_piece("empty")
+                    await asyncio.to_thread(_write_silence_wav, fallback_path, fallback_ms)
+                    concat_entries.append(fallback_path)
 
-                filtergraph = ";".join(filter_parts)
-
-                # Construct FFmpeg command writing to sibling atomic temp file first
-                cmd = [ffmpeg_path, "-nostdin", "-y"]
-                for inp in inputs:
-                    cmd.extend(["-protocol_whitelist", "file,pipe", "-i", inp])
-
-                cmd.extend(
-                    [
-                        "-filter_complex",
-                        filtergraph,
-                        "-map",
-                        "[outa]",
-                        "-ac",
-                        "1",
-                        "-ar",
-                        "44100",
-                        "-c:a",
-                        "pcm_s16le",
-                        "-f",
-                        "wav",
-                        str(tmp_output_path),
-                    ]
+                concat_list_path = temp_dir_path / "concat_list.txt"
+                concat_lines = [f"file '{_escape_concat_path(p)}'" for p in concat_entries]
+                await asyncio.to_thread(
+                    concat_list_path.write_text,
+                    "\n".join(concat_lines) + "\n",
+                    "utf-8",
                 )
 
-                log.debug("ffmpeg_stitching_cmd", command=" ".join(cmd))
+                # Single O(1) CLI-length concat command with 1 demuxer list FD
+                cmd = [
+                    ffmpeg_path,
+                    "-nostdin",
+                    "-y",
+                    "-v",
+                    "error",
+                    "-f",
+                    "concat",
+                    "-safe",
+                    "0",
+                    "-protocol_whitelist",
+                    "file,pipe",
+                    "-i",
+                    str(concat_list_path),
+                    "-ac",
+                    "1",
+                    "-ar",
+                    "44100",
+                    "-c:a",
+                    "pcm_s16le",
+                    "-f",
+                    "wav",
+                    str(tmp_output_path),
+                ]
 
+                log.debug(
+                    "ffmpeg_stitching_concat_cmd",
+                    argv_len=sum(len(a) for a in cmd),
+                    entries=len(concat_entries),
+                )
+
+                timeout_s = compute_ffmpeg_timeout(max(total_duration_ms, cursor_ms))
                 rc, _stdout, stderr = await run_subprocess_cancellable(
                     cmd,
-                    timeout=120.0,
+                    timeout=timeout_s,
                     cancellation_token=cancellation_token,
                 )
                 if rc != 0:
@@ -299,6 +378,7 @@ class AudioStitcher:
                     "stitching_completed",
                     output_path=str(output_path),
                     output_size_bytes=output_path.stat().st_size,
+                    entries=len(concat_entries),
                 )
 
                 return output_path
@@ -309,6 +389,23 @@ class AudioStitcher:
         except Exception as e:
             tmp_output_path.unlink(missing_ok=True)
             raise AudioProcessingError(f"Audio stitching failed ({type(e).__name__}): {e}")
+
+    @staticmethod
+    def _try_fast_copy_pcm_wav(src: Path, dst: Path) -> bool:
+        """Fast-copy a mono 44100Hz 16-bit PCM WAV without spawning ffmpeg."""
+        try:
+            with wave.open(str(src), "rb") as wf:
+                if (
+                    wf.getnchannels() == 1
+                    and wf.getsampwidth() == 2
+                    and wf.getframerate() == 44100
+                    and wf.getcomptype() == "NONE"
+                ):
+                    shutil.copyfile(src, dst)
+                    return True
+        except Exception:
+            return False
+        return False
 
     async def merge_video_and_audio(
         self,
@@ -367,10 +464,12 @@ class AudioStitcher:
             cmd.extend(["-f", mux_fmt_map[ext]])
         cmd.append(str(tmp_video_path))
 
+        audio_dur_s = await asyncio.to_thread(_read_wav_duration_sec, dubbed_audio_path)
+        merge_timeout = compute_ffmpeg_timeout((audio_dur_s or 0.0) * 1000.0)
         try:
             rc, _stdout, stderr = await run_subprocess_cancellable(
                 cmd,
-                timeout=120.0,
+                timeout=merge_timeout,
                 cancellation_token=cancellation_token,
             )
         except JobCancelledError:

@@ -109,6 +109,16 @@ class ArtifactStore:
         sha256 = compute_bytes_sha256(data)
         return target, sha256
 
+    def commit_input_file(self, job_id: str, temp_path: Path, suffix: str) -> Path:
+        """Atomically move a streamed temp upload into workspace/<job_id>/input<ext>."""
+        clean_suffix = suffix if suffix.startswith(".") else f".{suffix}"
+        target = self.workspace_dir(job_id) / f"input{clean_suffix}"
+        try:
+            os.replace(temp_path, target)
+        except OSError:
+            shutil.move(str(temp_path), str(target))
+        return target
+
     def save_artifact_bytes(self, job_id: str, filename: str, data: bytes) -> tuple[Path, str]:
         """Atomically persist a named artifact under artifacts/<job_id>/ and return (path, sha256)."""
         safe_name = Path(filename).name
