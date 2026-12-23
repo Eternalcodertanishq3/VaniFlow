@@ -341,6 +341,36 @@ class DubbingJobRequest(BaseModel):
         )
 
 
+class SegmentUpdateRequest(BaseModel):
+    """Partial update payload for PATCH /jobs/{job_id}/segments/{idx}."""
+
+    speaker_id: Optional[str] = None
+    start_ms: Optional[float] = Field(default=None, ge=0.0)
+    end_ms: Optional[float] = Field(default=None, ge=0.0)
+    original_text: Optional[str] = Field(default=None, max_length=10000)
+    translated_text: Optional[str] = Field(default=None, max_length=10000)
+
+    @field_validator("speaker_id")
+    @classmethod
+    def validate_speaker_id(cls, v: Optional[str]) -> Optional[str]:
+        if v is None or v == "":
+            return None
+        cleaned = v.strip()
+        if not VOICE_ID_PATTERN.fullmatch(cleaned):
+            raise ValueError("speaker_id must match ^[A-Za-z0-9_-]{1,64}$")
+        return cleaned
+
+    @model_validator(mode="after")
+    def validate_times(self) -> "SegmentUpdateRequest":
+        if (
+            self.start_ms is not None
+            and self.end_ms is not None
+            and self.end_ms <= self.start_ms
+        ):
+            raise ValueError("end_ms must be greater than start_ms")
+        return self
+
+
 class DubbingJobResponse(BaseModel):
     """API response for job creation/status."""
 
@@ -349,3 +379,11 @@ class DubbingJobResponse(BaseModel):
     progress_pct: float
     output_url: Optional[str] = None
     error: Optional[str] = None
+    source_language: Optional[str] = None
+    target_language: Optional[str] = None
+    tts_provider: Optional[str] = None
+    translation_provider: Optional[str] = None
+    current_stage: Optional[str] = None
+    created_at: Optional[str] = None
+    updated_at: Optional[str] = None
+    has_video: Optional[bool] = None

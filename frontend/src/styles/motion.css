@@ -1,0 +1,259 @@
+/* Creative Sovereign Studio Motion System — Silky GPU-composited keyframes */
+
+@keyframes vf-mesh-drift-a {
+  0%, 100% {
+    transform: translate3d(0%, 0%, 0) scale(1) rotate(0deg);
+  }
+  50% {
+    transform: translate3d(5%, 4%, 0) scale(1.08) rotate(8deg);
+  }
+}
+
+@keyframes vf-mesh-drift-b {
+  0%, 100% {
+    transform: translate3d(0%, 0%, 0) scale(1) rotate(0deg);
+  }
+  50% {
+    transform: translate3d(-6%, -3%, 0) scale(1.06) rotate(-10deg);
+  }
+}
+
+@keyframes vf-mesh-drift-c {
+  0%, 100% {
+    transform: translate3d(0%, 0%, 0) scale(0.98);
+  }
+  50% {
+    transform: translate3d(3%, -5%, 0) scale(1.05);
+  }
+}
+
+@keyframes vf-gateway-orbit-cw {
+  from { transform: rotate(0deg); }
+  to { transform: rotate(360deg); }
+}
+
+@keyframes vf-gateway-orbit-ccw {
+  from { transform: rotate(360deg); }
+  to { transform: rotate(0deg); }
+}
+
+@keyframes vf-gateway-breathe {
+  0%, 100% {
+    transform: scale(1);
+    opacity: 0.88;
+  }
+  50% {
+    transform: scale(1.035);
+    opacity: 1;
+  }
+}
+
+@keyframes vf-wave-pulse {
+  0%, 100% { transform: scaleY(0.45); }
+  50% { transform: scaleY(1); }
+}
+
+@keyframes vf-aperture-enter {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 14px, 0) scale(0.992);
+    filter: blur(4px);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+    filter: blur(0);
+  }
+}
+
+@keyframes vf-hero-rise {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 18px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes vf-script-enter {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, 18px, 0);
+    filter: blur(5px);
+  }
+  18% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+    filter: blur(0);
+  }
+  82% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+    filter: blur(0);
+  }
+  100% {
+    opacity: 0;
+    transform: translate3d(0, -16px, 0);
+    filter: blur(4px);
+  }
+}
+
+@keyframes vf-ribbon-flow {
+  0% { background-position: 0% 50%; }
+  50% { background-position: 100% 50%; }
+  100% { background-position: 0% 50%; }
+}
+
+@keyframes vf-pulse-ring {
+  0% {
+    transform: scale(0.92);
+    opacity: 0.72;
+  }
+  100% {
+    transform: scale(1.7);
+    opacity: 0;
+  }
+}
+
+@keyframes vf-spin-soft {
+  from { transform: rotate(0deg); }
+  to { transform: rotate(360deg); }
+}
+
+@keyframes vf-check-draw {
+  from { stroke-dashoffset: 34; }
+  to { stroke-dashoffset: 0; }
+}
+
+/* Orchestrated View Aperture Transition */
+.view-aperture {
+  animation: vf-aperture-enter 0.48s var(--ease-silk) both;
+}
+
+.hero-stagger-1 { animation: vf-hero-rise 0.62s var(--ease-silk) 0.04s both; }
+.hero-stagger-2 { animation: vf-hero-rise 0.68s var(--ease-silk) 0.12s both; }
+.hero-stagger-3 { animation: vf-hero-rise 0.72s var(--ease-silk) 0.2s both; }
+
+/* Ambient warm caustic light washes (sandstone dawn — zero neon) */
+.ambient-field {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: 0;
+  overflow: hidden;
+}
+
+.ambient-blob {
+  position: absolute;
+  border-radius: 50%;
+  filter: blur(90px);
+  will-change: transform;
+  opacity: 0.36;
+}
+
+.ambient-blob--indigo {
+  width: 48vw;
+  height: 48vw;
+  max-width: 680px;
+  max-height: 680px;
+  top: -18vw;
+  right: -10vw;
+  background: radial-gradient(circle, rgba(45, 43, 107, 0.34), rgba(122, 53, 102, 0.12) 60%, transparent 75%);
+  animation: vf-mesh-drift-a 22s ease-in-out infinite;
+}
+
+.ambient-blob--terracotta {
+  width: 42vw;
+  height: 42vw;
+  max-width: 580px;
+  max-height: 580px;
+  bottom: -14vw;
+  left: -12vw;
+  background: radial-gradient(circle, rgba(196, 90, 40, 0.24), rgba(212, 150, 59, 0.14) 58%, transparent 76%);
+  animation: vf-mesh-drift-b 26s ease-in-out infinite;
+}
+
+.ambient-blob--teal {
+  width: 34vw;
+  height: 34vw;
+  max-width: 460px;
+  max-height: 460px;
+  top: 40%;
+  left: 36%;
+  background: radial-gradient(circle, rgba(26, 107, 98, 0.12), transparent 70%);
+  animation: vf-mesh-drift-c 30s ease-in-out infinite;
+}
+
+/* Tactile Warm Alabaster Spotlight Sheen on Surface Cards */
+.surface-sheen {
+  position: relative;
+  overflow: hidden;
+}
+
+.surface-sheen::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: radial-gradient(
+    420px circle at var(--mx, 50%) var(--my, 50%),
+    rgba(212, 150, 59, 0.08),
+    rgba(122, 53, 102, 0.04) 36%,
+    transparent 65%
+  );
+  opacity: 0;
+  transition: opacity 0.45s var(--ease-silk);
+  pointer-events: none;
+  z-index: 0;
+}
+
+.surface-sheen:hover::before {
+  opacity: 1;
+}
+
+.surface-sheen > * {
+  position: relative;
+  z-index: 1;
+}
+
+/* Smooth Grid-Template-Rows Accordion */
+.accordion-shell {
+  display: grid;
+  grid-template-rows: 0fr;
+  transition: grid-template-rows 0.44s var(--ease-silk);
+}
+
+.accordion-shell.is-open {
+  grid-template-rows: 1fr;
+}
+
+.accordion-inner {
+  overflow: hidden;
+}
+
+/* Respect Reduced Motion strictly (WCAG 2.2 SC 2.3.3) */
+@media (prefers-reduced-motion: reduce) {
+  .ambient-blob,
+  .gw-orbit-cw,
+  .gw-orbit-ccw,
+  .gw-breathe,
+  .brand-wave-bar,
+  .script-morph-active,
+  .pipeline-beam,
+  .status-ping,
+  .spinner-ring,
+  .view-aperture,
+  .hero-stagger-1,
+  .hero-stagger-2,
+  .hero-stagger-3 {
+    animation: none !important;
+  }
+
+  *,
+  *::before,
+  *::after {
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}

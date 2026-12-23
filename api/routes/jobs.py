@@ -13,14 +13,15 @@ from pathlib import Path
 from typing import Annotated, Any, Literal
 
 import structlog
-from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile
-from fastapi.responses import FileResponse
-from pydantic import UUID4, AfterValidator, ValidationError
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Request, UploadFile
+from fastapi.responses import FileResponse, StreamingResponse
+from pydantic import UUID4, AfterValidator, BaseModel, Field, ValidationError
 
 from api.dependencies import (
     get_artifact_store,
     get_current_principal,
     get_job_repo,
+    get_pipeline,
     get_settings,
 )
 from api.middleware.auth_middleware import AuthPrincipal
@@ -30,10 +31,12 @@ from vaaniflow.config import Settings
 from vaaniflow.models import (
     CLONING_TTS_PROVIDERS,
     VOICE_ID_PATTERN,
+    AudioSegment,
     DubbingJob,
     DubbingJobConfig,
     DubbingJobResponse,
     JobStatus,
+    SegmentUpdateRequest,
     SpeakerProfile,
     SpeakerUpdateRequest,
     SupportedLanguage,
@@ -41,8 +44,11 @@ from vaaniflow.models import (
     TranslationProvider,
     TTSProvider,
 )
-from vaaniflow.repository.sql_job_repository import SQLJobRepository
+from vaaniflow.pipeline import VaaniFlowPipeline
+from vaaniflow.repository.sql_job_repository import TERMINAL_DB_JOB_STATUSES, SQLJobRepository
 from vaaniflow.storage.artifact_store import ArtifactStore
+from vaaniflow.subtitles.generator import SubtitleGenerator
+from vaaniflow.utils.logging import redact_sensitive_text
 
 router = APIRouter()
 log = structlog.get_logger(__name__)
@@ -57,6 +63,29 @@ def _validate_voice_id_param(v: str | None) -> str | None:
 
 
 VoiceIdForm = Annotated[str | None, Form(), AfterValidator(_validate_voice_id_param)]
+
+
+_VIDEO_EXTENSIONS = frozenset({".mp4", ".webm", ".mkv", ".avi", ".mov"})
+
+
+def _job_to_response(job: DubbingJob) -> DubbingJobResponse:
+    ext = Path(job.output_path).suffix.lower() if job.output_path else ""
+    has_video = ext in _VIDEO_EXTENSIONS if ext else None
+    return DubbingJobResponse(
+        job_id=job.job_id,
+        status=job.status,
+        progress_pct=job.progress_pct,
+        output_url=f"/jobs/{job.job_id}/download" if job.status == JobStatus.COMPLETED else None,
+        error=job.error_message,
+        source_language=job.config.source_language.value,
+        target_language=job.config.target_language.value,
+        tts_provider=job.config.tts_provider.value,
+        translation_provider=job.config.translation_provider.value,
+        current_stage=job.current_stage,
+        created_at=job.created_at.isoformat() if job.created_at else None,
+        updated_at=job.updated_at.isoformat() if job.updated_at else None,
+        has_video=has_video,
+    )
 
 
 def _enforce_job_ownership(
@@ -320,12 +349,471 @@ async def get_job_status(
         f"Job {job_id_str} not found",
     )
 
-    return DubbingJobResponse(
-        job_id=job.job_id,
-        status=job.status,
-        progress_pct=job.progress_pct,
-        output_url=f"/jobs/{job_id_str}/download" if job.status == JobStatus.COMPLETED else None,
-        error=job.error_message,
+    return _job_to_response(job)
+
+
+@router.get("/{job_id}/stages")
+async def list_job_stages(
+    job_id: UUID4,
+    principal: AuthPrincipal = Depends(get_current_principal),
+    job_repo: SQLJobRepository = Depends(get_job_repo),
+):
+    """List persisted pipeline stage checkpoints for a job."""
+    job_id_str = str(job_id)
+    _enforce_job_ownership(
+        await job_repo.get(job_id_str),
+        principal,
+        f"Job {job_id_str} not found",
+    )
+    stages = await job_repo.get_stages(job_id_str)
+    return [
+        {
+            "stage_name": st["stage_name"],
+            "status": st["status"],
+            "progress_pct": st["progress_pct"],
+            "started_at": st["started_at"].isoformat() if st.get("started_at") else None,
+            "completed_at": st["completed_at"].isoformat() if st.get("completed_at") else None,
+            "metadata": st.get("metadata"),
+        }
+        for st in stages
+    ]
+
+
+@router.get("/{job_id}/events")
+async def stream_job_events(
+    job_id: UUID4,
+    request: Request,
+    principal: AuthPrincipal = Depends(get_current_principal),
+    job_repo: SQLJobRepository = Depends(get_job_repo),
+):
+    """
+    Server-Sent Events (`text/event-stream`) streaming live job progress, stage
+    transitions, and segment counts until the job reaches a terminal state.
+    """
+    job_id_str = str(job_id)
+    initial_job = _enforce_job_ownership(
+        await job_repo.get(job_id_str),
+        principal,
+        f"Job {job_id_str} not found",
+    )
+
+    async def _event_stream():
+        last_signature: tuple[Any, ...] | None = None
+        idle_ticks = 0
+        max_ticks = 900  # ~15 minutes at 1s interval
+        try:
+            for tick in range(max_ticks):
+                if await request.is_disconnected():
+                    break
+                current = initial_job if tick == 0 else await job_repo.get(job_id_str)
+                if current is None:
+                    yield f"event: error\ndata: {json.dumps({'detail': 'Job not found'})}\n\n"
+                    break
+                stages = await job_repo.get_stages(job_id_str)
+                stages_payload = [
+                    {
+                        "stage_name": st["stage_name"],
+                        "status": st["status"],
+                        "progress_pct": st["progress_pct"],
+                        "started_at": st["started_at"].isoformat() if st.get("started_at") else None,
+                        "completed_at": st["completed_at"].isoformat() if st.get("completed_at") else None,
+                    }
+                    for st in stages
+                ]
+                signature = (
+                    current.status.value,
+                    round(float(current.progress_pct), 2),
+                    current.current_stage,
+                    current.error_message,
+                    tuple((s["stage_name"], s["status"], s["progress_pct"]) for s in stages_payload),
+                )
+                if signature != last_signature:
+                    payload = {
+                        **_job_to_response(current).model_dump(),
+                        "stages": stages_payload,
+                    }
+                    yield f"event: progress\ndata: {json.dumps(payload, ensure_ascii=False)}\n\n"
+                    last_signature = signature
+                    idle_ticks = 0
+                else:
+                    idle_ticks += 1
+                    if idle_ticks >= 10:
+                        yield ": keep-alive\n\n"
+                        idle_ticks = 0
+
+                if current.status.value in TERMINAL_DB_JOB_STATUSES:
+                    done_payload = _job_to_response(current).model_dump()
+                    yield f"event: done\ndata: {json.dumps(done_payload, ensure_ascii=False)}\n\n"
+                    break
+
+                await asyncio.sleep(0.75)
+        except asyncio.CancelledError:
+            return
+
+    return StreamingResponse(
+        _event_stream(),
+        media_type="text/event-stream",
+        headers={
+            "Cache-Control": "no-cache",
+            "Connection": "keep-alive",
+            "X-Accel-Buffering": "no",
+        },
+    )
+
+
+@router.get("/{job_id}/segments")
+async def list_job_segments(
+    job_id: UUID4,
+    principal: AuthPrincipal = Depends(get_current_principal),
+    job_repo: SQLJobRepository = Depends(get_job_repo),
+):
+    """List persisted transcript/translation segments for human-in-the-loop editing."""
+    job_id_str = str(job_id)
+    _enforce_job_ownership(
+        await job_repo.get(job_id_str),
+        principal,
+        f"Job {job_id_str} not found",
+    )
+    return await job_repo.get_segments(job_id_str)
+
+
+@router.patch("/{job_id}/segments/{idx}")
+async def update_job_segment(
+    job_id: UUID4,
+    idx: int,
+    payload: SegmentUpdateRequest,
+    principal: AuthPrincipal = Depends(get_current_principal),
+    job_repo: SQLJobRepository = Depends(get_job_repo),
+):
+    """Edit a single segment's transcript, translation, speaker assignment, or timing."""
+    if idx < 0:
+        raise HTTPException(status_code=422, detail="Segment index must be >= 0")
+    job_id_str = str(job_id)
+    _enforce_job_ownership(
+        await job_repo.get(job_id_str),
+        principal,
+        f"Job {job_id_str} not found",
+    )
+    existing = await job_repo.get_segment(job_id_str, idx)
+    if existing is None:
+        raise HTTPException(status_code=404, detail=f"Segment {idx} not found")
+
+    next_start = payload.start_ms if payload.start_ms is not None else float(existing["start_ms"])
+    next_end = payload.end_ms if payload.end_ms is not None else float(existing["end_ms"])
+    if next_end <= next_start:
+        raise HTTPException(status_code=422, detail="end_ms must be greater than start_ms")
+
+    updated = await job_repo.update_segment(
+        job_id_str,
+        idx,
+        speaker_id=payload.speaker_id,
+        speaker_id_set="speaker_id" in payload.model_fields_set,
+        start_ms=payload.start_ms,
+        end_ms=payload.end_ms,
+        original_text=payload.original_text,
+        translated_text=payload.translated_text,
+        translated_text_set="translated_text" in payload.model_fields_set,
+    )
+    if updated is None:
+        raise HTTPException(status_code=404, detail=f"Segment {idx} not found")
+    return updated
+
+
+class ResynthesizeSegmentRequest(BaseModel):
+    """Optional overrides when re-synthesizing a single segment."""
+
+    text: str | None = Field(default=None, max_length=10000)
+    voice_id: str | None = Field(default=None, max_length=64)
+    tts_provider: TTSProvider | None = None
+
+
+@router.post("/{job_id}/segments/{idx}/resynthesize")
+async def resynthesize_job_segment(
+    job_id: UUID4,
+    idx: int,
+    payload: ResynthesizeSegmentRequest | None = None,
+    principal: AuthPrincipal = Depends(get_current_principal),
+    job_repo: SQLJobRepository = Depends(get_job_repo),
+    artifact_store: ArtifactStore = Depends(get_artifact_store),
+    pipeline: VaaniFlowPipeline = Depends(get_pipeline),
+    app_settings: Settings = Depends(get_settings),
+):
+    """Re-synthesize a single edited segment without re-running ASR or translation."""
+    if idx < 0:
+        raise HTTPException(status_code=422, detail="Segment index must be >= 0")
+    job_id_str = str(job_id)
+    job = _enforce_job_ownership(
+        await job_repo.get(job_id_str),
+        principal,
+        f"Job {job_id_str} not found",
+    )
+    existing = await job_repo.get_segment(job_id_str, idx)
+    if existing is None:
+        raise HTTPException(status_code=404, detail=f"Segment {idx} not found")
+
+    req = payload or ResynthesizeSegmentRequest()
+    chosen_provider = req.tts_provider or job.config.tts_provider
+    if chosen_provider == TTSProvider.GTTS and (
+        app_settings.strict_privacy_mode or not app_settings.allow_unauthenticated_consumer_fallback
+    ):
+        raise HTTPException(
+            status_code=400, detail="gTTS consumer endpoint is blocked by STRICT_PRIVACY_MODE"
+        )
+    if app_settings.offline_mode and chosen_provider in {
+        TTSProvider.SARVAM,
+        TTSProvider.ELEVENLABS,
+        TTSProvider.GTTS,
+    }:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Cloud TTS provider '{chosen_provider.value}' is blocked while OFFLINE_MODE=true",
+        )
+    if chosen_provider in CLONING_TTS_PROVIDERS and not job.config.clone_consent_attested:
+        raise HTTPException(
+            status_code=400,
+            detail="Voice cloning requires explicit clone_consent_attested=true on the job",
+        )
+
+    text_to_synth = (
+        req.text if req.text is not None else (existing.get("translated_text") or existing.get("original_text") or "")
+    ).strip()
+    if not text_to_synth:
+        raise HTTPException(status_code=422, detail="Segment has no text to synthesize")
+
+    voice_id = req.voice_id
+    if voice_id is not None and voice_id != "" and not VOICE_ID_PATTERN.fullmatch(voice_id):
+        raise HTTPException(status_code=422, detail="Invalid voice_id format")
+    if not voice_id and existing.get("speaker_id"):
+        speaker = await job_repo.get_speaker(job_id_str, str(existing["speaker_id"]))
+        if speaker and speaker.target_voice_id:
+            voice_id = speaker.target_voice_id
+        elif str(existing["speaker_id"]) in job.config.speaker_voice_map:
+            voice_id = job.config.speaker_voice_map[str(existing["speaker_id"])]
+    if not voice_id:
+        voice_id = job.config.voice_id
+
+    from vaaniflow.providers.tts.base import TTSSynthesisRequest
+
+    tts_engine = pipeline.tts_providers.get(chosen_provider)
+    if tts_engine is None:
+        raise HTTPException(
+            status_code=400, detail=f"TTS provider '{chosen_provider.value}' is not available"
+        )
+
+    try:
+        synth_response = await tts_engine.synthesize(
+            TTSSynthesisRequest(
+                text=text_to_synth,
+                language=job.config.target_language.value,
+                voice_id=voice_id,
+                loudness=job.config.loudness,
+                speaker_id=existing.get("speaker_id"),
+                clone_consent_attested=bool(job.config.clone_consent_attested),
+            )
+        )
+        audio_bytes = synth_response.audio_bytes
+    except Exception as exc:
+        log.warning(
+            "segment_resynth_failed",
+            job_id=job_id_str,
+            idx=idx,
+            provider=chosen_provider.value,
+            error=redact_sensitive_text(str(exc)),
+        )
+        raise HTTPException(
+            status_code=503,
+            detail=f"Segment re-synthesis failed ({chosen_provider.value}): {redact_sensitive_text(str(exc))[:200]}",
+        ) from exc
+
+    if not audio_bytes:
+        raise HTTPException(status_code=502, detail="TTS provider returned empty audio")
+
+    ext = ".mp3" if audio_bytes[:3] == b"ID3" or audio_bytes[:2] == b"\xff\xfb" else ".wav"
+    artifact_path, sha256_hex = await asyncio.to_thread(
+        artifact_store.save_artifact_bytes,
+        job_id_str,
+        f"seg_{idx}_resynth{ext}",
+        audio_bytes,
+    )
+    expires_at = (
+        datetime.now(timezone.utc) + timedelta(seconds=app_settings.artifact_retention_seconds)
+        if app_settings.artifact_retention_seconds > 0
+        else None
+    )
+    artifact_id = await job_repo.register_artifact(
+        job_id=job_id_str,
+        kind="segment_audio",
+        storage_path=str(artifact_path),
+        sha256=sha256_hex,
+        size_bytes=len(audio_bytes),
+        expires_at=expires_at,
+    )
+    updated = await job_repo.update_segment(
+        job_id_str,
+        idx,
+        translated_text=text_to_synth,
+        translated_text_set=True,
+        qc_status="pass",
+        audio_artifact_id=artifact_id,
+        audio_artifact_id_set=True,
+    )
+    return {
+        "segment": updated,
+        "artifact_id": artifact_id,
+        "download_url": f"/jobs/{job_id_str}/artifacts/{artifact_id}/download",
+        "size_bytes": len(audio_bytes),
+    }
+
+
+@router.post("/{job_id}/subtitles/export")
+async def export_edited_subtitles(
+    job_id: UUID4,
+    principal: AuthPrincipal = Depends(get_current_principal),
+    job_repo: SQLJobRepository = Depends(get_job_repo),
+    artifact_store: ArtifactStore = Depends(get_artifact_store),
+    app_settings: Settings = Depends(get_settings),
+):
+    """Regenerate and persist SRT/VTT subtitles from current edited segments."""
+    job_id_str = str(job_id)
+    _enforce_job_ownership(
+        await job_repo.get(job_id_str),
+        principal,
+        f"Job {job_id_str} not found",
+    )
+    rows = await job_repo.get_segments(job_id_str)
+    if not rows:
+        raise HTTPException(status_code=404, detail="No segments available to export subtitles")
+
+    segments = [
+        AudioSegment(
+            index=int(r["idx"]),
+            start_ms=float(r["start_ms"]),
+            end_ms=float(r["end_ms"]),
+            duration_ms=max(1.0, float(r["end_ms"]) - float(r["start_ms"])),
+            original_text=str(r["original_text"]),
+            translated_text=r.get("translated_text"),
+            speaker_id=r.get("speaker_id"),
+        )
+        for r in rows
+    ]
+    job_out_dir = artifact_store.artifact_dir(job_id_str, create=True)
+    generator = SubtitleGenerator(
+        enabled=True,
+        output_dir=str(job_out_dir),
+        max_chars_per_line=app_settings.subtitle_max_chars_per_line,
+        max_lines=app_settings.subtitle_max_lines,
+    )
+    srt_path = await asyncio.to_thread(generator.generate_srt, segments, job_id_str)
+    vtt_path = await asyncio.to_thread(generator.generate_vtt, segments, job_id_str)
+
+    expires_at = (
+        datetime.now(timezone.utc) + timedelta(seconds=app_settings.artifact_retention_seconds)
+        if app_settings.artifact_retention_seconds > 0
+        else None
+    )
+    for kind, path in (("srt", srt_path), ("vtt", vtt_path)):
+        if path is None:
+            continue
+        size_bytes = path.stat().st_size
+        await job_repo.register_artifact(
+            job_id=job_id_str,
+            kind=kind,
+            storage_path=str(path),
+            size_bytes=size_bytes,
+            expires_at=expires_at,
+        )
+
+    return {
+        "job_id": job_id_str,
+        "srt_url": f"/jobs/{job_id_str}/subtitles/srt",
+        "vtt_url": f"/jobs/{job_id_str}/subtitles/vtt",
+        "segment_count": len(segments),
+    }
+
+
+@router.get("/{job_id}/artifacts")
+async def list_job_artifacts(
+    job_id: UUID4,
+    kind: str | None = Query(default=None, max_length=32),
+    principal: AuthPrincipal = Depends(get_current_principal),
+    job_repo: SQLJobRepository = Depends(get_job_repo),
+):
+    """List downloadable artifacts (input, output, stems, subtitles, segments) for a job."""
+    job_id_str = str(job_id)
+    _enforce_job_ownership(
+        await job_repo.get(job_id_str),
+        principal,
+        f"Job {job_id_str} not found",
+    )
+    artifacts = await job_repo.get_artifacts(job_id_str, kind=kind)
+    return [
+        {
+            "artifact_id": a["artifact_id"],
+            "kind": a["kind"],
+            "size_bytes": a["size_bytes"],
+            "sha256": a["sha256"],
+            "created_at": a["created_at"].isoformat() if a.get("created_at") else None,
+            "download_url": f"/jobs/{job_id_str}/artifacts/{a['artifact_id']}/download",
+        }
+        for a in artifacts
+    ]
+
+
+@router.get("/{job_id}/artifacts/{artifact_id}/download")
+async def download_job_artifact(
+    job_id: UUID4,
+    artifact_id: UUID4,
+    principal: AuthPrincipal = Depends(get_current_principal),
+    job_repo: SQLJobRepository = Depends(get_job_repo),
+    artifact_store: ArtifactStore = Depends(get_artifact_store),
+    app_settings: Settings = Depends(get_settings),
+):
+    """Download a specific BOLA-checked, path-contained job artifact (for A/B stems & segments)."""
+    job_id_str = str(job_id)
+    artifact_id_str = str(artifact_id)
+    _enforce_job_ownership(
+        await job_repo.get(job_id_str),
+        principal,
+        "Job not found",
+    )
+    record = await job_repo.get_artifact(job_id_str, artifact_id_str)
+    if record is None:
+        raise HTTPException(status_code=404, detail="Artifact not found")
+
+    output_root = Path(app_settings.output_dir).resolve()
+    artifacts_root = artifact_store.artifacts_dir.resolve()
+    workspaces_root = artifact_store.workspaces_dir.resolve()
+    resolved = Path(record["storage_path"]).resolve()
+    if not (
+        resolved.is_relative_to(output_root)
+        or resolved.is_relative_to(artifacts_root)
+        or resolved.is_relative_to(workspaces_root)
+    ):
+        raise HTTPException(status_code=403, detail="Access denied")
+    if not resolved.exists() or not resolved.is_file():
+        raise HTTPException(status_code=404, detail="Artifact file not found")
+
+    ext = resolved.suffix.lower() or ".bin"
+    media_types = {
+        ".mp4": "video/mp4",
+        ".webm": "video/webm",
+        ".mkv": "video/x-matroska",
+        ".avi": "video/x-msvideo",
+        ".mov": "video/quicktime",
+        ".mp3": "audio/mpeg",
+        ".wav": "audio/wav",
+        ".ogg": "audio/ogg",
+        ".m4a": "audio/mp4",
+        ".flac": "audio/flac",
+        ".srt": "text/srt",
+        ".vtt": "text/vtt",
+        ".json": "application/json",
+    }
+    media_type = media_types.get(ext, "application/octet-stream")
+    return FileResponse(
+        str(resolved),
+        media_type=media_type,
+        filename=f"{record['kind']}_{artifact_id_str[:8]}{ext}",
     )
 
 
@@ -550,20 +1038,18 @@ async def update_job_speaker(
 
 @router.get("/", response_model=list[DubbingJobResponse])
 async def list_jobs(
+    limit: int = Query(default=50, ge=1, le=200),
+    offset: int = Query(default=0, ge=0),
+    status: JobStatus | None = Query(default=None),
     principal: AuthPrincipal = Depends(get_current_principal),
     job_repo: SQLJobRepository = Depends(get_job_repo),
 ):
-    """List dubbing jobs owned by the authenticated caller."""
-    jobs = await job_repo.list_by_owner(principal.user_id, principal.tenant_id)
-    return [
-        DubbingJobResponse(
-            job_id=job.job_id,
-            status=job.status,
-            progress_pct=job.progress_pct,
-            output_url=f"/jobs/{job.job_id}/download"
-            if job.status == JobStatus.COMPLETED
-            else None,
-            error=job.error_message,
-        )
-        for job in jobs
-    ]
+    """List paginated dubbing jobs owned by the authenticated caller."""
+    jobs = await job_repo.list_by_owner(
+        principal.user_id,
+        principal.tenant_id,
+        limit=limit,
+        offset=offset,
+        status=status,
+    )
+    return [_job_to_response(job) for job in jobs]

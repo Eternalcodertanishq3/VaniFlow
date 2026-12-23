@@ -14,13 +14,14 @@ from fastapi.responses import FileResponse, JSONResponse, Response
 from api.middleware.auth_middleware import APIKeyAuthMiddleware, validate_startup_security
 from api.middleware.logging_middleware import LoggingMiddleware
 from api.middleware.security_headers import SecurityHeadersMiddleware, apply_security_headers
-from api.routes import health, jobs, metrics, stats, voices
+from api.routes import health, jobs, metrics, models, stats, voices
 from vaaniflow.config import Settings, apply_offline_env_guards, settings
 from vaaniflow.utils.logging import redact_sensitive_text, setup_logging
 
 log = structlog.get_logger(__name__)
 
 UI_INDEX_PATH = Path(__file__).resolve().parent.parent / "ui" / "index.html"
+FRONTEND_DIST_INDEX_PATH = Path(__file__).resolve().parent.parent / "frontend" / "dist" / "index.html"
 
 _FAVICON_SVG = (
     '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">'
@@ -76,7 +77,7 @@ def create_app(app_settings: Settings | None = None) -> FastAPI:
 
     application = FastAPI(
         title="VaaniFlow",
-        description="Multilingual async dubbing pipeline API — supports 11 Indian languages",
+        description="Multilingual async dubbing pipeline API — supports 10 Indian languages + English",
         version="2.0.0",
         lifespan=_build_lifespan(app_settings),
         docs_url=None if is_prod else "/docs",
@@ -94,7 +95,7 @@ def create_app(app_settings: Settings | None = None) -> FastAPI:
     application.add_middleware(
         CORSMiddleware,
         allow_origins=cors_origins,
-        allow_methods=["GET", "POST", "DELETE", "OPTIONS"],
+        allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
         allow_headers=["Content-Type", "X-API-Key", "Authorization", "X-Request-ID"],
     )
     application.add_middleware(TrustedHostMiddleware, allowed_hosts=allowed_hosts)
@@ -103,13 +104,16 @@ def create_app(app_settings: Settings | None = None) -> FastAPI:
     application.include_router(health.router, prefix="/health", tags=["health"])
     application.include_router(jobs.router, prefix="/jobs", tags=["jobs"])
     application.include_router(voices.router, prefix="/voices", tags=["voices"])
+    application.include_router(models.router, tags=["models-and-config"])
     application.include_router(metrics.router, tags=["observability"])
     application.include_router(stats.router, tags=["cost-optimization"])
 
     @application.get("/", include_in_schema=False)
     @application.get("/ui", include_in_schema=False)
     async def serve_ui():
-        """Serve single-page HTML web interface."""
+        """Serve the offline-ready VaaniFlow Workstation SPA (fallback to legacy single-file UI)."""
+        if FRONTEND_DIST_INDEX_PATH.exists():
+            return FileResponse(str(FRONTEND_DIST_INDEX_PATH))
         if UI_INDEX_PATH.exists():
             return FileResponse(str(UI_INDEX_PATH))
         return JSONResponse({"message": "VaaniFlow API v2.0.0. UI not found."})

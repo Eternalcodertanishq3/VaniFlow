@@ -171,14 +171,25 @@ class SQLJobRepository:
             result = await session.execute(select(JobRow).order_by(JobRow.created_at.desc()))
             return [_row_to_job(row) for row in result.scalars().all()]
 
-    async def list_by_owner(self, owner_id: str, tenant_id: str) -> list[DubbingJob]:
+    async def list_by_owner(
+        self,
+        owner_id: str,
+        tenant_id: str,
+        *,
+        limit: int = 200,
+        offset: int = 0,
+        status: JobStatus | None = None,
+    ) -> list[DubbingJob]:
         await self.db.ensure_initialized()
+        stmt = select(JobRow).where(
+            JobRow.owner_id == owner_id,
+            JobRow.tenant_id == tenant_id,
+        )
+        if status is not None:
+            stmt = stmt.where(JobRow.status == status.value)
+        stmt = stmt.order_by(JobRow.created_at.desc()).offset(max(0, offset)).limit(max(1, min(limit, 500)))
         async with self.db.session() as session:
-            result = await session.execute(
-                select(JobRow)
-                .where(JobRow.owner_id == owner_id, JobRow.tenant_id == tenant_id)
-                .order_by(JobRow.created_at.desc())
-            )
+            result = await session.execute(stmt)
             return [_row_to_job(row) for row in result.scalars().all()]
 
     async def count_active_jobs(self, tenant_id: str | None = None) -> int:
@@ -711,6 +722,23 @@ class SQLJobRepository:
                         if art_id is not None:
                             existing.audio_artifact_id = art_id
 
+    @staticmethod
+    def _segment_row_to_dict(r: JobSegmentRow) -> dict[str, Any]:
+        return {
+            "idx": r.idx,
+            "speaker_id": r.speaker_id,
+            "start_ms": r.start_ms,
+            "end_ms": r.end_ms,
+            "original_text": r.original_text,
+            "translated_text": r.translated_text,
+            "emotion": json.loads(r.emotion_json) if r.emotion_json else None,
+            "word_timestamps": (
+                json.loads(r.word_timestamps_json) if r.word_timestamps_json else None
+            ),
+            "qc_status": r.qc_status,
+            "audio_artifact_id": r.audio_artifact_id,
+        }
+
     async def get_segments(self, job_id: str) -> list[dict[str, Any]]:
         await self.db.ensure_initialized()
         async with self.db.session() as session:
@@ -721,23 +749,66 @@ class SQLJobRepository:
                     .order_by(JobSegmentRow.idx.asc())
                 )
             ).scalars().all()
-            return [
-                {
-                    "idx": r.idx,
-                    "speaker_id": r.speaker_id,
-                    "start_ms": r.start_ms,
-                    "end_ms": r.end_ms,
-                    "original_text": r.original_text,
-                    "translated_text": r.translated_text,
-                    "emotion": json.loads(r.emotion_json) if r.emotion_json else None,
-                    "word_timestamps": (
-                        json.loads(r.word_timestamps_json) if r.word_timestamps_json else None
-                    ),
-                    "qc_status": r.qc_status,
-                    "audio_artifact_id": r.audio_artifact_id,
-                }
-                for r in rows
-            ]
+            return [self._segment_row_to_dict(r) for r in rows]
+
+    async def get_segment(self, job_id: str, idx: int) -> dict[str, Any] | None:
+        await self.db.ensure_initialized()
+        async with self.db.session() as session:
+            row = (
+                await session.execute(
+                    select(JobSegmentRow).where(
+                        JobSegmentRow.job_id == job_id,
+                        JobSegmentRow.idx == idx,
+                    )
+                )
+            ).scalar_one_or_none()
+            return self._segment_row_to_dict(row) if row is not None else None
+
+    async def update_segment(
+        self,
+        job_id: str,
+        idx: int,
+        *,
+        speaker_id: str | None = None,
+        speaker_id_set: bool = False,
+        start_ms: float | None = None,
+        end_ms: float | None = None,
+        original_text: str | None = None,
+        translated_text: str | None = None,
+        translated_text_set: bool = False,
+        qc_status: str | None = None,
+        audio_artifact_id: str | None = None,
+        audio_artifact_id_set: bool = False,
+    ) -> dict[str, Any] | None:
+        await self.db.ensure_initialized()
+        async with self.db.session() as session:
+            async with session.begin():
+                row = (
+                    await session.execute(
+                        select(JobSegmentRow).where(
+                            JobSegmentRow.job_id == job_id,
+                            JobSegmentRow.idx == idx,
+                        )
+                    )
+                ).scalar_one_or_none()
+                if row is None:
+                    return None
+                if speaker_id_set:
+                    row.speaker_id = speaker_id
+                if start_ms is not None:
+                    row.start_ms = float(start_ms)
+                if end_ms is not None:
+                    row.end_ms = float(end_ms)
+                if original_text is not None:
+                    row.original_text = original_text
+                if translated_text_set:
+                    row.translated_text = translated_text
+                if qc_status is not None:
+                    row.qc_status = qc_status
+                if audio_artifact_id_set:
+                    row.audio_artifact_id = audio_artifact_id
+                await session.flush()
+                return self._segment_row_to_dict(row)
 
     async def save_speakers(
         self,
@@ -910,6 +981,30 @@ class SQLJobRepository:
                     )
                 )
         return aid
+
+    async def get_artifact(self, job_id: str, artifact_id: str) -> dict[str, Any] | None:
+        await self.db.ensure_initialized()
+        async with self.db.session() as session:
+            row = (
+                await session.execute(
+                    select(ArtifactRow).where(
+                        ArtifactRow.job_id == job_id,
+                        ArtifactRow.artifact_id == artifact_id,
+                    )
+                )
+            ).scalar_one_or_none()
+            if row is None:
+                return None
+            return {
+                "artifact_id": row.artifact_id,
+                "job_id": row.job_id,
+                "kind": row.kind,
+                "sha256": row.sha256,
+                "storage_path": row.storage_path,
+                "size_bytes": row.size_bytes,
+                "created_at": _ensure_utc(row.created_at),
+                "expires_at": _ensure_utc(row.expires_at),
+            }
 
     async def get_artifacts(self, job_id: str, kind: str | None = None) -> list[dict[str, Any]]:
         await self.db.ensure_initialized()

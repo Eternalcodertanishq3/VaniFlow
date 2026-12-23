@@ -44,3 +44,8 @@ dump.rdb
 
 # Machine-local verified model lock file
 models/installed.lock
+
+# Frontend dependencies (compiled frontend/dist/index.html is kept for zero-CDN serving)
+frontend/node_modules/
+!frontend/dist/
+!frontend/dist/index.html

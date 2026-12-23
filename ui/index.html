@@ -3,6 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="description" content="VaaniFlow — multilingual dubbing workstation supporting 10 Indian languages and English with offline-first AI models.">
 <title>VaaniFlow — Multilingual Dubbing</title>
 <link rel="icon" type="image/svg+xml" href="/favicon.ico">
 <style>
@@ -43,7 +44,7 @@
     background: rgba(255,255,255,0.55); top: 5px; left: 6px;
   }
   .brand-name { font-size: 21px; font-weight: 600; letter-spacing: -0.02em; color: #1C1A14; }
-  .brand-sub { font-size: 13px; color: #8C8678; margin: 0 0 24px 40px; }
+  .brand-sub { font-size: 13px; color: #595347; margin: 0 0 24px 40px; }
 
   .dz {
     border-radius: 22px; background: #F2F0E9;
@@ -64,7 +65,7 @@
   }
   @keyframes floaty { 0%,100% { transform: translateY(0); } 50% { transform: translateY(-4px); } }
   .dz-text { font-size: 14px; color: #3A372E; font-weight: 500; }
-  .dz-sub { font-size: 12px; color: #A7A192; margin-top: 4px; }
+  .dz-sub { font-size: 12px; color: #595347; margin-top: 4px; }
 
   .file-chip {
     display: none; align-items: center; gap: 10px;
@@ -76,12 +77,12 @@
 
   .field-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; margin-bottom: 16px; }
   .field { margin-bottom: 0; position: relative; }
-  .field label {
+  .field label, .field .field-label {
     display: flex; justify-content: space-between; align-items: center;
-    font-size: 11.5px; font-weight: 600; color: #9A9384;
+    font-size: 11.5px; font-weight: 600; color: #595347;
     text-transform: uppercase; letter-spacing: 0.04em; margin-bottom: 8px;
   }
-  .field label span.val { color: #4F46E5; font-weight: 700; text-transform: none; }
+  .field label span.val, .field .field-label span.val { color: #3E36C7; font-weight: 700; text-transform: none; }
 
   /* Custom Claymorphic Dropdown */
   .custom-dropdown {
@@ -99,7 +100,7 @@
     box-shadow: inset 0 2px 4px rgba(20,18,12,0.06), 0 0 0 2px rgba(79,70,229,0.2);
   }
   .dropdown-trigger .arrow {
-    font-size: 10px; color: #938C7C; transition: transform .2s ease;
+    font-size: 10px; color: #595347; transition: transform .2s ease;
   }
   .custom-dropdown.open .dropdown-trigger .arrow {
     transform: rotate(180deg);
@@ -127,7 +128,7 @@
     background: #EEECFA; color: #4F46E5; font-weight: 600;
   }
   .dropdown-option .opt-badge {
-    font-size: 10px; padding: 2px 6px; border-radius: 6px; background: #E5E2D9; color: #6C6659; font-weight: 600;
+    font-size: 10px; padding: 2px 6px; border-radius: 6px; background: #E5E2D9; color: #4F4A40; font-weight: 600;
   }
   .dropdown-option.selected .opt-badge {
     background: #4F46E5; color: #fff;
@@ -143,13 +144,20 @@
     box-shadow: inset 0 2px 4px rgba(20,18,12,0.06), 0 0 0 2px rgba(79,70,229,0.3);
   }
 
+  .clayInput:focus-visible, .clayRange:focus-visible, .dropdown-trigger:focus-visible,
+  .dz:focus-visible, .adv-toggle:focus-visible, .btn-primary:focus-visible,
+  .cancel-btn:focus-visible, .dl-btn:focus-visible, .retry-btn:focus-visible,
+  .dropdown-option:focus-visible {
+    outline: 3px solid #3E36C7;
+    outline-offset: 2px;
+  }
   .clayRange {
-    width: 100%; height: 8px; border-radius: 6px; background: #E5E2D9;
-    outline: none; appearance: none; -webkit-appearance: none;
+    width: 100%; height: 10px; border-radius: 6px; background: #E5E2D9;
+    appearance: none; -webkit-appearance: none;
     box-shadow: inset 0 1px 3px rgba(20,18,12,0.12); margin-top: 6px; cursor: pointer;
   }
   .clayRange::-webkit-slider-thumb {
-    appearance: none; -webkit-appearance: none; width: 20px; height: 20px; border-radius: 50%;
+    appearance: none; -webkit-appearance: none; width: 24px; height: 24px; border-radius: 50%;
     background: linear-gradient(180deg, #6660F0, #4F46E5);
     box-shadow: 0 2px 6px rgba(79,70,229,0.4), inset 0 1px 0 rgba(255,255,255,0.5);
     cursor: pointer; transition: transform .12s;
@@ -157,11 +165,12 @@
   .clayRange::-webkit-slider-thumb:hover { transform: scale(1.1); }
 
   .adv-toggle {
-    display: flex; align-items: center; justify-content: space-between;
-    font-size: 12.5px; font-weight: 600; color: #7A72F2; cursor: pointer;
-    margin-bottom: 16px; user-select: none; padding: 4px 0;
+    display: flex; align-items: center; justify-content: space-between; width: 100%;
+    font-size: 12.5px; font-weight: 600; color: #3E36C7; cursor: pointer;
+    margin-bottom: 16px; user-select: none; padding: 8px 4px; min-height: 36px;
+    background: transparent; border: none; border-radius: 10px; text-align: left;
   }
-  .adv-toggle:hover { color: #4F46E5; }
+  .adv-toggle:hover { color: #2F28A8; background: rgba(62,54,199,0.06); }
   .adv-panel { display: none; margin-bottom: 16px; }
   .adv-panel.show { display: block; animation: slideIn .25s ease; }
 
@@ -200,8 +209,8 @@
   }
   .stage-name { font-size: 14px; font-weight: 600; color: #1C1A14; }
   .cancel-btn {
-    font-size: 12px; font-weight: 600; color: #D93838; background: none; border: none;
-    cursor: pointer; padding: 4px 8px; border-radius: 8px;
+    font-size: 12px; font-weight: 600; color: #991B1B; background: none; border: none;
+    cursor: pointer; padding: 6px 12px; min-height: 32px; min-width: 44px; border-radius: 8px;
   }
   .cancel-btn:hover { background: #FBEAEA; }
   .ptrack {
@@ -212,7 +221,7 @@
     height: 100%; border-radius: 8px; background: linear-gradient(90deg, #7A72F2, #4F46E5);
     width: 0%; box-shadow: 0 0 8px rgba(79,70,229,0.45); transition: width .6s ease;
   }
-  .ppct { font-size: 12px; color: #9A9384; margin-top: 8px; text-align: right; font-weight: 500; }
+  .ppct { font-size: 12px; color: #595347; margin-top: 8px; text-align: right; font-weight: 500; }
 
   .result-card {
     margin-top: 20px; background: #EAF6EE; border-radius: 20px; padding: 22px; text-align: center;
@@ -241,7 +250,14 @@
     background: #fff; color: #1C1A14; border: 1px solid rgba(20,18,12,0.12);
     box-shadow: 0 2px 6px rgba(20,18,12,0.08);
   }
-  .field-hint { font-size: 11px; color: #6C6659; margin-top: 6px; min-height: 14px; }
+  .field-hint { font-size: 11px; color: #595347; margin-top: 6px; min-height: 14px; }
+  @media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after {
+      animation-duration: 0.01ms !important;
+      animation-iteration-count: 1 !important;
+      transition-duration: 0.01ms !important;
+    }
+  }
 
   .error-card {
     margin-top: 20px; background: #FBEAEA; border-radius: 20px; padding: 20px;
@@ -259,19 +275,21 @@
 </head>
 <body>
 
-<div class="clay-card">
-  <div class="brand-row">
-    <div class="brand-orb"></div>
-    <div class="brand-name">vaaniflow</div>
-  </div>
-  <div class="brand-sub">multilingual async dubbing pipeline · 11 indian languages</div>
+<main class="clay-card">
+  <header>
+    <div class="brand-row">
+      <div class="brand-orb" aria-hidden="true"></div>
+      <h1 class="brand-name">vaaniflow</h1>
+    </div>
+    <p class="brand-sub">multilingual async dubbing pipeline — 10 Indian languages + English</p>
+  </header>
 
   <form id="dubForm">
-    <div class="dz" id="dropzone">
-      <div class="dz-icon-wrap">&#127908;</div>
+    <div class="dz" id="dropzone" role="button" tabindex="0" aria-label="Choose an audio or video file to dub">
+      <div class="dz-icon-wrap" aria-hidden="true">&#127908;</div>
       <div class="dz-text">drop an audio or video file</div>
-      <div class="dz-sub">mp3, wav, mp4, webm supported (max 100MB)</div>
-      <input type="file" id="fileInput" accept="audio/*,video/*" hidden>
+      <div class="dz-sub">mp3, wav, mp4, webm, ogg, m4a, flac, mkv supported (max 2048MB)</div>
+      <input type="file" id="fileInput" aria-label="Audio or video media file" accept="audio/*,video/*" hidden>
     </div>
 
     <div class="file-chip" id="fileChip">
@@ -330,22 +348,22 @@
     </div>
 
     <!-- Advanced Settings Toggle -->
-    <div class="adv-toggle" id="advToggle">
-      <span>⚡ Advanced Controls (Loudness, Gender, Voice, Auth)</span>
-      <span id="advArrow">▼</span>
-    </div>
+    <button type="button" class="adv-toggle" id="advToggle" aria-expanded="false" aria-controls="advPanel">
+      <span>Advanced Controls (Loudness, Gender, Voice, Auth)</span>
+      <span id="advArrow" aria-hidden="true">▼</span>
+    </button>
 
     <!-- Advanced Panel -->
     <div class="adv-panel" id="advPanel">
       <div class="field" style="margin-bottom: 14px;">
-        <label>Loudness Multiplier <span class="val" id="loudnessVal">1.5x</span></label>
-        <input type="range" class="clayRange" id="loudness" min="0.5" max="3.0" step="0.1" value="1.5">
+        <label for="loudness">Loudness Multiplier <span class="val" id="loudnessVal">1.5x</span></label>
+        <input type="range" class="clayRange" id="loudness" min="0.5" max="2.5" step="0.1" value="1.5">
       </div>
 
       <div class="field" style="margin-bottom: 14px;">
-        <label style="display:flex; align-items:center; justify-content:space-between; cursor:pointer; text-transform:none; font-size:13px; color:#1C1A14; font-weight:500;">
-          <span>🎵 Preserve Background Music / Ambiance</span>
-          <input type="checkbox" id="preserveAmbient" checked style="width:18px; height:18px; accent-color:#4F46E5; cursor:pointer;">
+        <label for="preserveAmbient" style="display:flex; align-items:center; justify-content:space-between; cursor:pointer; text-transform:none; font-size:13px; color:#1C1A14; font-weight:500;">
+          <span>Preserve Background Music / Ambiance</span>
+          <input type="checkbox" id="preserveAmbient" checked style="width:24px; height:24px; accent-color:#4F46E5; cursor:pointer;">
         </label>
       </div>
 
@@ -387,9 +405,9 @@
           </div>
         </div>
         <div class="field">
-          <label>API Key (if required)</label>
-          <input type="password" class="clayInput" id="apiKey" placeholder="X-API-Key" autocomplete="off">
-          <div class="field-hint" id="voicesStatus"></div>
+          <label for="apiKey">API Key (if required)</label>
+          <input type="password" class="clayInput" id="apiKey" placeholder="X-API-Key" autocomplete="new-password">
+          <div class="field-hint" id="voicesStatus" role="status" aria-live="polite"></div>
         </div>
       </div>
     </div>
@@ -397,20 +415,20 @@
     <button type="submit" class="btn-primary" id="submitBtn">start dubbing</button>
   </form>
 
-  <div class="status-card" id="statusArea">
+  <div class="status-card" id="statusArea" role="status" aria-live="polite">
     <div class="stage-row">
       <div class="stage-left">
-        <div class="dot-pulse"></div>
+        <div class="dot-pulse" aria-hidden="true"></div>
         <div class="stage-name" id="stageLabel">Queued</div>
       </div>
       <button class="cancel-btn" id="cancelBtn" type="button">Cancel</button>
     </div>
-    <div class="ptrack"><div class="pfill" id="progressFill"></div></div>
+    <div class="ptrack" id="progressTrack" role="progressbar" aria-label="Dubbing progress" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><div class="pfill" id="progressFill"></div></div>
     <div class="ppct" id="progressPct">0%</div>
   </div>
 
-  <div class="result-card" id="resultArea">
-    <div class="check-wrap">&#10003;</div>
+  <div class="result-card" id="resultArea" role="status" aria-live="polite">
+    <div class="check-wrap" aria-hidden="true">&#10003;</div>
     <div class="result-title">dubbing complete</div>
     <audio controls id="audioPlayer" hidden></audio>
     <video controls playsinline id="videoPlayer" hidden></video>
@@ -421,12 +439,12 @@
     </div>
   </div>
 
-  <div class="error-card" id="errorArea">
+  <div class="error-card" id="errorArea" role="alert" aria-live="assertive">
     <div class="error-title">something went wrong</div>
     <div id="errorMessage"></div>
-    <button class="retry-btn" id="retryBtn">try again</button>
+    <button class="retry-btn" id="retryBtn" type="button">try again</button>
   </div>
-</div>
+</main>
 
 <script>
 const API_BASE = window.location.protocol.startsWith("http")
@@ -458,8 +476,16 @@ function initCustomDropdown(containerId, options, onChange) {
 
   function renderOptions(opts) {
     menu.innerHTML = '';
+    menu.setAttribute('role', 'listbox');
+    trigger.setAttribute('role', 'combobox');
+    trigger.setAttribute('tabindex', '0');
+    trigger.setAttribute('aria-haspopup', 'listbox');
+    trigger.setAttribute('aria-expanded', container.classList.contains('open') ? 'true' : 'false');
     opts.forEach(opt => {
       const item = document.createElement('div');
+      item.setAttribute('role', 'option');
+      item.setAttribute('tabindex', '0');
+      item.setAttribute('aria-selected', opt.value === hiddenInput.value ? 'true' : 'false');
       item.className = 'dropdown-option' + (opt.value === hiddenInput.value ? ' selected' : '');
       const labelSpan = document.createElement('span');
       labelSpan.textContent = opt.label;
@@ -470,14 +496,25 @@ function initCustomDropdown(containerId, options, onChange) {
         badgeSpan.textContent = opt.badge;
         item.appendChild(badgeSpan);
       }
-      item.addEventListener('click', (e) => {
+      const selectOption = (e) => {
         e.stopPropagation();
         hiddenInput.value = opt.value;
         triggerLabel.textContent = opt.label;
-        container.querySelectorAll('.dropdown-option').forEach(el => el.classList.remove('selected'));
+        container.querySelectorAll('.dropdown-option').forEach(el => {
+          el.classList.remove('selected');
+          el.setAttribute('aria-selected', 'false');
+        });
         item.classList.add('selected');
+        item.setAttribute('aria-selected', 'true');
         container.classList.remove('open');
+        trigger.setAttribute('aria-expanded', 'false');
+        trigger.focus();
         if (onChange) onChange(opt.value, opt);
+      };
+      item.addEventListener('click', selectOption);
+      item.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); selectOption(e); }
+        else if (e.key === 'Escape') { container.classList.remove('open'); trigger.setAttribute('aria-expanded', 'false'); trigger.focus(); }
       });
       menu.appendChild(item);
     });
@@ -491,19 +528,40 @@ function initCustomDropdown(containerId, options, onChange) {
 
   renderOptions(options);
 
-  trigger.addEventListener('click', (e) => {
+  const toggleOpen = (e) => {
     e.stopPropagation();
     document.querySelectorAll('.custom-dropdown').forEach(d => {
-      if (d !== container) d.classList.remove('open');
+      if (d !== container) {
+        d.classList.remove('open');
+        const tr = d.querySelector('.dropdown-trigger');
+        if (tr) tr.setAttribute('aria-expanded', 'false');
+      }
     });
-    container.classList.toggle('open');
+    const isOpen = container.classList.toggle('open');
+    trigger.setAttribute('aria-expanded', isOpen ? 'true' : 'false');
+  };
+  trigger.addEventListener('click', toggleOpen);
+  trigger.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' || e.key === ' ' || e.key === 'ArrowDown') {
+      e.preventDefault();
+      if (!container.classList.contains('open')) toggleOpen(e);
+      const first = menu.querySelector('.dropdown-option.selected') || menu.querySelector('.dropdown-option');
+      if (first) first.focus();
+    } else if (e.key === 'Escape') {
+      container.classList.remove('open');
+      trigger.setAttribute('aria-expanded', 'false');
+    }
   });
 
   return { renderOptions, setValue: (val, label) => { hiddenInput.value = val; triggerLabel.textContent = label; } };
 }
 
 document.addEventListener('click', () => {
-  document.querySelectorAll('.custom-dropdown').forEach(d => d.classList.remove('open'));
+  document.querySelectorAll('.custom-dropdown').forEach(d => {
+    d.classList.remove('open');
+    const tr = d.querySelector('.dropdown-trigger');
+    if (tr) tr.setAttribute('aria-expanded', 'false');
+  });
 });
 
 // Dropdown Definitions
@@ -746,6 +804,7 @@ window.addEventListener("beforeunload", revokeObjectUrls);
 
 advToggle.addEventListener("click", () => {
   const isShow = advPanel.classList.toggle("show");
+  advToggle.setAttribute("aria-expanded", isShow ? "true" : "false");
   advArrow.textContent = isShow ? "▲" : "▼";
 });
 
@@ -754,6 +813,12 @@ loudnessSlider.addEventListener("input", (e) => {
 });
 
 dropzone.addEventListener("click", () => fileInput.click());
+dropzone.addEventListener("keydown", (e) => {
+  if (e.key === "Enter" || e.key === " ") {
+    e.preventDefault();
+    fileInput.click();
+  }
+});
 dropzone.addEventListener("dragover", (e) => { e.preventDefault(); dropzone.classList.add("dragover"); });
 dropzone.addEventListener("dragleave", () => dropzone.classList.remove("dragover"));
 dropzone.addEventListener("drop", (e) => {
@@ -786,6 +851,8 @@ function resetUI() {
   resultArea.classList.remove("show");
   errorArea.classList.remove("show");
   progressFill.style.width = "0%";
+  const ptInit = document.getElementById("progressTrack");
+  if (ptInit) ptInit.setAttribute("aria-valuenow", "0");
   progressPct.textContent = "0%";
   submitBtn.disabled = false;
   submitBtn.textContent = "start dubbing";
@@ -972,6 +1039,8 @@ function pollJob(jobId) {
 
       stageLabel.textContent = STAGE_LABELS[data.status] || data.status;
       progressFill.style.width = `${data.progress_pct}%`;
+      const pt = document.getElementById("progressTrack");
+      if (pt) pt.setAttribute("aria-valuenow", String(Math.round(data.progress_pct || 0)));
       progressPct.textContent = `${Math.round(data.progress_pct)}%`;
 
       if (data.status === "completed") {
