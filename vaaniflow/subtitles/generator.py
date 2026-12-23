@@ -290,9 +290,12 @@ class SubtitleGenerator:
         srt_path: Path,
         output_path: Path,
         *,
+        duration_ms: float | None = None,
         cancellation_token: CancellationToken | None = None,
     ) -> Path:
         import shutil
+
+        from vaaniflow.audio.stitcher import compute_ffmpeg_timeout
 
         if cancellation_token is not None:
             cancellation_token.raise_if_cancelled()
@@ -320,6 +323,35 @@ class SubtitleGenerator:
             ".avi": "avi",
         }
 
+        effective_duration_ms = float(duration_ms) if duration_ms is not None else 0.0
+        if effective_duration_ms <= 0.0:
+            ffprobe_path = shutil.which("ffprobe")
+            if ffprobe_path and "ffprobe" in Path(ffprobe_path).name.lower():
+                probe_cmd = [
+                    ffprobe_path,
+                    "-v",
+                    "error",
+                    "-protocol_whitelist",
+                    "file,pipe",
+                    "-show_entries",
+                    "format=duration",
+                    "-of",
+                    "default=noprint_wrappers=1:nokey=1",
+                    str(video_resolved),
+                ]
+                probe_rc, probe_out, _probe_err = await run_subprocess_cancellable(
+                    probe_cmd,
+                    timeout=30.0,
+                    cancellation_token=cancellation_token,
+                )
+                if probe_rc == 0 and probe_out:
+                    try:
+                        parsed_s = float(probe_out.decode(errors="replace").strip())
+                        if parsed_s > 0.0:
+                            effective_duration_ms = parsed_s * 1000.0
+                    except ValueError:
+                        pass
+
         srt_escaped = escape_ffmpeg_filter_path(srt_resolved.name)
         cmd = [
             ffmpeg_path,
@@ -338,11 +370,12 @@ class SubtitleGenerator:
             cmd.extend(["-f", mux_fmt_map[ext]])
         cmd.append(str(tmp_output))
 
+        burn_timeout = compute_ffmpeg_timeout(effective_duration_ms, minimum=300.0)
         try:
             rc, _stdout, stderr = await run_subprocess_cancellable(
                 cmd,
                 cwd=str(srt_resolved.parent),
-                timeout=300.0,
+                timeout=burn_timeout,
                 cancellation_token=cancellation_token,
             )
             if rc != 0:

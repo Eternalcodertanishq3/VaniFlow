@@ -408,7 +408,7 @@ async def stream_upload_to_file(
             canonical_ext=canonical_ext,
         )
         return tmp_path, sha256_hex, total_size, canonical_ext
-    except Exception:
+    except BaseException:
         if fh is not None:
             fh.close()
         tmp_path.unlink(missing_ok=True)

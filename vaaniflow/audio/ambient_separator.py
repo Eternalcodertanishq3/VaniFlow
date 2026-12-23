@@ -266,6 +266,7 @@ class AmbientAudioPreserver:
         Avoids full-file RAM buffering and int16 clipping on long-form media.
         """
         if not self.enabled or not ambient_path.exists() or ambient_path.stat().st_size == 0:
+            output_path.parent.mkdir(parents=True, exist_ok=True)
             if dubbed_path.resolve() != output_path.resolve():
                 await asyncio.to_thread(shutil.copyfile, dubbed_path, output_path)
             return output_path

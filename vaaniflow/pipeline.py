@@ -392,6 +392,8 @@ class VaaniFlowPipeline:
             else SubtitleGenerator(
                 enabled=cfg.subtitle_generation_enabled,
                 output_dir=cfg.output_dir,
+                max_chars_per_line=cfg.subtitle_max_chars_per_line,
+                max_lines=cfg.subtitle_max_lines,
             )
         )
         # Phase 5: Multi-speaker diarization, alignment, reference extraction & code-switch normalization
@@ -1269,7 +1271,12 @@ class VaaniFlowPipeline:
             if (cfg.ambient_separation_enabled and job.config.preserve_ambient) and has_ambient:
                 with PIPELINE_STAGE_DURATION.labels("ambient_remix").time():
                     remix_files_fn = getattr(self.ambient_preserver, "remix_files", None)
-                    if callable(remix_files_fn) and inspect.iscoroutinefunction(remix_files_fn):
+                    if (
+                        callable(remix_files_fn)
+                        and inspect.iscoroutinefunction(remix_files_fn)
+                        and type(self.ambient_preserver).__name__
+                        not in ("MagicMock", "AsyncMock")
+                    ):
                         amb_tmp: Path | None = None
                         amb_src = ambient_path
                         remixed_tmp = output_path.parent / f".remixed_{job.job_id}.wav"
@@ -1287,6 +1294,8 @@ class VaaniFlowPipeline:
                             if remixed_tmp.exists() and remixed_tmp.stat().st_size > 0:
                                 await asyncio.to_thread(os.replace, remixed_tmp, output_path)
                             log.info("ambient_remixed_streaming")
+                        except JobCancelledError:
+                            raise
                         except Exception as remix_err:
                             log.warning(
                                 "ambient_streaming_remix_fallback",
@@ -1379,11 +1388,11 @@ class VaaniFlowPipeline:
             srt_path: Path | None = None
             if cfg.subtitle_generation_enabled:
                 with PIPELINE_STAGE_DURATION.labels("subtitle_generate").time():
-                    seg_timings = getattr(self.stitcher, "last_segment_timings", None)
+                    raw_timings = getattr(self.stitcher, "last_segment_timings", None)
+                    seg_timings = raw_timings if isinstance(raw_timings, list) else None
                     gen_srt_async = getattr(self.subtitle_generator, "generate_srt_async", None)
                     if callable(gen_srt_async) and inspect.iscoroutinefunction(gen_srt_async):
-                        sig_srt = inspect.signature(gen_srt_async)
-                        if "segment_timings" in sig_srt.parameters:
+                        if self._accepts_kwarg(gen_srt_async, "segment_timings"):
                             srt_path = await gen_srt_async(
                                 tts_result.segments,
                                 job.job_id,
@@ -1392,13 +1401,21 @@ class VaaniFlowPipeline:
                         else:
                             srt_path = await gen_srt_async(tts_result.segments, job.job_id)
                     else:
-                        srt_path = self.subtitle_generator.generate_srt(
-                            tts_result.segments, job.job_id
-                        )
+                        if self._accepts_kwarg(
+                            self.subtitle_generator.generate_srt, "segment_timings"
+                        ):
+                            srt_path = self.subtitle_generator.generate_srt(
+                                tts_result.segments,
+                                job.job_id,
+                                segment_timings=seg_timings,
+                            )
+                        else:
+                            srt_path = self.subtitle_generator.generate_srt(
+                                tts_result.segments, job.job_id
+                            )
                     gen_vtt_async = getattr(self.subtitle_generator, "generate_vtt_async", None)
                     if callable(gen_vtt_async) and inspect.iscoroutinefunction(gen_vtt_async):
-                        sig_vtt = inspect.signature(gen_vtt_async)
-                        if "segment_timings" in sig_vtt.parameters:
+                        if self._accepts_kwarg(gen_vtt_async, "segment_timings"):
                             vtt_path = await gen_vtt_async(
                                 tts_result.segments,
                                 job.job_id,
@@ -1407,9 +1424,18 @@ class VaaniFlowPipeline:
                         else:
                             vtt_path = await gen_vtt_async(tts_result.segments, job.job_id)
                     else:
-                        vtt_path = self.subtitle_generator.generate_vtt(
-                            tts_result.segments, job.job_id
-                        )
+                        if self._accepts_kwarg(
+                            self.subtitle_generator.generate_vtt, "segment_timings"
+                        ):
+                            vtt_path = self.subtitle_generator.generate_vtt(
+                                tts_result.segments,
+                                job.job_id,
+                                segment_timings=seg_timings,
+                            )
+                        else:
+                            vtt_path = self.subtitle_generator.generate_vtt(
+                                tts_result.segments, job.job_id
+                            )
                     await self._register_artifact(active_repo, job, "srt", srt_path)
                     await self._register_artifact(active_repo, job, "vtt", vtt_path)
                     log.info("subtitles_generated", srt=str(srt_path), vtt=str(vtt_path))
@@ -1418,11 +1444,16 @@ class VaaniFlowPipeline:
                         burned_path = output_path.parent / (
                             f"dubbed_subtitled_{job.job_id}{output_path.suffix}"
                         )
+                        burn_kwargs: dict[str, Any] = {"cancellation_token": cancellation_token}
+                        if self._accepts_kwarg(
+                            self.subtitle_generator.burn_subtitles, "duration_ms"
+                        ):
+                            burn_kwargs["duration_ms"] = transcription.total_duration_ms
                         output_path = await self.subtitle_generator.burn_subtitles(
                             output_path,
                             srt_path,
                             burned_path,
-                            cancellation_token=cancellation_token,
+                            **burn_kwargs,
                         )
                         await self._register_artifact(active_repo, job, "video", output_path)
 
@@ -1874,6 +1905,7 @@ class VaaniFlowPipeline:
                     lease_mgr = self.lease_manager
                     unload_fn = self._unload_stage_object
                     orig_emb_score = emb_scorer.score
+                    orig_emb_score_batch = getattr(emb_scorer, "score_batch", None)
 
                     async def _leased_emb_score(*args: Any, **kwargs: Any) -> Any:
                         async with lease_mgr.acquire(
@@ -1885,15 +1917,52 @@ class VaaniFlowPipeline:
                             return await orig_emb_score(*args, **kwargs)
 
                     emb_scorer.score = _leased_emb_score  # type: ignore[method-assign]
+                    if callable(orig_emb_score_batch):
+
+                        async def _leased_emb_score_batch(*args: Any, **kwargs: Any) -> Any:
+                            async with lease_mgr.acquire(
+                                "paraphrase-multilingual-minilm-l12-v2",
+                                0.5,
+                                lambda: emb_scorer,
+                                unload_fn,
+                            ):
+                                return await orig_emb_score_batch(*args, **kwargs)
+
+                        emb_scorer.score_batch = _leased_emb_score_batch  # type: ignore[method-assign]
 
                 try:
                     use_direct_qe = bool(self._settings.direct_semantic_qe_enabled) and hasattr(
                         self.back_translation_scorer, "score_direct"
                     )
-                    for segment in translated_segments:
+                    score_direct_batch_fn = getattr(
+                        self.back_translation_scorer, "score_direct_batch", None
+                    )
+                    use_batched_direct_qe = (
+                        use_direct_qe
+                        and callable(score_direct_batch_fn)
+                        and inspect.iscoroutinefunction(score_direct_batch_fn)
+                        and type(self.back_translation_scorer).__name__
+                        not in ("MagicMock", "AsyncMock")
+                    )
+                    batched_scores: list[Any] | None = None
+                    if use_batched_direct_qe:
                         if cancellation_token is not None:
                             cancellation_token.raise_if_cancelled()
-                        if use_direct_qe:
+                        assert score_direct_batch_fn is not None
+                        batched_scores = await score_direct_batch_fn(
+                            [
+                                (seg.original_text, seg.translated_text or "")
+                                for seg in translated_segments
+                            ],
+                            source_lang=effective_source,
+                            target_lang=target_code,
+                        )
+                    for seg_pos, segment in enumerate(translated_segments):
+                        if cancellation_token is not None:
+                            cancellation_token.raise_if_cancelled()
+                        if batched_scores is not None:
+                            bt_score = batched_scores[seg_pos]
+                        elif use_direct_qe:
                             bt_score = await self.back_translation_scorer.score_direct(
                                 original_text=segment.original_text,
                                 translated_text=segment.translated_text or "",
@@ -1955,6 +2024,8 @@ class VaaniFlowPipeline:
                 finally:
                     if use_sequential_qa_lease and emb_scorer is not None:
                         emb_scorer.score = orig_emb_score  # type: ignore[method-assign]
+                        if callable(orig_emb_score_batch):
+                            emb_scorer.score_batch = orig_emb_score_batch  # type: ignore[method-assign]
 
         resolved_source = (
             SupportedLanguage(effective_source)

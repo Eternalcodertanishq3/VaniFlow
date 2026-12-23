@@ -282,6 +282,101 @@ class BackTranslationQualityScorer:
             should_retry=not embedding_result.passed,
         )
 
+    async def score_direct_batch(
+        self,
+        pairs: list[tuple[str, str]],
+        source_lang: SupportedLanguage | str,
+        target_lang: SupportedLanguage | str,
+        batch_size: int = 64,
+    ) -> list[BackTranslationScore]:
+        """
+        Batch zero-roundtrip direct cross-lingual semantic QE using a single
+        `embedding_scorer.score_batch()` encoder pass.
+        """
+        _ = (source_lang, target_lang)
+        if not pairs:
+            return []
+        if not self.enabled:
+            return [
+                BackTranslationScore(
+                    original_text=orig,
+                    translated_text=trans,
+                    back_translated_text="",
+                    bleu_score=1.0,
+                    chrf_score=1.0,
+                    passed=True,
+                    should_retry=False,
+                )
+                for orig, trans in pairs
+            ]
+
+        results: list[BackTranslationScore | None] = [None] * len(pairs)
+        to_score_indices: list[int] = []
+        to_score_pairs: list[tuple[str, str]] = []
+        for idx, (orig, trans) in enumerate(pairs):
+            if not orig.strip():
+                results[idx] = BackTranslationScore(
+                    original_text=orig,
+                    translated_text=trans,
+                    back_translated_text="",
+                    bleu_score=1.0,
+                    chrf_score=1.0,
+                    passed=True,
+                    should_retry=False,
+                )
+            elif not trans or not trans.strip():
+                results[idx] = BackTranslationScore(
+                    original_text=orig,
+                    translated_text=trans,
+                    back_translated_text="",
+                    bleu_score=0.0,
+                    chrf_score=0.0,
+                    embedding_similarity=0.0,
+                    embedding_model_used="empty_check",
+                    passed=False,
+                    should_retry=True,
+                )
+            else:
+                to_score_indices.append(idx)
+                to_score_pairs.append((orig, trans))
+
+        if to_score_pairs:
+            score_batch_fn = getattr(self.embedding_scorer, "score_batch", None)
+            if callable(score_batch_fn):
+                emb_results = await score_batch_fn(to_score_pairs, batch_size=batch_size)
+            else:
+                emb_results = [
+                    await self.embedding_scorer.score_cross_lingual(o, t)
+                    for o, t in to_score_pairs
+                ]
+            for idx, (orig, trans), emb_res in zip(to_score_indices, to_score_pairs, emb_results):
+                if emb_res.model_used in ("unavailable", "disabled", "error_fallback"):
+                    results[idx] = BackTranslationScore(
+                        original_text=orig,
+                        translated_text=trans,
+                        back_translated_text="",
+                        bleu_score=0.5,
+                        chrf_score=0.5,
+                        embedding_similarity=0.0,
+                        embedding_model_used=emb_res.model_used,
+                        passed=True,
+                        should_retry=False,
+                    )
+                else:
+                    results[idx] = BackTranslationScore(
+                        original_text=orig,
+                        translated_text=trans,
+                        back_translated_text="",
+                        bleu_score=emb_res.cosine_similarity,
+                        chrf_score=emb_res.cosine_similarity,
+                        embedding_similarity=emb_res.cosine_similarity,
+                        embedding_model_used=emb_res.model_used,
+                        passed=emb_res.passed,
+                        should_retry=not emb_res.passed,
+                    )
+
+        return [r for r in results if r is not None]
+
     async def _compute_bleu(self, reference: str, hypothesis: str) -> float:
         """Compute BLEU score between reference and hypothesis."""
         return await asyncio.to_thread(self._bleu_sync, reference, hypothesis)

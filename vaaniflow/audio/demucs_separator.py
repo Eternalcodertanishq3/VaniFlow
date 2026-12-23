@@ -263,18 +263,37 @@ class DemucsAmbientPreserver:
         Splits input into 3-5 minute WAV chunks on disk, separates each chunk
         independently (capping RAM/VRAM), and concatenates stems via FFmpeg concat.
         """
+        import os
         import shutil
         import tempfile
+        import wave
 
         from vaaniflow.audio.stitcher import (
             _escape_concat_path,
             _read_wav_duration_sec,
+            _write_silence_wav,
             compute_ffmpeg_timeout,
         )
+        from vaaniflow.storage.artifact_store import make_atomic_temp_path
         from vaaniflow.utils.subprocess_utils import run_subprocess_cancellable
 
-        if not self.enabled or not input_path.exists():
-            await asyncio.to_thread(shutil.copyfile, input_path, vocals_path)
+        def _read_wav_sample_rate(p: Path) -> int:
+            try:
+                with wave.open(str(p), "rb") as wf:
+                    sr = wf.getframerate()
+                    return sr if sr > 0 else 44100
+            except Exception:
+                return 44100
+
+        if not input_path.exists():
+            raise AudioProcessingError(f"Input audio file not found: {input_path}")
+
+        vocals_path.parent.mkdir(parents=True, exist_ok=True)
+        ambient_path.parent.mkdir(parents=True, exist_ok=True)
+
+        if not self.enabled:
+            if input_path.resolve() != vocals_path.resolve():
+                await asyncio.to_thread(shutil.copyfile, input_path, vocals_path)
             ambient_path.write_bytes(b"")
             return vocals_path, ambient_path, -96.0, False
 
@@ -327,21 +346,28 @@ class DemucsAmbientPreserver:
                 )
 
             vox_chunks: list[Path] = []
-            amb_chunks: list[Path] = []
+            amb_entries: list[tuple[Path | None, float]] = []
+            any_ambient = False
             ambient_dbs: list[float] = []
             any_sig = False
             for idx, ch in enumerate(chunks):
                 if cancellation_token is not None:
                     cancellation_token.raise_if_cancelled()
+                ch_dur_s = await asyncio.to_thread(_read_wav_duration_sec, ch)
                 raw_ch = await asyncio.to_thread(ch.read_bytes)
                 res_ch = await self.separate(raw_ch)
                 vp = td_path / f"vox_{idx:04d}.wav"
                 await asyncio.to_thread(vp.write_bytes, res_ch.vocals_bytes)
                 vox_chunks.append(vp)
+                vox_dur_s = await asyncio.to_thread(_read_wav_duration_sec, vp)
+                slot_dur_s = ch_dur_s if ch_dur_s is not None else (vox_dur_s or 0.0)
                 if res_ch.ambient_bytes:
                     ap = td_path / f"amb_{idx:04d}.wav"
                     await asyncio.to_thread(ap.write_bytes, res_ch.ambient_bytes)
-                    amb_chunks.append(ap)
+                    amb_entries.append((ap, slot_dur_s))
+                    any_ambient = True
+                else:
+                    amb_entries.append((None, slot_dur_s))
                 ambient_dbs.append(res_ch.ambient_level_db)
                 if res_ch.has_significant_ambient:
                     any_sig = True
@@ -352,6 +378,7 @@ class DemucsAmbientPreserver:
                     "\n".join(f"file '{_escape_concat_path(p)}'" for p in paths) + "\n",
                     encoding="utf-8",
                 )
+                tmp_out = make_atomic_temp_path(out)
                 cmd = [
                     ffmpeg_path,
                     "-nostdin",
@@ -374,22 +401,41 @@ class DemucsAmbientPreserver:
                     "pcm_s16le",
                     "-f",
                     "wav",
-                    str(out),
+                    str(tmp_out),
                 ]
-                rc_c, _o, e_c = await run_subprocess_cancellable(
-                    cmd,
-                    timeout=compute_ffmpeg_timeout(dur_s * 1000.0),
-                    cancellation_token=cancellation_token,
-                )
-                if rc_c != 0:
-                    raise AudioProcessingError(
-                        f"Failed to concat separated stems: {e_c.decode(errors='replace')[:300]}"
+                try:
+                    rc_c, _o, e_c = await run_subprocess_cancellable(
+                        cmd,
+                        timeout=compute_ffmpeg_timeout(dur_s * 1000.0),
+                        cancellation_token=cancellation_token,
                     )
+                    if rc_c != 0:
+                        raise AudioProcessingError(
+                            f"Failed to concat separated stems: {e_c.decode(errors='replace')[:300]}"
+                        )
+                    await asyncio.to_thread(os.replace, tmp_out, out)
+                except BaseException:
+                    tmp_out.unlink(missing_ok=True)
+                    raise
 
-            vocals_path.parent.mkdir(parents=True, exist_ok=True)
             await _concat_wavs(vox_chunks, vocals_path)
-            if amb_chunks:
-                ambient_path.parent.mkdir(parents=True, exist_ok=True)
+            if any_ambient:
+                first_amb = next((ap_opt for ap_opt, _ in amb_entries if ap_opt is not None), None)
+                amb_sr = (
+                    await asyncio.to_thread(_read_wav_sample_rate, first_amb)
+                    if first_amb is not None
+                    else 44100
+                )
+                amb_chunks: list[Path] = []
+                for idx, (ap_opt, slot_dur_s) in enumerate(amb_entries):
+                    if ap_opt is not None:
+                        amb_chunks.append(ap_opt)
+                    elif slot_dur_s > 0.0:
+                        sil_ap = td_path / f"amb_sil_{idx:04d}.wav"
+                        await asyncio.to_thread(
+                            _write_silence_wav, sil_ap, slot_dur_s * 1000.0, amb_sr
+                        )
+                        amb_chunks.append(sil_ap)
                 await _concat_wavs(amb_chunks, ambient_path)
             else:
                 ambient_path.write_bytes(b"")

@@ -200,68 +200,70 @@ async def create_dubbing_job(
         max_bytes=app_settings.max_upload_size_mb * 1024 * 1024,
     )
 
-    chosen_tts_provider = (
-        tts_provider
-        if tts_provider is not None
-        else (TTSProvider.INDIC_PARLER if app_settings.offline_mode else TTSProvider.SARVAM)
-    )
-    chosen_transcription_provider = (
-        transcription_provider
-        if transcription_provider is not None
-        else (
-            TranscriptionProvider.INDIC_CONFORMER
-            if source_language == SupportedLanguage.ODIA
-            else TranscriptionProvider.WHISPER
-        )
-    )
-
-    chosen_translation_provider = translation_provider
-    if chosen_translation_provider is None:
-        if app_settings.offline_mode:
-            chosen_translation_provider = TranslationProvider.INDICTRANS2
-        elif chosen_tts_provider == TTSProvider.SARVAM or not app_settings.google_translate_api_key:
-            chosen_translation_provider = TranslationProvider.SARVAM
-        else:
-            chosen_translation_provider = TranslationProvider.GOOGLE
-
     try:
-        config = DubbingJobConfig(
-            source_language=source_language,
-            target_language=target_language,
-            tts_provider=chosen_tts_provider,
-            translation_provider=chosen_translation_provider,
-            transcription_provider=chosen_transcription_provider,
-            voice_id=voice_id,
-            speaker_gender=speaker_gender,
-            translation_mode=translation_mode,
-            loudness=loudness,
-            burn_subtitles=burn_subtitles,
-            preserve_ambient=preserve_ambient,
-            preserve_timing=preserve_timing,
-            enable_diarization=enable_diarization,
-            speaker_voice_map=parsed_speaker_voice_map,
-            glossary=parsed_glossary,
-            enable_voice_cloning=enable_voice_cloning,
-            clone_consent_attested=clone_consent_attested,
-            max_retries=app_settings.max_retries,
-            timeout_seconds=app_settings.provider_timeout_seconds,
+        chosen_tts_provider = (
+            tts_provider
+            if tts_provider is not None
+            else (TTSProvider.INDIC_PARLER if app_settings.offline_mode else TTSProvider.SARVAM)
         )
-    except ValidationError as exc:
-        tmp_upload_path.unlink(missing_ok=True)
-        raise HTTPException(status_code=422, detail="Invalid job configuration") from exc
+        chosen_transcription_provider = (
+            transcription_provider
+            if transcription_provider is not None
+            else (
+                TranscriptionProvider.INDIC_CONFORMER
+                if source_language == SupportedLanguage.ODIA
+                else TranscriptionProvider.WHISPER
+            )
+        )
 
-    job = DubbingJob(
-        status=JobStatus.QUEUED,
-        config=config,
-        owner_id=principal.user_id,
-        tenant_id=principal.tenant_id,
-    )
+        chosen_translation_provider = translation_provider
+        if chosen_translation_provider is None:
+            if app_settings.offline_mode:
+                chosen_translation_provider = TranslationProvider.INDICTRANS2
+            elif (
+                chosen_tts_provider == TTSProvider.SARVAM
+                or not app_settings.google_translate_api_key
+            ):
+                chosen_translation_provider = TranslationProvider.SARVAM
+            else:
+                chosen_translation_provider = TranslationProvider.GOOGLE
 
-    try:
+        try:
+            config = DubbingJobConfig(
+                source_language=source_language,
+                target_language=target_language,
+                tts_provider=chosen_tts_provider,
+                translation_provider=chosen_translation_provider,
+                transcription_provider=chosen_transcription_provider,
+                voice_id=voice_id,
+                speaker_gender=speaker_gender,
+                translation_mode=translation_mode,
+                loudness=loudness,
+                burn_subtitles=burn_subtitles,
+                preserve_ambient=preserve_ambient,
+                preserve_timing=preserve_timing,
+                enable_diarization=enable_diarization,
+                speaker_voice_map=parsed_speaker_voice_map,
+                glossary=parsed_glossary,
+                enable_voice_cloning=enable_voice_cloning,
+                clone_consent_attested=clone_consent_attested,
+                max_retries=app_settings.max_retries,
+                timeout_seconds=app_settings.provider_timeout_seconds,
+            )
+        except ValidationError as exc:
+            raise HTTPException(status_code=422, detail="Invalid job configuration") from exc
+
+        job = DubbingJob(
+            status=JobStatus.QUEUED,
+            config=config,
+            owner_id=principal.user_id,
+            tenant_id=principal.tenant_id,
+        )
+
         input_path = await asyncio.to_thread(
             artifact_store.commit_input_file, job.job_id, tmp_upload_path, suffix
         )
-    except Exception:
+    except BaseException:
         tmp_upload_path.unlink(missing_ok=True)
         raise
     job.input_path = str(input_path)

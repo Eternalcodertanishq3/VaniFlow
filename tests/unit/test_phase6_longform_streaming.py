@@ -412,3 +412,328 @@ async def test_extractor_scales_ffmpeg_timeout_from_ffprobe_duration(tmp_path: P
     assert len(seen_timeouts) == 2
     assert seen_timeouts[0] == 30.0
     assert seen_timeouts[1] == 5400.0  # 3600s * 1.5
+
+
+@pytest.mark.asyncio
+async def test_stream_upload_cancelled_cleans_part_file(tmp_path: Path):
+    """P2-07: asyncio.CancelledError during upload closes FD and removes .part file."""
+    wav_hdr = _make_sine_wav(50.0, sr=16000)[:64]
+
+    class _CancelMidUpload:
+        filename = "cancelled.wav"
+        content_type = "audio/wav"
+        headers = Headers({"content-type": "audio/wav"})
+
+        def __init__(self):
+            self._n = 0
+
+        async def read(self, size: int = 1024 * 1024) -> bytes:
+            self._n += 1
+            if self._n == 1:
+                return wav_hdr
+            raise asyncio.CancelledError("client disconnected")
+
+    with pytest.raises(asyncio.CancelledError):
+        await stream_upload_to_file(_CancelMidUpload(), tmp_path)  # type: ignore[arg-type]
+    assert list(tmp_path.glob("*.part")) == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.skipif(shutil.which("ffmpeg") is None, reason="ffmpeg not installed")
+async def test_demucs_separate_file_preserves_ambient_alignment_with_silent_chunks(tmp_path: Path):
+    """P2-08: Silent ambient chunk emits matching silence WAV instead of shifting later ambient."""
+    from vaaniflow.audio.demucs_separator import SeparationResult
+
+    inp = tmp_path / "in3s.wav"
+    vox_out = tmp_path / "nested" / "vox.wav"
+    amb_out = tmp_path / "nested" / "amb.wav"
+    inp.write_bytes(_make_sine_wav(3000.0, freq_hz=330.0, sr=16000))
+
+    pres = DemucsAmbientPreserver(enabled=True, fallback_to_spectral=True)
+    calls = 0
+
+    async def _fake_sep(raw: bytes) -> SeparationResult:
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            return SeparationResult(
+                vocals_bytes=raw,
+                ambient_bytes=b"",
+                ambient_level_db=-96.0,
+                has_significant_ambient=False,
+            )
+        return SeparationResult(
+            vocals_bytes=raw,
+            ambient_bytes=raw,
+            ambient_level_db=-12.0,
+            has_significant_ambient=True,
+        )
+
+    with patch.object(pres, "separate", side_effect=_fake_sep):
+        vp, ap, _db, sig = await pres.separate_file(inp, vox_out, amb_out, chunk_seconds=1.0)
+
+    assert sig is True
+    vd = _read_wav_duration_sec(vp)
+    ad = _read_wav_duration_sec(ap)
+    assert vd is not None and ad is not None
+    assert abs(vd - ad) <= 0.05, f"Ambient desynced: vocals={vd:.3f}s vs ambient={ad:.3f}s"
+
+
+@pytest.mark.asyncio
+async def test_demucs_separate_file_missing_input_raises_audio_processing_error(tmp_path: Path):
+    """P2-08: Missing input file raises AudioProcessingError cleanly instead of FileNotFoundError."""
+    from vaaniflow.exceptions import AudioProcessingError
+
+    pres = DemucsAmbientPreserver(enabled=False)
+    with pytest.raises(AudioProcessingError):
+        await pres.separate_file(
+            tmp_path / "does_not_exist.wav",
+            tmp_path / "vox.wav",
+            tmp_path / "amb.wav",
+        )
+
+
+@pytest.mark.asyncio
+async def test_ambient_remix_files_bypass_creates_output_parent_dir(tmp_path: Path):
+    """P2-08: Bypass copy path in remix_files creates missing output parent directory."""
+    dubbed = tmp_path / "dub.wav"
+    dubbed.write_bytes(_make_sine_wav(100.0, sr=44100))
+    out = tmp_path / "missing_dir" / "out.wav"
+    pres = AmbientAudioPreserver(enabled=True)
+    await pres.remix_files(dubbed, tmp_path / "no_ambient.wav", out)
+    assert out.exists() and out.stat().st_size == dubbed.stat().st_size
+
+
+@pytest.mark.asyncio
+async def test_back_translation_score_direct_batch_uses_single_batched_encode():
+    """P2-10/P2-11: BackTranslationQualityScorer.score_direct_batch batches embeddings."""
+    from vaaniflow.quality.back_translation import BackTranslationQualityScorer
+
+    scorer = BackTranslationQualityScorer(threshold=0.3, enabled=True, embedding_enabled=True)
+    fake_model = MagicMock()
+    fake_model.encode.side_effect = lambda texts, normalize_embeddings=True, batch_size=64: (
+        np.ones((len(texts), 4), dtype=np.float32) * 0.5
+    )
+    scorer.embedding_scorer._model = fake_model
+
+    pairs = [
+        ("hello world", "नमस्ते दुनिया"),
+        ("", "ignored"),
+        ("missing target", "   "),
+        ("good morning", "सुप्रभात"),
+    ]
+    results = await scorer.score_direct_batch(pairs, "en", "hi", batch_size=64)
+    assert len(results) == 4
+    assert results[1].passed is True
+    assert results[2].passed is False and results[2].should_retry is True
+    assert fake_model.encode.call_count == 2  # 1 batched call for texts_a, 1 for texts_b
+
+
+@pytest.mark.asyncio
+async def test_subtitle_burn_scales_timeout_from_duration(tmp_path: Path):
+    """P2-11: SubtitleGenerator.burn_subtitles scales timeout using duration_ms / ffprobe."""
+    vid = tmp_path / "in.mp4"
+    srt = tmp_path / "sub.srt"
+    out = tmp_path / "out.mp4"
+    vid.write_bytes(b"mp4")
+    srt.write_text("1\n00:00:00,000 --> 00:00:01,000\nhi\n", encoding="utf-8")
+
+    seen_timeouts: list[float] = []
+
+    async def _fake_run(cmd, **kwargs):
+        seen_timeouts.append(kwargs.get("timeout"))
+        Path(cmd[-1]).write_bytes(b"burned")
+        return (0, b"", b"")
+
+    gen = SubtitleGenerator(enabled=True, output_dir=str(tmp_path))
+    with patch("shutil.which", return_value="ffmpeg"), \
+         patch("vaaniflow.subtitles.generator.run_subprocess_cancellable", side_effect=_fake_run):
+        await gen.burn_subtitles(vid, srt, out, duration_ms=3_600_000.0)
+
+    assert seen_timeouts == [5400.0]
+
+
+@pytest.mark.asyncio
+@pytest.mark.skipif(shutil.which("ffmpeg") is None, reason="ffmpeg not installed")
+async def test_stitcher_1000_uniform_segments_fast_under_15s(tmp_path: Path):
+    """P2-09: Stitching 1,000 uniform 44.1kHz PCM WAV segments finishes well under 15s."""
+    import time
+
+    wav_200 = _make_sine_wav(200.0, freq_hz=440.0, sr=44100)
+    segs = [
+        AudioSegment(
+            index=i,
+            start_ms=i * 250.0,
+            end_ms=i * 250.0 + 200.0,
+            duration_ms=200.0,
+            original_text=f"s{i}",
+            translated_text=f"t{i}",
+            audio_bytes=wav_200,
+        )
+        for i in range(1000)
+    ]
+    stitcher = AudioStitcher(output_dir=tmp_path)
+    t0 = time.perf_counter()
+    with patch.object(stitcher, "_get_duration", new_callable=AsyncMock) as mock_probe:
+        out = await stitcher.stitch(segs, 1000 * 250.0, "p209_1000")
+    elapsed = time.perf_counter() - t0
+    assert mock_probe.call_count == 0
+    assert out.exists()
+    dur = _read_wav_duration_sec(out)
+    assert dur is not None
+    assert abs(dur * 1000.0 - 250_000.0) <= 50.0
+    assert elapsed < 15.0, f"Expected 1,000-segment stitch < 15s, got {elapsed:.2f}s"
+
+
+def test_pipeline_wires_subtitle_wrap_settings_from_config():
+    """P2-11: VaaniFlowPipeline passes subtitle_max_chars_per_line and subtitle_max_lines."""
+    from vaaniflow.config import Settings
+    from vaaniflow.pipeline import PipelineDependencies, VaaniFlowPipeline
+
+    cfg = Settings(subtitle_max_chars_per_line=36, subtitle_max_lines=3)
+    pipe = VaaniFlowPipeline(PipelineDependencies(app_settings=cfg))
+    assert pipe.subtitle_generator.max_chars_per_line == 36
+    assert pipe.subtitle_generator.max_lines == 3
+
+
+@pytest.mark.asyncio
+async def test_pipeline_stage65_propagates_job_cancelled_error(tmp_path: Path):
+    """P2-08: JobCancelledError from remix_files is re-raised, never swallowed into in-RAM remix."""
+    from vaaniflow.cancellation import JobCancelledError
+    from vaaniflow.config import Settings
+    from vaaniflow.models import (
+        DubbingJob,
+        TranscriptionProvider,
+        TranscriptionResult,
+        TTSProvider,
+        TTSResult,
+    )
+    from vaaniflow.pipeline import PipelineDependencies, VaaniFlowPipeline
+
+    in_wav = tmp_path / "in.wav"
+    out_wav = tmp_path / "out.wav"
+    amb_wav = tmp_path / "amb.wav"
+    in_wav.write_bytes(_make_sine_wav(500.0, sr=16000))
+    out_wav.write_bytes(_make_sine_wav(500.0, sr=44100))
+    amb_wav.write_bytes(_make_sine_wav(500.0, sr=44100))
+
+    class _CancellingPreserver:
+        enabled = True
+
+        async def separate_file(self, inp, vox, amb, cancellation_token=None):
+            vox.write_bytes(inp.read_bytes())
+            amb.write_bytes(amb_wav.read_bytes())
+            return vox, amb, -12.0, True
+
+        async def remix_files(self, dubbed, ambient, output, cancellation_token=None):
+            raise JobCancelledError("cancelled during remix")
+
+        async def remix(self, dubbed_bytes, ambient_bytes):
+            raise AssertionError("in-RAM remix must NOT be called after JobCancelledError")
+
+    cfg = Settings(
+        ambient_separation_enabled=True,
+        subtitle_generation_enabled=False,
+        lipsync_export_enabled=False,
+        output_dir=str(tmp_path),
+    )
+    pipe = VaaniFlowPipeline(PipelineDependencies(app_settings=cfg))
+    pipe.ambient_preserver = _CancellingPreserver()  # type: ignore[assignment]
+    pipe.extractor.extract = AsyncMock(return_value=in_wav)  # type: ignore[method-assign]
+    seg = AudioSegment(
+        index=0, start_ms=0.0, end_ms=500.0, duration_ms=500.0,
+        original_text="hi", translated_text="नमस्ते", audio_bytes=_make_sine_wav(500.0, sr=44100),
+    )
+    pipe._transcribe = AsyncMock(  # type: ignore[method-assign]
+        return_value=TranscriptionResult(
+            segments=[seg],
+            source_language=SupportedLanguage.ENGLISH,
+            total_duration_ms=500.0,
+            provider_used=TranscriptionProvider.WHISPER,
+        )
+    )
+    pipe._translate = AsyncMock(  # type: ignore[method-assign]
+        return_value=MagicMock(segments=[seg], source_language=SupportedLanguage.ENGLISH, target_language=SupportedLanguage.HINDI)
+    )
+    pipe._synthesize = AsyncMock(  # type: ignore[method-assign]
+        return_value=TTSResult(
+            segments=[seg],
+            provider_used=TTSProvider.SARVAM,
+            total_characters=2,
+            total_audio_bytes=len(seg.audio_bytes or b""),
+        )
+    )
+    pipe.qc = MagicMock(run=AsyncMock(return_value=MagicMock(retry_segments=[], failed_segments=[], status=MagicMock(value="pass"))))  # type: ignore[assignment]
+    pipe.stitcher.stitch = AsyncMock(return_value=out_wav)  # type: ignore[method-assign]
+
+    job = DubbingJob(config=DubbingJobConfig(target_language=SupportedLanguage.HINDI, preserve_ambient=True))
+    with pytest.raises(JobCancelledError):
+        await pipe.run(job, in_wav)
+
+
+@pytest.mark.asyncio
+async def test_pipeline_stage65_guards_asyncmock_uses_remix(tmp_path: Path):
+    """P2-08: AsyncMock ambient_preserver falls back to .remix() instead of silently skipping."""
+    from vaaniflow.audio.ambient_separator import SeparationResult
+    from vaaniflow.config import Settings
+    from vaaniflow.models import (
+        DubbingJob,
+        TranscriptionProvider,
+        TranscriptionResult,
+        TTSProvider,
+        TTSResult,
+    )
+    from vaaniflow.pipeline import PipelineDependencies, VaaniFlowPipeline
+
+    in_wav = tmp_path / "in.wav"
+    out_wav = tmp_path / "out.wav"
+    wav_bytes = _make_sine_wav(500.0, sr=44100)
+    in_wav.write_bytes(wav_bytes)
+    out_wav.write_bytes(wav_bytes)
+
+    mock_pres = AsyncMock()
+    mock_pres.enabled = True
+    mock_pres.separate.return_value = SeparationResult(
+        vocals_bytes=wav_bytes, ambient_bytes=wav_bytes, ambient_level_db=-12.0, has_significant_ambient=True
+    )
+    mock_pres.remix.return_value = wav_bytes
+
+    cfg = Settings(
+        ambient_separation_enabled=True,
+        subtitle_generation_enabled=False,
+        lipsync_export_enabled=False,
+        output_dir=str(tmp_path),
+    )
+    pipe = VaaniFlowPipeline(PipelineDependencies(app_settings=cfg))
+    pipe.ambient_preserver = mock_pres  # type: ignore[assignment]
+    pipe.extractor.extract = AsyncMock(return_value=in_wav)  # type: ignore[method-assign]
+    seg = AudioSegment(
+        index=0, start_ms=0.0, end_ms=500.0, duration_ms=500.0,
+        original_text="hi", translated_text="नमस्ते", audio_bytes=wav_bytes,
+    )
+    pipe._transcribe = AsyncMock(  # type: ignore[method-assign]
+        return_value=TranscriptionResult(
+            segments=[seg],
+            source_language=SupportedLanguage.ENGLISH,
+            total_duration_ms=500.0,
+            provider_used=TranscriptionProvider.WHISPER,
+        )
+    )
+    pipe._translate = AsyncMock(  # type: ignore[method-assign]
+        return_value=MagicMock(segments=[seg], source_language=SupportedLanguage.ENGLISH, target_language=SupportedLanguage.HINDI)
+    )
+    pipe._synthesize = AsyncMock(  # type: ignore[method-assign]
+        return_value=TTSResult(
+            segments=[seg],
+            provider_used=TTSProvider.SARVAM,
+            total_characters=2,
+            total_audio_bytes=len(seg.audio_bytes or b""),
+        )
+    )
+    pipe.qc = MagicMock(run=AsyncMock(return_value=MagicMock(retry_segments=[], failed_segments=[], status=MagicMock(value="pass"))))  # type: ignore[assignment]
+    pipe.stitcher.stitch = AsyncMock(return_value=out_wav)  # type: ignore[method-assign]
+
+    job = DubbingJob(config=DubbingJobConfig(target_language=SupportedLanguage.HINDI, preserve_ambient=True))
+    await pipe.run(job, in_wav)
+    assert mock_pres.remix.await_count == 1
+    assert mock_pres.remix_files.await_count == 0

@@ -4,6 +4,7 @@ Uses native FFmpeg filtergraphs for highly efficient stream processing.
 """
 
 import asyncio
+import io
 import math
 import os
 import shutil
@@ -68,6 +69,71 @@ def _write_silence_wav(path: Path, duration_ms: float, sample_rate: int = 44100)
             take = min(remaining, 4096)
             wf.writeframes(zero_block[: take * 2])
             remaining -= take
+
+
+def _read_pcm_wav_header_bytes(
+    audio_bytes: bytes,
+) -> tuple[float, bool] | None:
+    """
+    Parse WAV header directly from bytes in O(1).
+    Returns (duration_sec, is_uniform_44k_mono_pcm16) or None if not a valid WAV.
+    """
+    try:
+        with wave.open(io.BytesIO(audio_bytes), "rb") as wf:
+            frames = wf.getnframes()
+            rate = wf.getframerate()
+            if rate <= 0 or frames < 0:
+                return None
+            is_uniform = (
+                wf.getnchannels() == 1
+                and wf.getsampwidth() == 2
+                and rate == 44100
+                and wf.getcomptype() == "NONE"
+            )
+            return float(frames) / float(rate), is_uniform
+    except Exception:
+        return None
+
+
+def _concat_pcm_wavs_streaming(
+    ops: list[tuple[str, Path | bytes | float]],
+    output_path: Path,
+    sample_rate: int = 44100,
+    cancellation_token: CancellationToken | None = None,
+) -> None:
+    """
+    Stream uniform 44100Hz mono 16-bit PCM WAV data and silence gaps directly into
+    a single output WAV with O(1) memory and zero subprocess/FD fan-out.
+    """
+    zero_block = b"\x00\x00" * 4096
+    with wave.open(str(output_path), "wb") as out_wf:
+        out_wf.setnchannels(1)
+        out_wf.setsampwidth(2)
+        out_wf.setframerate(sample_rate)
+        for kind, val in ops:
+            if cancellation_token is not None:
+                cancellation_token.raise_if_cancelled()
+            if kind == "sil" and isinstance(val, (int, float)):
+                duration_ms = float(val)
+                remaining = max(1, int(round((duration_ms / 1000.0) * sample_rate)))
+                while remaining > 0:
+                    take = min(remaining, 4096)
+                    out_wf.writeframes(zero_block[: take * 2])
+                    remaining -= take
+            elif kind == "bytes" and isinstance(val, (bytes, bytearray)):
+                with wave.open(io.BytesIO(val), "rb") as in_wf:
+                    while True:
+                        chunk = in_wf.readframes(16384)
+                        if not chunk:
+                            break
+                        out_wf.writeframes(chunk)
+            elif isinstance(val, Path):
+                with wave.open(str(val), "rb") as in_wf:
+                    while True:
+                        chunk = in_wf.readframes(16384)
+                        if not chunk:
+                            break
+                        out_wf.writeframes(chunk)
 
 
 def _detect_audio_suffix(audio_bytes: bytes) -> str:
@@ -144,7 +210,8 @@ class AudioStitcher:
             # This keeps FFmpeg CLI length and open file descriptors O(1) for N=2,000+ segments.
             with tempfile.TemporaryDirectory() as temp_dir:
                 temp_dir_path = Path(temp_dir)
-                concat_entries: list[Path] = []
+                concat_ops: list[tuple[str, Path | bytes | float]] = []
+                used_ffmpeg_seg = False
 
                 cursor_ms: float = 0.0
                 piece_idx = 0
@@ -167,9 +234,7 @@ class AudioStitcher:
                     gap_ms = segment.start_ms - cursor_ms
                     overlap_ms = 0.0
                     if preserve_timing and gap_ms > 0.5:
-                        sil_path = _next_piece("sil")
-                        await asyncio.to_thread(_write_silence_wav, sil_path, gap_ms)
-                        concat_entries.append(sil_path)
+                        concat_ops.append(("sil", gap_ms))
                         cursor_ms += gap_ms
                         log.debug("gap_silence_added", index=i, gap_ms=round(gap_ms, 1))
                     elif preserve_timing and gap_ms < -0.5:
@@ -182,20 +247,19 @@ class AudioStitcher:
                             start_ms=round(segment.start_ms, 1),
                         )
 
-                    # Save TTS audio bytes to temp file with detected format suffix
+                    # Prefer O(1) in-memory WAV-header duration read (0 ffprobe spawns for PCM WAVs)
                     suffix = _detect_audio_suffix(segment.audio_bytes)
                     seg_file = temp_dir_path / f"seg_{i}{suffix}"
-                    await asyncio.to_thread(seg_file.write_bytes, segment.audio_bytes)
-
-                    # Prefer O(1) WAV-header duration read (0 ffprobe spawns for PCM WAVs)
-                    wav_dur = (
-                        await asyncio.to_thread(_read_wav_duration_sec, seg_file)
+                    wav_info = (
+                        _read_pcm_wav_header_bytes(segment.audio_bytes)
                         if suffix == ".wav"
                         else None
                     )
-                    if wav_dur is not None:
-                        duration_sec = wav_dur
+                    if wav_info is not None:
+                        duration_sec, is_uniform_pcm = wav_info
                     else:
+                        is_uniform_pcm = False
+                        seg_file.write_bytes(segment.audio_bytes)
                         duration_sec = await self._get_duration(
                             seg_file, cancellation_token=cancellation_token
                         )
@@ -241,14 +305,14 @@ class AudioStitcher:
                         placed_ms = actual_ms if actual_ms > 0 else expected_ms
                         cursor_ms += placed_ms
 
-                    # Fast-path: copy uniform 44.1kHz mono 16-bit PCM WAV directly when no filter needed
-                    norm_path = _next_piece("norm")
-                    fast_copied = False
-                    if not af_filters and suffix == ".wav":
-                        fast_copied = await asyncio.to_thread(
-                            self._try_fast_copy_pcm_wav, seg_file, norm_path
-                        )
-                    if not fast_copied:
+                    # Fast-path: stream uniform 44.1kHz mono 16-bit PCM WAV directly (zero temp file I/O)
+                    if not af_filters and is_uniform_pcm:
+                        concat_ops.append(("bytes", segment.audio_bytes))
+                    else:
+                        used_ffmpeg_seg = True
+                        if not seg_file.exists():
+                            seg_file.write_bytes(segment.audio_bytes)
+                        norm_path = _next_piece("norm")
                         seg_cmd = [
                             ffmpeg_path,
                             "-nostdin",
@@ -277,7 +341,7 @@ class AudioStitcher:
                         )
                         rc_seg, _out_seg, err_seg = await run_subprocess_cancellable(
                             seg_cmd,
-                            timeout=compute_ffmpeg_timeout(actual_ms, minimum=60.0),
+                            timeout=compute_ffmpeg_timeout(actual_ms, minimum=120.0),
                             cancellation_token=cancellation_token,
                         )
                         if rc_seg != 0:
@@ -285,12 +349,10 @@ class AudioStitcher:
                             raise AudioProcessingError(
                                 f"FFmpeg segment normalization failed (seg {segment.index}): {err_txt[:400]}"
                             )
-                    concat_entries.append(norm_path)
+                        concat_ops.append(("wav", norm_path))
 
                     if trail_ms > 0.5:
-                        trail_path = _next_piece("trail")
-                        await asyncio.to_thread(_write_silence_wav, trail_path, trail_ms)
-                        concat_entries.append(trail_path)
+                        concat_ops.append(("sil", trail_ms))
 
                     self.last_segment_timings.append(
                         {
@@ -306,17 +368,47 @@ class AudioStitcher:
                     )
 
                 # Add final padding to match total duration when preserve_timing is enabled
-                if preserve_timing and concat_entries and total_duration_ms > cursor_ms + 0.5:
+                if preserve_timing and concat_ops and total_duration_ms > cursor_ms + 0.5:
                     pad_ms = total_duration_ms - cursor_ms
-                    pad_path = _next_piece("pad")
-                    await asyncio.to_thread(_write_silence_wav, pad_path, pad_ms)
-                    concat_entries.append(pad_path)
+                    concat_ops.append(("sil", pad_ms))
 
-                if not concat_entries:
+                if not concat_ops:
                     fallback_ms = max(total_duration_ms, 100.0)
-                    fallback_path = _next_piece("empty")
-                    await asyncio.to_thread(_write_silence_wav, fallback_path, fallback_ms)
-                    concat_entries.append(fallback_path)
+                    concat_ops.append(("sil", fallback_ms))
+
+                if not used_ffmpeg_seg:
+                    # Fast streaming pure-Python PCM concat (O(1) RAM, zero subprocess/FD fan-out)
+                    await asyncio.to_thread(
+                        _concat_pcm_wavs_streaming,
+                        concat_ops,
+                        tmp_output_path,
+                        44100,
+                        cancellation_token,
+                    )
+                    if not tmp_output_path.exists():
+                        raise AudioProcessingError("Streaming PCM stitch produced missing output")
+                    await asyncio.to_thread(os.replace, tmp_output_path, output_path)
+                    log.info(
+                        "stitching_completed",
+                        output_path=str(output_path),
+                        output_size_bytes=output_path.stat().st_size,
+                        entries=len(concat_ops),
+                        mode="streaming_pcm",
+                    )
+                    return output_path
+
+                concat_entries: list[Path] = []
+                for kind, val in concat_ops:
+                    if kind == "sil" and isinstance(val, (int, float)):
+                        sil_path = _next_piece("sil")
+                        await asyncio.to_thread(_write_silence_wav, sil_path, float(val))
+                        concat_entries.append(sil_path)
+                    elif kind == "bytes" and isinstance(val, (bytes, bytearray)):
+                        raw_path = _next_piece("raw")
+                        await asyncio.to_thread(raw_path.write_bytes, bytes(val))
+                        concat_entries.append(raw_path)
+                    elif isinstance(val, Path):
+                        concat_entries.append(val)
 
                 concat_list_path = temp_dir_path / "concat_list.txt"
                 concat_lines = [f"file '{_escape_concat_path(p)}'" for p in concat_entries]
@@ -379,6 +471,7 @@ class AudioStitcher:
                     output_path=str(output_path),
                     output_size_bytes=output_path.stat().st_size,
                     entries=len(concat_entries),
+                    mode="ffmpeg_concat",
                 )
 
                 return output_path
