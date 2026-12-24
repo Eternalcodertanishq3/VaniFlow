@@ -72,29 +72,29 @@ async def test_full_pipeline_with_mocked_providers():
             start_ms=0,
             end_ms=2000,
             duration_ms=2000,
-            original_text="Hello world",
+            original_text="Hello world.",
         ),
         AudioSegment(
             index=1,
-            start_ms=2500,
-            end_ms=5000,
+            start_ms=3000,
+            end_ms=5500,
             duration_ms=2500,
-            original_text="This is a test",
+            original_text="This is a test.",
         ),
     ]
 
     mock_transcription = TranscriptionResult(
         segments=mock_segments,
         source_language="en",
-        total_duration_ms=5000,
+        total_duration_ms=5500,
         provider_used=TranscriptionProvider.WHISPER,
     )
 
     valid_wav = _make_wav_bytes(duration_s=1.0, freq=440.0)
     autospec_google = create_autospec(GoogleTranslationProvider, instance=True, spec_set=True)
     autospec_google.provider_name = "google"
-    autospec_google.translate.return_value = "Hello world"
-    sample_translations = ["नमस्ते दुनिया", "यह एक परीक्षा है"]
+    autospec_google.translate.side_effect = ["Hello world.", "This is a test."]
+    sample_translations = ["नमस्ते दुनिया।", "यह एक परीक्षा है।"]
     autospec_google.translate_batch.side_effect = lambda texts, *args, **kwargs: [
         sample_translations[i] if i < len(sample_translations) else f"t{i}" for i in range(len(texts))
     ]
