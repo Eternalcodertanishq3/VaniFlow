@@ -218,6 +218,15 @@ async def test_segments_edit_resynth_subtitles_artifacts_and_bola(tmp_path: Path
         dl = client.get(f"/jobs/{job.job_id}/artifacts/{artifact_id}/download", headers=admin_h)
         assert dl.status_code == 200
         assert dl.content[:4] == b"RIFF"
+        assert "attachment" in dl.headers.get("content-disposition", "").lower()
+
+        dl_inline = client.get(
+            f"/jobs/{job.job_id}/artifacts/{artifact_id}/download?inline=1",
+            headers=admin_h,
+        )
+        assert dl_inline.status_code == 200
+        assert dl_inline.content[:4] == b"RIFF"
+        assert "inline" in dl_inline.headers.get("content-disposition", "").lower()
 
         # Subtitle export reflects edited segment text
         exp = client.post(f"/jobs/{job.job_id}/subtitles/export", headers=admin_h)

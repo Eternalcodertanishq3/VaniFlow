@@ -132,7 +132,6 @@ export function App() {
               type="button"
               className="brand-lockup"
               onClick={() => handleSwitchView("studio")}
-              aria-label="VaaniFlow home"
             >
               <BrandMark size={38} />
               <span>
@@ -143,6 +142,7 @@ export function App() {
                   Indic dubbing workstation
                 </span>
               </span>
+              <span className="sr-only"> — go to Studio home</span>
             </button>
 
             <nav className="nav-rail" ref={railRef} aria-label="Workspace navigation">

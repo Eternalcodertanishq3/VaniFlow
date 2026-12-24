@@ -797,6 +797,7 @@ async def list_job_artifacts(
 async def download_job_artifact(
     job_id: UUID4,
     artifact_id: UUID4,
+    inline: bool = False,
     principal: AuthPrincipal = Depends(get_current_principal),
     job_repo: SQLJobRepository = Depends(get_job_repo),
     artifact_store: ArtifactStore = Depends(get_artifact_store),
@@ -848,6 +849,7 @@ async def download_job_artifact(
         str(resolved),
         media_type=media_type,
         filename=f"{record['kind']}_{artifact_id_str[:8]}{ext}",
+        content_disposition_type="inline" if inline else "attachment",
     )
 
 
@@ -904,6 +906,7 @@ async def cancel_job(
 @router.get("/{job_id}/download")
 async def download_result(
     job_id: UUID4,
+    inline: bool = False,
     principal: AuthPrincipal = Depends(get_current_principal),
     job_repo: SQLJobRepository = Depends(get_job_repo),
     artifact_store: ArtifactStore = Depends(get_artifact_store),
@@ -951,6 +954,7 @@ async def download_result(
         str(resolved_output),
         media_type=media_type,
         filename=f"dubbed_{job_id_str}{ext}",
+        content_disposition_type="inline" if inline else "attachment",
     )
 
 

@@ -241,15 +241,30 @@ export function fetchJobArtifacts(apiKey: string, jobId: string): Promise<Artifa
 
 export async function fetchAuthenticatedBlob(
   apiKey: string,
-  urlPath: string
+  urlPath: string,
+  options?: { inline?: boolean }
 ): Promise<{ blob: Blob; contentType: string }> {
-  const resp = await fetch(`${API_BASE}${urlPath}`, {
+  // Default to inline disposition for fetch()-based media streams and blob downloads
+  // so browser download-manager interceptors cannot hijack audio/video responses into 204.
+  const useInline = options?.inline ?? true;
+  const isDownloadEndpoint = /\/download(?:$|\?)/.test(urlPath);
+  let targetPath = urlPath;
+  if (useInline && isDownloadEndpoint && !/[?&]inline=/.test(urlPath)) {
+    targetPath = `${urlPath}${urlPath.includes("?") ? "&" : "?"}inline=1`;
+  }
+  const resp = await fetch(`${API_BASE}${targetPath}`, {
     headers: authHeaders(apiKey),
   });
   if (!resp.ok) {
     throw new ApiError(resp.status, await parseErrorDetail(resp));
   }
+  if (resp.status === 204) {
+    throw new ApiError(204, "Media response was empty or intercepted before reaching the app.");
+  }
   const blob = await resp.blob();
+  if (blob.size === 0) {
+    throw new ApiError(resp.status, "Media response returned 0 bytes.");
+  }
   return { blob, contentType: resp.headers.get("content-type") ?? blob.type };
 }
 

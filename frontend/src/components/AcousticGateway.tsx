@@ -38,13 +38,17 @@ export function AcousticGateway({
 
     let rafId = 0;
     let phase = 0;
+    let viewW = 0;
+    let viewH = 0;
 
     const resize = () => {
       const dpr = Math.min(window.devicePixelRatio || 1, 2);
       const rect = canvas.getBoundingClientRect();
       if (rect.width <= 0 || rect.height <= 0) return;
-      canvas.width = Math.round(rect.width * dpr);
-      canvas.height = Math.round(rect.height * dpr);
+      viewW = rect.width;
+      viewH = rect.height;
+      canvas.width = Math.round(viewW * dpr);
+      canvas.height = Math.round(viewH * dpr);
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     };
     resize();
@@ -61,9 +65,8 @@ export function AcousticGateway({
     ];
 
     const drawFrame = () => {
-      const rect = canvas.getBoundingClientRect();
-      const w = rect.width;
-      const h = rect.height;
+      const w = viewW;
+      const h = viewH;
       if (w <= 0 || h <= 0) return;
 
       const p = pointerRef.current;
@@ -153,7 +156,7 @@ export function AcousticGateway({
       >
         <canvas ref={canvasRef} className="gateway-canvas" />
 
-        <svg className="gateway-svg" viewBox="0 0 400 336" fill="none">
+        <svg className="gateway-svg" viewBox="0 0 400 336" fill="none" aria-hidden="true">
           <defs>
             <linearGradient id="gw-arch-grad" x1="60" y1="30" x2="340" y2="300" gradientUnits="userSpaceOnUse">
               <stop offset="0%" stopColor="#2D2B6B" stopOpacity="0.65" />

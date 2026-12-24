@@ -491,10 +491,9 @@ export function StudioView({
               setIsDragOver(false);
               if (e.dataTransfer.files.length) handleSelectFile(e.dataTransfer.files[0]);
             }}
-            aria-label="Choose or drop an audio or video file"
           >
             <div className="drop-portal-arch" aria-hidden="true">
-              <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+              <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
                 <path d="M12 3v12" />
                 <path d="m7 8 5-5 5 5" />
                 <path d="M5 17v2a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-2" />
@@ -644,9 +643,17 @@ export function StudioView({
             <div className="field">
               <label htmlFor="studio-voice" className="field-label">
                 <span>Voice cast</span>
-                <span className="field-val" style={{ fontSize: 11.5, fontWeight: 500, color: "var(--ink-muted)" }}>{voicesNote}</span>
+                {voices.length > 0 ? (
+                  <span className="field-val" style={{ fontSize: 11.5, fontWeight: 500, color: "var(--ink-muted)" }}>{voicesNote}</span>
+                ) : null}
               </label>
-              <select id="studio-voice" className="select" value={voiceId} onChange={(e) => setVoiceId(e.target.value)}>
+              <select
+                id="studio-voice"
+                className="select"
+                value={voiceId}
+                aria-describedby={voices.length === 0 && voicesNote ? "studio-voice-hint" : undefined}
+                onChange={(e) => setVoiceId(e.target.value)}
+              >
                 <option value="">Auto (match speaker)</option>
                 {voices.map((v) => (
                   <option key={v.id} value={v.id}>
@@ -654,6 +661,11 @@ export function StudioView({
                   </option>
                 ))}
               </select>
+              {voices.length === 0 && voicesNote ? (
+                <p id="studio-voice-hint" className="field-hint">
+                  {voicesNote}
+                </p>
+              ) : null}
             </div>
             <div className="field">
               <label htmlFor="studio-gender" className="field-label">Default gender</label>
