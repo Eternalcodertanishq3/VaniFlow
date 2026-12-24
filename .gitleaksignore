@@ -1,0 +1,9 @@
+# Synthetic dummy test fixtures intentionally matching redaction/cache-key regexes.
+# Verified non-real placeholders in tests/unit/test_cache.py and tests/unit/test_logging_redaction.py.
+123f31a4b921fc577233bc7e4be26dd622e0ada9:tests/unit/test_cache.py:generic-api-key:131
+123f31a4b921fc577233bc7e4be26dd622e0ada9:tests/unit/test_logging_redaction.py:generic-api-key:121
+123f31a4b921fc577233bc7e4be26dd622e0ada9:tests/unit/test_logging_redaction.py:generic-api-key:122
+123f31a4b921fc577233bc7e4be26dd622e0ada9:tests/unit/test_logging_redaction.py:generic-api-key:123
+123f31a4b921fc577233bc7e4be26dd622e0ada9:tests/unit/test_logging_redaction.py:generic-api-key:172
+123f31a4b921fc577233bc7e4be26dd622e0ada9:tests/unit/test_logging_redaction.py:generic-api-key:241
+123f31a4b921fc577233bc7e4be26dd622e0ada9:tests/unit/test_logging_redaction.py:generic-api-key:302

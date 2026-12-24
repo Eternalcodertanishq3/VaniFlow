@@ -14,13 +14,14 @@ from unittest.mock import MagicMock, patch
 
 import numpy as np
 import pytest
-import torch
-from demucs.htdemucs import HTDemucs
-from safetensors.torch import save_file
 
 from vaaniflow.audio.demucs_separator import DemucsAmbientPreserver
 from vaaniflow.exceptions import AudioProcessingError, ConfigurationError
 from vaaniflow.models_manager import ModelManager
+
+torch = pytest.importorskip("torch")
+HTDemucs = pytest.importorskip("demucs.htdemucs").HTDemucs
+save_file = pytest.importorskip("safetensors.torch").save_file
 
 
 def _make_stereo_wav_bytes(duration_s: float = 0.5, sr: int = 44100) -> bytes:
