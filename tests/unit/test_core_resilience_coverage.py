@@ -583,20 +583,36 @@ async def test_worker_runner_lifecycle_cancel_lease_loss_and_errors(tmp_path):
     fake_repo.mark_cancelled.assert_awaited()
     fake_repo.delete_job_artifacts.assert_awaited()
 
-    # Heartbeat detects lease lost when cancel_requested is False
+    # Heartbeat detects lease lost when cancel_requested is False (deterministic poll -> no StopAsyncIteration)
     token = CancellationToken()
     done = asyncio.Event()
-    fake_repo.is_cancel_requested = AsyncMock(side_effect=[RuntimeError("poll err"), False])
+    poll_calls = 0
+
+    async def _poll_err_then_false(_job_id: str) -> bool:
+        nonlocal poll_calls
+        poll_calls += 1
+        if poll_calls == 1:
+            raise RuntimeError("poll err")
+        return False
+
+    fake_repo.is_cancel_requested = AsyncMock(side_effect=_poll_err_then_false)
     fake_repo.heartbeat_lease = AsyncMock(return_value=False)
-    await runner._heartbeat_and_cancel_watch("job-1", token, done)
+    await asyncio.wait_for(runner._heartbeat_and_cancel_watch("job-1", token, done), timeout=2.0)
     assert token.is_cancelled is True
     assert token.is_user_cancelled is False
 
     # Heartbeat detects user cancel on lost lease
     token_c = CancellationToken()
-    fake_repo.is_cancel_requested = AsyncMock(side_effect=[False, True])
+    c_calls = 0
+
+    async def _poll_false_then_true(_job_id: str) -> bool:
+        nonlocal c_calls
+        c_calls += 1
+        return c_calls >= 2
+
+    fake_repo.is_cancel_requested = AsyncMock(side_effect=_poll_false_then_true)
     fake_repo.heartbeat_lease = AsyncMock(return_value=False)
-    await runner._heartbeat_and_cancel_watch("job-2", token_c, asyncio.Event())
+    await asyncio.wait_for(runner._heartbeat_and_cancel_watch("job-2", token_c, asyncio.Event()), timeout=2.0)
     assert token_c.is_user_cancelled is True
 
     # run_forever handles loop error, runs GC when due, and stops cleanly
@@ -610,7 +626,7 @@ async def test_worker_runner_lifecycle_cancel_lease_loss_and_errors(tmp_path):
 
     runner.run_once = boom_once  # type: ignore[method-assign]
     runner._last_gc_ts = 0.0
-    await runner.run_forever()
+    await asyncio.wait_for(runner.run_forever(), timeout=2.0)
     assert call_count == 1
 
 
