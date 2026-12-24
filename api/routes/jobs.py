@@ -962,6 +962,7 @@ async def download_result(
 async def download_subtitles(
     job_id: UUID4,
     format: str,
+    inline: bool = False,
     principal: AuthPrincipal = Depends(get_current_principal),
     job_repo: SQLJobRepository = Depends(get_job_repo),
     artifact_store: ArtifactStore = Depends(get_artifact_store),
@@ -1001,7 +1002,12 @@ async def download_subtitles(
         subtitle_path = candidate
 
     media_type = "text/srt" if format == "srt" else "text/vtt"
-    return FileResponse(str(subtitle_path), media_type=media_type, filename=f"{job_id_str}.{format}")
+    return FileResponse(
+        str(subtitle_path),
+        media_type=media_type,
+        filename=f"{job_id_str}.{format}",
+        content_disposition_type="inline" if inline else "attachment",
+    )
 
 
 @router.get("/{job_id}/speakers", response_model=list[SpeakerProfile])

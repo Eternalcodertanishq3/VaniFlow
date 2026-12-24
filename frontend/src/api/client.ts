@@ -247,7 +247,7 @@ export async function fetchAuthenticatedBlob(
   // Default to inline disposition for fetch()-based media streams and blob downloads
   // so browser download-manager interceptors cannot hijack audio/video responses into 204.
   const useInline = options?.inline ?? true;
-  const isDownloadEndpoint = /\/download(?:$|\?)/.test(urlPath);
+  const isDownloadEndpoint = /(?:\/download|\/subtitles\/(?:srt|vtt))(?:$|\?)/.test(urlPath);
   let targetPath = urlPath;
   if (useInline && isDownloadEndpoint && !/[?&]inline=/.test(urlPath)) {
     targetPath = `${urlPath}${urlPath.includes("?") ? "&" : "?"}inline=1`;

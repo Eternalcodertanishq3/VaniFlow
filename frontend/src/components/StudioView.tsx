@@ -439,6 +439,7 @@ export function StudioView({
               <button
                 key={lang.code}
                 type="button"
+                aria-pressed={targetLang === lang.code}
                 className={`lang-chip${targetLang === lang.code ? " is-selected" : ""}`}
                 onClick={() => setTargetLang(lang.code)}
               >
@@ -456,7 +457,9 @@ export function StudioView({
           caption={
             isRunning
               ? `Live: ${activeJob?.current_stage || activeJob?.status} (${Math.round(activeJob?.progress_pct ?? 0)}%)`
-              : `${config?.offline_mode ? "Air-gapped offline ready" : "Hybrid local + cloud"} · ${config?.hardware_tier ?? "tier1"}`
+              : config
+                ? `${config.offline_mode ? "Air-gapped offline ready" : "Hybrid local + cloud"} · ${config.hardware_tier}`
+                : "Offline-first ready · Local & hybrid"
           }
         />
       </section>

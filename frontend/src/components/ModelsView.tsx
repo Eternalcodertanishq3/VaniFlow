@@ -229,6 +229,7 @@ export function ModelsView({ apiKey, isAdmin, onAuthError }: ModelsViewProps) {
 
       {/* Manifest Models Grid */}
       <section aria-label="Pinned model manifest">
+        <h2 className="sr-only">Pinned model manifest</h2>
         <div className="models-grid">
           {(modelsStatus?.models ?? []).map((m) => (
             <article key={m.id} className="model-card">

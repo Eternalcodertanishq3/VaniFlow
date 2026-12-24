@@ -17,15 +17,24 @@ export function AuthGateModal({
 }: AuthGateModalProps) {
   const [draft, setDraft] = useState(initialKey);
   const dialogRef = useRef<HTMLDivElement>(null);
+  const inputRef = useRef<HTMLInputElement>(null);
   const prevFocusRef = useRef<HTMLElement | null>(null);
+  const wasOpenRef = useRef(false);
 
   useEffect(() => {
-    if (open) {
+    if (open && !wasOpenRef.current) {
+      wasOpenRef.current = true;
       setDraft(initialKey);
+      // Capture trigger element BEFORE focusing the input so Escape/Cancel restores focus properly.
       prevFocusRef.current = document.activeElement as HTMLElement | null;
-    } else if (prevFocusRef.current) {
-      prevFocusRef.current.focus();
+      inputRef.current?.focus();
+    } else if (!open && wasOpenRef.current) {
+      wasOpenRef.current = false;
+      const target = prevFocusRef.current;
       prevFocusRef.current = null;
+      if (target && target.isConnected) {
+        target.focus();
+      }
     }
   }, [open, initialKey]);
 
@@ -100,6 +109,7 @@ export function AuthGateModal({
               API key
             </label>
             <input
+              ref={inputRef}
               id="workspaceApiKey"
               type="password"
               className="input"
@@ -107,7 +117,6 @@ export function AuthGateModal({
               onChange={(e) => setDraft(e.target.value)}
               placeholder="Paste X-API-Key token"
               autoComplete="new-password"
-              autoFocus
             />
           </div>
 

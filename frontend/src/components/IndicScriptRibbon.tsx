@@ -18,15 +18,37 @@ export function IndicScriptRibbon() {
   const [index, setIndex] = useState(0);
 
   useEffect(() => {
-    const prefersReduced =
-      typeof window !== "undefined" &&
-      window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
-    if (prefersReduced) return;
+    const motionQuery =
+      typeof window !== "undefined" && typeof window.matchMedia === "function"
+        ? window.matchMedia("(prefers-reduced-motion: reduce)")
+        : null;
+    let timer: number | null = null;
 
-    const timer = window.setInterval(() => {
-      setIndex((prev) => (prev + 1) % SCRIPT_SHOWCASE.length);
-    }, 2600);
-    return () => window.clearInterval(timer);
+    const start = () => {
+      if (timer !== null) return;
+      timer = window.setInterval(() => {
+        setIndex((prev) => (prev + 1) % SCRIPT_SHOWCASE.length);
+      }, 2600);
+    };
+    const stop = () => {
+      if (timer !== null) {
+        window.clearInterval(timer);
+        timer = null;
+      }
+    };
+
+    if (!motionQuery?.matches) start();
+
+    const handleChange = (evt: MediaQueryListEvent) => {
+      if (evt.matches) stop();
+      else start();
+    };
+    motionQuery?.addEventListener?.("change", handleChange);
+
+    return () => {
+      stop();
+      motionQuery?.removeEventListener?.("change", handleChange);
+    };
   }, []);
 
   const active = SCRIPT_SHOWCASE[index];

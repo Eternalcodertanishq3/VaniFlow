@@ -79,24 +79,20 @@
 
 @keyframes vf-script-enter {
   0% {
-    opacity: 0;
-    transform: translate3d(0, 18px, 0);
-    filter: blur(5px);
+    opacity: 1;
+    transform: translate3d(0, 22px, 0);
   }
-  18% {
+  12% {
     opacity: 1;
     transform: translate3d(0, 0, 0);
-    filter: blur(0);
   }
-  82% {
+  88% {
     opacity: 1;
     transform: translate3d(0, 0, 0);
-    filter: blur(0);
   }
   100% {
-    opacity: 0;
-    transform: translate3d(0, -16px, 0);
-    filter: blur(4px);
+    opacity: 1;
+    transform: translate3d(0, -22px, 0);
   }
 }
 

@@ -128,12 +128,17 @@ async def test_segments_edit_resynth_subtitles_artifacts_and_bola(tmp_path: Path
         repo = container.job_repo
         store = container.artifact_store
 
+        out_wav = Path(cfg.output_dir) / "initial_master.wav"
+        out_wav.parent.mkdir(parents=True, exist_ok=True)
+        out_wav.write_bytes(_make_wav_bytes(1024))
+
         job = DubbingJob(
             owner_id="local_admin",
             tenant_id="local",
             status=JobStatus.COMPLETED,
             progress_pct=100.0,
             current_stage="completed",
+            output_path=str(out_wav),
             config=DubbingJobConfig(
                 source_language=SupportedLanguage.ENGLISH,
                 target_language=SupportedLanguage.HINDI,
@@ -228,12 +233,26 @@ async def test_segments_edit_resynth_subtitles_artifacts_and_bola(tmp_path: Path
         assert dl_inline.content[:4] == b"RIFF"
         assert "inline" in dl_inline.headers.get("content-disposition", "").lower()
 
-        # Subtitle export reflects edited segment text
+        # Subtitle export reflects edited segment text and supports inline=1 disposition
         exp = client.post(f"/jobs/{job.job_id}/subtitles/export", headers=admin_h)
         assert exp.status_code == 200
         srt_dl = client.get(f"/jobs/{job.job_id}/subtitles/srt", headers=admin_h)
         assert srt_dl.status_code == 200
         assert "नमस्कार मित्रों" in srt_dl.text
+        assert "attachment" in srt_dl.headers.get("content-disposition", "").lower()
+
+        srt_inline = client.get(f"/jobs/{job.job_id}/subtitles/srt?inline=1", headers=admin_h)
+        assert srt_inline.status_code == 200
+        assert "नमस्कार मित्रों" in srt_inline.text
+        assert "inline" in srt_inline.headers.get("content-disposition", "").lower()
+
+        # Master /jobs/{id}/download supports attachment default and inline=1
+        master_att = client.get(f"/jobs/{job.job_id}/download", headers=admin_h)
+        assert master_att.status_code == 200
+        assert "attachment" in master_att.headers.get("content-disposition", "").lower()
+        master_inl = client.get(f"/jobs/{job.job_id}/download?inline=1", headers=admin_h)
+        assert master_inl.status_code == 200
+        assert "inline" in master_inl.headers.get("content-disposition", "").lower()
 
         # Pagination + status filter + active_only filter on GET /jobs/
         active_job = DubbingJob(

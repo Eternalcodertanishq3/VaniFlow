@@ -83,11 +83,13 @@ export function WorkbenchView({
   const [exportingSubs, setExportingSubs] = useState(false);
   const [toast, setToast] = useState<{ kind: "info" | "success" | "error"; text: string } | null>(null);
   const [loading, setLoading] = useState(false);
+  const [loadedJobId, setLoadedJobId] = useState<string | null>(null);
 
   const mediaRef = useRef<HTMLVideoElement | HTMLAudioElement | null>(null);
   const activeBlobUrlRef = useRef<string | null>(null);
   const resynthUrlRef = useRef<string | null>(null);
   const pendingSeekSecRef = useRef<number | null>(null);
+  const lastMediaJobIdRef = useRef<string | null>(null);
 
   const replaceMedia = useCallback((next: { url: string; blob: Blob; isVideo: boolean } | null) => {
     if (activeBlobUrlRef.current && activeBlobUrlRef.current !== next?.url) {
@@ -138,8 +140,21 @@ export function WorkbenchView({
     if (!apiKey.trim() || !selectedJobId) return;
     let cancelled = false;
     setLoading(true);
+    setLoadedJobId(null);
+    setJob(null);
+    setSegments([]);
+    setSpeakers([]);
+    setArtifacts([]);
+    setVoices([]);
+    setCurrentTimeMs(0);
+    setDurationMs(0);
+    setActiveSegmentIdx(null);
+    setStemMode("dubbed");
     setToast(null);
     setDirtySegs(new Set());
+    pendingSeekSecRef.current = null;
+    lastMediaJobIdRef.current = null;
+    replaceMedia(null);
     replaceResynthPreview(null);
 
     Promise.all([
@@ -154,12 +169,15 @@ export function WorkbenchView({
         setSegments(segs);
         setSpeakers(spks);
         setArtifacts(arts);
+        setLoadedJobId(j.job_id);
         if (j.tts_provider) {
           fetchVoices(apiKey, j.tts_provider)
             .then((v) => {
               if (!cancelled) setVoices(v);
             })
-            .catch(() => {});
+            .catch(() => {
+              if (!cancelled) setVoices([]);
+            });
         }
       })
       .catch((err) => {
@@ -173,34 +191,49 @@ export function WorkbenchView({
     return () => {
       cancelled = true;
     };
-  }, [apiKey, selectedJobId]);
+  }, [apiKey, selectedJobId, replaceMedia, replaceResynthPreview]);
 
-  // Map A/B stem switcher to artifact download URLs
+  // Map A/B stem switcher to artifact download URLs (only for the currently loaded job)
   const stemUrls = useMemo(() => {
+    if (!job || loadedJobId !== selectedJobId) {
+      return { dubbed: null, original: null, vocals: null, ambient: null };
+    }
     const pick = (kind: string) => {
       const matches = artifacts.filter((a) => a.kind === kind);
       return matches.length ? matches[matches.length - 1].download_url : null;
     };
     return {
-      dubbed: job?.status === "completed" ? `/jobs/${job.job_id}/download` : pick("output"),
+      dubbed: job.status === "completed" ? `/jobs/${job.job_id}/download` : pick("output"),
       original: pick("input"),
       vocals: pick("vocals"),
       ambient: pick("ambient"),
     };
-  }, [artifacts, job]);
+  }, [artifacts, job, loadedJobId, selectedJobId]);
+
+  // Automatically pick the first available stem if the current stem doesn't exist on the loaded job
+  useEffect(() => {
+    if (!job || loadedJobId !== selectedJobId) return;
+    if (stemUrls[stemMode]) return;
+    const firstAvailable = STEM_MODES.find((m) => Boolean(stemUrls[m]));
+    if (firstAvailable && firstAvailable !== stemMode) {
+      setStemMode(firstAvailable);
+    }
+  }, [job, loadedJobId, selectedJobId, stemUrls, stemMode]);
 
   const targetStemUrl = stemUrls[stemMode];
 
   // Fetch authenticated media blob whenever the resolved stem URL changes
   useEffect(() => {
-    if (!apiKey.trim() || !selectedJobId || !targetStemUrl) {
+    if (!apiKey.trim() || !selectedJobId || loadedJobId !== selectedJobId || !targetStemUrl) {
       replaceMedia(null);
       setMediaLoading(false);
       return;
     }
     let cancelled = false;
-    const prevTime = mediaRef.current?.currentTime ?? 0;
-    pendingSeekSecRef.current = prevTime > 0 ? prevTime : null;
+    const sameJob = lastMediaJobIdRef.current === selectedJobId;
+    const prevTime = sameJob ? (mediaRef.current?.currentTime ?? 0) : 0;
+    pendingSeekSecRef.current = sameJob && prevTime > 0 ? prevTime : null;
+    lastMediaJobIdRef.current = selectedJobId;
     setMediaLoading(true);
 
     fetchAuthenticatedBlob(apiKey, targetStemUrl)
@@ -209,10 +242,14 @@ export function WorkbenchView({
         const url = URL.createObjectURL(blob);
         replaceMedia({ url, blob, isVideo: contentType.startsWith("video/") });
       })
-      .catch(() => {
+      .catch((err) => {
         if (!cancelled) {
           pendingSeekSecRef.current = null;
           replaceMedia(null);
+          setToast({
+            kind: "error",
+            text: err instanceof Error ? err.message : `Could not load "${stemMode}" media stream.`,
+          });
         }
       })
       .finally(() => {
@@ -222,7 +259,7 @@ export function WorkbenchView({
     return () => {
       cancelled = true;
     };
-  }, [apiKey, selectedJobId, targetStemUrl, replaceMedia]);
+  }, [apiKey, selectedJobId, loadedJobId, targetStemUrl, stemMode, replaceMedia]);
 
   const activeSubtitle = useMemo(() => {
     const seg = segments.find((s) => currentTimeMs >= s.start_ms && currentTimeMs <= s.end_ms);
@@ -371,7 +408,9 @@ export function WorkbenchView({
         const a = document.createElement("a");
         a.href = url;
         a.download = `${job.job_id.slice(0, 8)}.${downloadFormat}`;
+        document.body.appendChild(a);
         a.click();
+        a.remove();
         window.setTimeout(() => URL.revokeObjectURL(url), 1500);
       }
     } catch (err) {
@@ -390,7 +429,9 @@ export function WorkbenchView({
       const a = document.createElement("a");
       a.href = url;
       a.download = `dubbed_${job.job_id.slice(0, 8)}${ext}`;
+      document.body.appendChild(a);
       a.click();
+      a.remove();
       window.setTimeout(() => URL.revokeObjectURL(url), 1500);
     } catch (err) {
       setToast({ kind: "error", text: err instanceof Error ? err.message : "Master download failed." });
@@ -404,14 +445,24 @@ export function WorkbenchView({
     onChange: (next: T) => void,
     isDisabled?: (item: T) => boolean
   ) => {
-    if (e.key !== "ArrowRight" && e.key !== "ArrowLeft") return;
+    if (!["ArrowRight", "ArrowLeft", "Home", "End"].includes(e.key)) return;
     const enabled = items.filter((item) => !isDisabled?.(item));
     if (!enabled.length) return;
     e.preventDefault();
-    const pos = enabled.indexOf(current);
-    const delta = e.key === "ArrowRight" ? 1 : -1;
-    const next = enabled[(pos + delta + enabled.length) % enabled.length];
+    let next: T;
+    if (e.key === "Home") {
+      next = enabled[0];
+    } else if (e.key === "End") {
+      next = enabled[enabled.length - 1];
+    } else {
+      const pos = enabled.indexOf(current);
+      const delta = e.key === "ArrowRight" ? 1 : -1;
+      next = enabled[(pos + delta + enabled.length) % enabled.length];
+    }
     onChange(next);
+    const nextIdx = items.indexOf(next);
+    const tabs = e.currentTarget.querySelectorAll<HTMLButtonElement>('[role="tab"]');
+    tabs[nextIdx]?.focus();
   };
 
   const audioRefArtifacts = useMemo(
@@ -504,6 +555,7 @@ export function WorkbenchView({
                     key={mode}
                     type="button"
                     role="tab"
+                    tabIndex={stemMode === mode ? 0 : -1}
                     aria-selected={stemMode === mode}
                     className={`stem-pill${stemMode === mode ? " is-active" : ""}`}
                     disabled={!stemUrls[mode]}
@@ -589,6 +641,7 @@ export function WorkbenchView({
               <button
                 type="button"
                 role="tab"
+                tabIndex={tab === "segments" ? 0 : -1}
                 aria-selected={tab === "segments"}
                 className={`stem-pill${tab === "segments" ? " is-active" : ""}`}
                 onClick={() => setTab("segments")}
@@ -598,6 +651,7 @@ export function WorkbenchView({
               <button
                 type="button"
                 role="tab"
+                tabIndex={tab === "speakers" ? 0 : -1}
                 aria-selected={tab === "speakers"}
                 className={`stem-pill${tab === "speakers" ? " is-active" : ""}`}
                 onClick={() => setTab("speakers")}
@@ -607,6 +661,7 @@ export function WorkbenchView({
               <button
                 type="button"
                 role="tab"
+                tabIndex={tab === "subtitles" ? 0 : -1}
                 aria-selected={tab === "subtitles"}
                 className={`stem-pill${tab === "subtitles" ? " is-active" : ""}`}
                 onClick={() => setTab("subtitles")}
@@ -723,7 +778,18 @@ export function WorkbenchView({
 
                       {resynthPreview?.idx === seg.idx ? (
                         <div style={{ marginBottom: 12 }}>
-                          <audio className="media-player" controls src={resynthPreview.url} />
+                          <audio
+                            className="media-player"
+                            controls
+                            aria-label={`Re-synthesized preview for segment ${seg.idx + 1}`}
+                            src={resynthPreview.url}
+                            onError={() =>
+                              setToast({
+                                kind: "error",
+                                text: `Browser could not play re-synthesized preview for segment #${seg.idx + 1}.`,
+                              })
+                            }
+                          />
                         </div>
                       ) : null}
 

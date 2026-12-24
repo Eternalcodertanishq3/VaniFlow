@@ -244,9 +244,9 @@ export function WaveformTimeline({
     <div className="timeline-shell">
       <div className="panel-header" style={{ marginBottom: 10 }}>
         <div>
-          <h3 className="panel-title" style={{ fontSize: 15.5 }}>
+          <h2 className="panel-title" style={{ fontSize: 15.5 }}>
             Multi-track acoustic timeline
-          </h3>
+          </h2>
           <p className="panel-desc">
             Click or use Left/Right arrow keys to seek across audio and speaker turns
             {contourFallback && mediaBlob && mediaBlob.size > MAX_DECODE_BYTES

@@ -1371,8 +1371,13 @@ video.media-player {
     flex-wrap: wrap;
   }
 
+  .nav-rail {
+    gap: 0;
+    padding: 3px;
+  }
+
   .nav-tab {
-    padding: 6px 5px;
-    font-size: 10.5px;
+    padding: 6px 4px;
+    font-size: 10px;
   }
 }

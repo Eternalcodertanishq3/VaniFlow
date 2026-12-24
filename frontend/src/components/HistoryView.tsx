@@ -132,6 +132,7 @@ export function HistoryView({
             </svg>
             <div>
               <div className="metric-label">Cache hit rate</div>
+              <div className="sr-only">{Math.round(hitRate)}%</div>
               <div className="metric-sub">
                 {stats.cost_optimization.translation_api_calls_avoided_via_cache} calls saved
               </div>
