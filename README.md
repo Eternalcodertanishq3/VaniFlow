@@ -4,589 +4,178 @@
 
 # 🎙️ VaaniFlow
 
-**Production-grade multilingual async dubbing pipeline** supporting 11 Indian languages.
+**Local-first, offline-capable multilingual async dubbing workstation** for **English + 10 Indian languages** (`hi`, `bn`, `te`, `mr`, `ta`, `gu`, `kn`, `ml`, `pa`, `or`), with optional cloud burst providers.
 
-> Transcribe → Translate → Synthesize → Stitch — fully async, with emotion preservation, quality control, and production observability.
+> Extract → Ambient Separation → Diarize & Transcribe → Boundary Optimize → Translate → Back-Translation QE → Emotion & Pronunciation → TTS / Cloning → QC → Stitch & Remix → Video Mux → Subtitles & Lip-Sync Manifest.
 
-[![Python 3.11+](https://img.shields.io/badge/python-3.11+-blue.svg)](https://www.python.org/downloads/)
-[![Tests](https://img.shields.io/badge/tests-177%20passed-brightgreen.svg)](#-running-tests)
+[![Python 3.11 | 3.12](https://img.shields.io/badge/python-3.11%20%7C%203.12-blue.svg)](pyproject.toml)
+[![Tests](https://img.shields.io/badge/tests-576%20collected-brightgreen.svg)](#-running-tests)
 [![Version](https://img.shields.io/badge/version-2.0.0-orange.svg)](pyproject.toml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 
 ---
 
-## 🏗️ Architecture
+## ✨ Key Capabilities (Phases 1–8)
 
-```mermaid
-graph LR
-    A[🎬 Input Video/Audio] --> B[Audio Extractor]
-    B --> B2[🎵 Ambient Separator]
-    B2 --> C[Transcription]
-    C --> C2[✂️ Boundary Optimizer]
-    C2 --> D[Translation - Batch]
-    D --> D3[🔄 Back-Translation QC]
-    D3 --> E[Text-to-Speech]
-    E --> E4[😊 Emotion Injection]
-    E4 --> E5[🗣️ Pronunciation Fix]
-    E5 --> F[QC Validation]
-    F --> G[Audio Stitcher]
-    G --> G2[🎵 Ambient Remix]
-    G2 --> H[🔊 Dubbed Output]
-
-    subgraph Transcription Providers
-        C --> C1[faster-whisper Local]
-        C --> C3[AssemblyAI Cloud]
-    end
-
-    subgraph Translation Providers
-        D --> D1[Sarvam AI]
-        D --> D2[Google Translate]
-    end
-
-    subgraph TTS Providers
-        E --> E1[Sarvam TTS]
-        E --> E2[ElevenLabs]
-        E --> E3[gTTS Fallback]
-    end
-
-    subgraph Infrastructure & Security
-        I[(Redis Cache + Job Store)]
-        J[📊 Structlog JSON]
-        K[📈 Prometheus Metrics]
-        L[🔒 API Auth + File Validation]
-    end
-
-    D -.->|cache check| I
-    C -.->|logs| J
-    D -.->|logs| J
-    E -.->|logs| J
-    F -.->|metrics| K
-    L -.->|secure ingress| A
-```
-
----
-
-## ✨ What VaaniFlow Actually Does
-
-VaaniFlow is a **pipeline orchestration engine** — not just an API wrapper. It coordinates 9+ stages of audio/video processing, with each stage independently configurable, testable, and replaceable.
-
-| Feature | What It Does | How It Works |
-|---------|-------------|--------------|
-| 🧠 **NeuralEmotionPreserver** | Detects emotion from original audio → adjusts TTS speaking rate, pitch, stability | **Language-aware routing**: English → wav2vec2 classifier. Indian languages (hi, ta, te, bn, mr, gu, kn, ml, pa, or) → IndicWav2Vec (AI4Bharat) embeddings + heuristic classification. Fallback: rule-based librosa pitch/energy/tempo. Confidence-scaled TTS parameters. |
-| 🔄 **BackTranslationQualityScorer** | Back-translates to source → dual-scores with BLEU + multilingual sentence-embedding cosine similarity | Catches hallucinations. If BLEU < 0.30, auto-retries with alternate provider. Embedding similarity catches valid paraphrases BLEU wrongly penalizes. |
-| ✂️ **SmartSegmentBoundaryOptimizer** | Merges fragmented Whisper segments using spaCy sentence tokenization | "The quick brown fox" + "jumped over" → one segment = better translation context |
-| 🗣️ **IndianNamePronunciationCorrector** | 60+ Indian names/places/brands → phonetic hints injected before TTS | "Bangalore" → "Baanga-lore" so TTS pronounces it correctly |
-| 🎵 **DemucsAmbientPreserver** | Separates background audio from speech → re-layers after dubbing | Primary: Demucs 4-stem neural separation (vocals/drums/bass/other). Fallback: scipy spectral subtraction. Background music survives dubbing. |
-| 🔀 **CodeSwitchNormalizer** | Detects English words in Indic text (Hinglish/Tanglish) → marks with `[EN:]` tags for TTS | "Bill print karo" reads naturally without breaking accent or pacing |
-| 🎬 **LipSyncExporter** | Generates lip-synced video or exports timing manifest | Primary: MuseTalk neural inference (MIT license, commercially safe). Fallback: JSON timing manifest with per-segment emotion/rate metadata. |
-| 📝 **SubtitleGenerator** | Generates SRT and VTT subtitle files from translated segments | Uses existing pipeline segment timing — no extra processing needed |
-| 🔒 **Upload & Auth Guard** | Enforces file size limits (100MB), extension whitelist, content-type checks & optional API key auth | Prevents OOM attacks and unauthorized access. Health/metrics endpoints bypass auth. |
-| 🎛️ **Configurable Sarvam Pipeline** | Full control over speaker gender (`Male`/`Female`), translation mode (`formal`/`informal`), loudness (`0.5–3.0x`) | Passed per-job through the API, not hardcoded |
-| 💰 **CostTracker** | Tracks API calls avoided via Redis cache → reports estimated USD savings at `/stats` | Shows exactly how much money caching saves |
-| 📁 **Async I/O + Memory Guard** | Non-blocking file reads/writes with configurable size limit (default 500MB) | Uses `asyncio.to_thread()` so large file I/O doesn't block the event loop |
+| Area | What Is Implemented |
+|---|---|
+| **Offline-First Local AI Core** | Commercial-safe manifest (`models/manifest.json`) with SHA-256 verification, `vaaniflow models` CLI, hardware tier profiler (`tier1`/`tier2`/`tier3`), VRAM lease manager, `faster-whisper`, `IndicConformer-600M`, `IndicTrans2`, `indic-parler-tts`, `Kokoro`, and `Piper`. |
+| **Multi-Speaker Diarization & Cloning** | Speaker diarization (`SPEAKER_00`..`SPEAKER_N`), persistent `SpeakerProfile` voice casting, consented voice cloning (`IndicF5` / `Chatterbox`), forced alignment, and speaker-aware boundary merging. |
+| **Indic NLP & Pronunciation** | Code-switch normalization (`vaaniflow/normalization/code_switch_normalizer.py`), glossary locking, and pronunciation lexicon (**54** Latin-script entries + **11** Indic-script entries in `vaaniflow/pronunciation/indian_lexicon.py`). |
+| **Long-Form (30–120m) Orchestration** | Streaming uploads, chunked ambient separation (`Demucs` + spectral fallback), concat-demuxer stitching, bounded provider concurrency, and CPS-wrapped SRT/VTT/burn-in subtitles. |
+| **Durability & Cooperative Cancellation** | SQLite WAL + Alembic relational database (PostgreSQL-ready via `DATABASE_URL`), dedicated worker process (`python -m vaaniflow.worker`), lease heartbeats, crash recovery, checkpoint resume, and artifact GC. |
+| **Security & Privacy Containment** | Fail-closed auth (`VAANIFLOW_API_KEY` + constant-time compare + ephemeral dev token), BOLA ownership checks, UUIDv4 validation, managed path containment, `TrustedHostMiddleware`, strict CORS/CSP headers, magic-byte upload checks, FFmpeg `-protocol_whitelist file,pipe`, and `STRICT_PRIVACY_MODE=true` blocking silent `gtx`/`gTTS` egress. |
+| **Workstation Web UI & Desktop Shell** | Animated React/TypeScript/Vite SPA (`frontend/dist/index.html`, zero runtime CDNs, WCAG 2.2 AA) with SSE job progress, segment editor, models/hardware panel, and a **Tauri v2** desktop wrapper (`desktop-tauri/`) with Win32 Job Object / Unix watchdog sidecar lifecycle (`vaaniflow/sidecar.py`). |
+| **Tiered Packaging & CI/CD** | Single-source `pyproject.toml` + hash-pinned `uv.lock`, `requirements-core.lock`, `requirements-neural.lock`; hardened `core`/`gpu`/`offline` Dockerfiles with LGPL FFmpeg `>= 8.1.3` (`CVE-2026-107697`); SHA-pinned GitHub Actions (`3.11`/`3.12` + Windows smoke, `ruff`, `mypy`, `pip-audit`, `bandit`, `gitleaks`, `trivy`, CycloneDX/SPDX SBOM, Tauri builds). |
 
 ---
 
 ## ⚡ Quick Start
 
-### Using Docker
+### Local Development (Python 3.11+)
 
 ```bash
-# Clone and configure
 git clone https://github.com/Eternalcodertanishq3/VaniFlow.git
 cd VaniFlow
 cp .env.example .env
-# Edit .env with your API keys
 
-# Start everything
-cd docker
-docker-compose up --build
+# Install slim core + dev tools (no torch/demucs bloat)
+pip install -e ".[core,dev]"
+
+# Optional extras
+pip install -e ".[neural]"       # torch, torchaudio, demucs, transformers, sentence-transformers
+pip install -e ".[diarization]"  # pyannote.audio, speechbrain
+pip install -e ".[e2e]"          # playwright browser E2E tests
+pip install -e ".[security]"     # pip-audit, bandit, cyclonedx-bom
 ```
 
-### Local Development
+Launch on Windows:
+```powershell
+.\run.ps1   # checks ffmpeg, skips pip install if present, generates ephemeral VAANIFLOW_API_KEY, waits for /health/
+```
+
+Or manually (API + separate durable worker):
+```bash
+export VAANIFLOW_API_KEY="$(python -c 'import secrets; print(secrets.token_urlsafe(32))')"
+uvicorn api.main:app --host 127.0.0.1 --port 8000 --workers 1
+# In a second terminal:
+python -m vaaniflow.worker
+```
+
+### Docker Profiles (`core`, `gpu`, `offline`)
+
+All container images run as non-root `USER vaaniflow`, include `HEALTHCHECK`, use `--workers 1` with a separate `worker` service, exclude `.env`/`.git`/`outputs/`/`AUDIT_REPORT/` via `.dockerignore`, and install LGPL FFmpeg `>= 8.1.3`:
 
 ```bash
-# Create virtual environment
-python -m venv venv
-venv\Scripts\activate  # Windows
-# source venv/bin/activate  # Linux/Mac
+cp .env.example .env
+# Set VAANIFLOW_API_KEY and REDIS_PASSWORD in .env
 
-# Install core dependencies
-pip install -e ".[dev]"
+# Profile 1: Lightweight CPU/cloud core
+docker compose -f docker/docker-compose.yml up --build
 
-# Optional: Install neural dependencies (for Demucs, wav2vec2 emotion detection)
-pip install -e ".[neural]"
+# Profile 2: CUDA 12.4 GPU workstation
+docker compose -f docker/docker-compose.yml -f docker/docker-compose.gpu.yml up --build
 
-# Download spaCy model for boundary optimization
-python -m spacy download en_core_web_sm
-
-# Start the server
-uvicorn api.main:app --reload --port 8000
+# Profile 3: Air-gapped offline bundle (zero external egress)
+docker compose -f docker/docker-compose.yml -f docker/docker-compose.offline.yml up --build
 ```
 
-### Prerequisites
+### Desktop App (Tauri v2)
 
-- **Python 3.11+**
-- **ffmpeg** — required for audio extraction ([download](https://ffmpeg.org/download.html))
-- **Redis** — optional, falls back to in-memory for both cache and job store
-
-### Optional Neural Dependencies
-
-The neural features (Demucs source separation, wav2vec2 emotion detection) require PyTorch and related packages. Without them, VaaniFlow automatically falls back to the lighter alternatives:
-
-| Feature | With `[neural]` installed | Without (fallback) |
-|---------|--------------------------|---------------------|
-| Ambient separation | Demucs 4-stem neural separation | scipy spectral subtraction |
-| Emotion detection (English) | wav2vec2 audio classifier | Rule-based librosa pitch/energy analysis |
-| Emotion detection (Indian) | IndicWav2Vec embeddings + heuristic classifier | Rule-based librosa pitch/energy analysis |
-| Lip-sync video | MuseTalk (MIT license, requires separate setup) | JSON timing manifest only |
-
----
-
-## 📡 API Usage
-
-### Create a Dubbing Job
-
+See [desktop-tauri/README.md](desktop-tauri/README.md):
 ```bash
-curl -X POST http://localhost:8000/jobs/ \
-  -H "X-API-Key: your_secret_api_key" \
-  -F "file=@input_video.mp4" \
-  -F "target_language=hi" \
-  -F "source_language=en" \
-  -F "tts_provider=sarvam" \
-  -F "speaker_gender=Female" \
-  -F "translation_mode=formal" \
-  -F "loudness=1.5"
+npm --prefix frontend run build
+cd desktop-tauri/src-tauri && cargo test --lib
+cd .. && npm install && npm run build
 ```
-
-**Response (202 Accepted):**
-```json
-{
-  "job_id": "a1b2c3d4-e5f6-7890-abcd-ef1234567890",
-  "status": "pending",
-  "progress_pct": 0.0
-}
-```
-
-### Poll Job Status
-
-```bash
-curl -H "X-API-Key: your_secret_api_key" http://localhost:8000/jobs/{job_id}
-```
-
-**Response:**
-```json
-{
-  "job_id": "a1b2c3d4-...",
-  "status": "translating",
-  "progress_pct": 35.0
-}
-```
-
-### Cancel a Running Job
-
-```bash
-curl -X DELETE -H "X-API-Key: your_secret_api_key" http://localhost:8000/jobs/{job_id}
-```
-
-### Download Dubbed Output
-
-```bash
-curl -O -H "X-API-Key: your_secret_api_key" http://localhost:8000/jobs/{job_id}/download
-```
-
-### Health & Observability (No Auth Required)
-
-```bash
-# Health checks
-curl http://localhost:8000/health/
-curl http://localhost:8000/health/ready
-
-# Prometheus metrics
-curl http://localhost:8000/metrics
-
-# Cost optimization dashboard
-curl -H "X-API-Key: your_secret_api_key" http://localhost:8000/stats
-```
-
-**Cost Dashboard Response (`/stats`):**
-```json
-{
-  "cost_optimization": {
-    "translation_api_calls_made": 47,
-    "translation_api_calls_avoided_via_cache": 123,
-    "cache_hit_rate_pct": 72.4,
-    "estimated_translation_savings_usd": 0.369,
-    "estimated_translation_spent_usd": 0.141
-  },
-  "tts_costs": {
-    "sarvam": { "calls": 47, "estimated_cost_usd": 0.188 }
-  },
-  "operations": {
-    "total_jobs_completed": 12,
-    "total_segments_processed": 170,
-    "uptime_seconds": 3600
-  }
-}
-```
-
----
-
-## 🚀 Sarvam Integration
-
-VaaniFlow treats **Sarvam AI** as a first-class provider. Both translation and TTS default to Sarvam, so you can run the entire pipeline with just one API key:
-
-```bash
-curl -X POST http://localhost:8000/jobs/ \
-  -F "file=@input_video.mp4" \
-  -F "target_language=hi"
-# tts_provider and translation_provider default to "sarvam"
-# The entire pipeline runs on Sarvam AI with zero extra config
-```
-
-The pipeline supports configurable speaker gender, translation mode, and loudness — passed per-job through the API, forwarded to Sarvam's payload:
-
-```python
-# vaaniflow/providers/translation/sarvam_provider.py
-payload = {
-    "input": text,
-    "source_language_code": f"{source_lang}-IN",
-    "target_language_code": f"{target_lang}-IN",
-    "speaker_gender": kwargs.get("speaker_gender", "Male"),
-    "mode": kwargs.get("translation_mode", "formal"),
-}
-```
-
----
-
-## 📈 Production Observability
-
-VaaniFlow exposes a `/metrics` endpoint compatible with **Prometheus + Grafana**.
-
-| Metric | Type | Description |
-|--------|------|-------------|
-| `vaaniflow_jobs_total` | Counter | Total jobs by status (completed/failed) |
-| `vaaniflow_active_jobs` | Gauge | Currently running pipeline jobs |
-| `vaaniflow_pipeline_stage_duration_seconds` | Histogram | Duration per pipeline stage (extract, transcribe, translate, etc.) |
-| `vaaniflow_translation_cache_hits_total` | Counter | Translation cache hits |
-| `vaaniflow_translation_cache_misses_total` | Counter | Translation cache misses |
-| `vaaniflow_provider_errors_total` | Counter | Provider errors by type |
-| `vaaniflow_tts_audio_bytes` | Histogram | TTS output size per provider |
-| `vaaniflow_qc_segment_failures_total` | Counter | QC failures by reason (silence/length/size) |
-| `vaaniflow_emotion_detections_total` | Counter | Emotion detections by label |
-| `vaaniflow_back_translation_bleu_scores` | Histogram | BLEU score distribution |
-| `vaaniflow_back_translation_retries_total` | Counter | Translation retries due to low quality |
 
 ---
 
 ## 🌍 Supported Languages
 
-| Language   | Code | Transcription | Translation | TTS (Sarvam) | TTS (ElevenLabs) | TTS (gTTS) |
-|------------|------|:---:|:---:|:---:|:---:|:---:|
-| English    | `en` | ✅ | ✅ | ✅ (arvind) | ✅ | ✅ |
-| Hindi      | `hi` | ✅ | ✅ | ✅ (arvind) | ✅ | ✅ |
-| Bengali    | `bn` | ✅ | ✅ | ✅ (arvind) | ✅ | ✅ |
-| Telugu     | `te` | ✅ | ✅ | ✅ (meera) | ✅ | ✅ |
-| Marathi    | `mr` | ✅ | ✅ | ✅ (arvind) | ✅ | ✅ |
-| Tamil      | `ta` | ✅ | ✅ | ✅ (meera) | ✅ | ✅ |
-| Gujarati   | `gu` | ✅ | ✅ | ✅ (arvind) | ✅ | ✅ |
-| Kannada    | `kn` | ✅ | ✅ | ✅ (meera) | ✅ | ✅ |
-| Malayalam  | `ml` | ✅ | ✅ | ✅ (meera) | ✅ | ✅ |
-| Punjabi    | `pa` | ✅ | ✅ | ✅ (arvind) | ✅ | ✅ |
-| Odia       | `or` | ✅ | ✅ | ✅ (arvind) | — | ✅ |
+**11 codes = English (`en`) + 10 Indian languages** (plus `auto` detection):
+
+| Language | Code | Whisper ASR | IndicConformer | IndicTrans2 | Cloud Burst |
+|---|---|:---:|:---:|:---:|:---:|
+| English | `en` | ✅ | — | ✅ | Sarvam / Google / ElevenLabs |
+| Hindi | `hi` | ✅ | ✅ | ✅ | Sarvam / Google / ElevenLabs |
+| Bengali | `bn` | ✅ | ✅ | ✅ | Sarvam / Google |
+| Telugu | `te` | ✅ | ✅ | ✅ | Sarvam / Google |
+| Marathi | `mr` | ✅ | ✅ | ✅ | Sarvam / Google |
+| Tamil | `ta` | ✅ | ✅ | ✅ | Sarvam / Google / ElevenLabs |
+| Gujarati | `gu` | ✅ | ✅ | ✅ | Sarvam / Google |
+| Kannada | `kn` | ✅ | ✅ | ✅ | Sarvam / Google |
+| Malayalam | `ml` | ✅ | ✅ | ✅ | Sarvam / Google |
+| Punjabi | `pa` | ✅ | ✅ | ✅ | Sarvam / Google |
+| Odia | `or` | — *(routed)* | ✅ | ✅ | Sarvam / Google |
 
 ---
 
-## 🔌 Provider Comparison
+## 📡 Key API Endpoints
 
-| Feature | Sarvam AI | ElevenLabs | gTTS (Fallback) |
-|---------|-----------|------------|-----------------|
-| **Quality** | ⭐⭐⭐⭐⭐ (Indian langs) | ⭐⭐⭐⭐⭐ (English) | ⭐⭐⭐ |
-| **Cost** | API key required | API key required | **Free** |
-| **Latency** | ~500ms | ~800ms | ~300ms |
-| **Indian Language Support** | 11 languages | 9 languages | 11 languages |
-| **Voice Diversity** | Multi-speaker (arvind/meera) | Multi-voice | Single voice |
-| **Rate Limits** | Moderate | Strict | Google-level |
-| **Use Case** | Primary for Indian | Premium English | Always-on fallback |
-
----
-
-## 🧠 Design Decisions
-
-### Why Provider Abstraction (ABC)?
-Every TTS/Translation/Transcription provider implements the same interface. The pipeline never imports a concrete provider — only the base class. This enables:
-- **Zero-code provider switching** via config
-- **Automatic fallback** when primary fails
-- **Easy testing** with mock providers
-
-### Why Custom Exception Hierarchy?
-Our exception hierarchy maps directly to retry strategies:
-- `RateLimitError` → retry with exponential backoff
-- `AuthenticationError` → fail immediately (config issue)
-- `ProviderServerError` → retry with fixed wait
-- `ProviderTimeoutError` → retry once, then fallback
-
-### Why Batch Translation?
-Single-text translation called N times = N network round-trips. Batch translation with Google's multi-`q` params = 1 API call for N segments. Sarvam (single-text API) executes concurrently via `asyncio.gather`.
-
-### Why Back-Translation Quality Scoring?
-Translation APIs can hallucinate, especially with short segments or code-mixed text. Back-translating and computing BLEU catches these silently. If BLEU < 0.30, the segment is auto-retried with an alternate provider.
-
-### Why Neural + Fallback Architecture?
-The neural modules (Demucs, wav2vec2, IndicWav2Vec, MuseTalk) are **optional**. Without PyTorch installed, VaaniFlow falls back to lighter alternatives (spectral subtraction, rule-based emotion detection, JSON manifests). This means:
-- **Dev/CI** runs without 2GB+ of neural model downloads
-- **Production** installs `pip install -e ".[neural]"` for best quality
-- No code changes needed — same pipeline, different quality tier
-
-### Why Language-Aware Emotion Routing?
-The English wav2vec2 emotion classifier performs poorly on Indian language audio — different prosody patterns, pitch ranges, and rhythmic structures. IndicWav2Vec (AI4Bharat, IIT Madras) is pretrained on 40+ Indian languages and captures these patterns better. The pipeline automatically routes based on `target_language`.
-
-### Why Async I/O with Memory Guard?
-The pipeline handles audio files that can be 100MB+. Blocking `.read_bytes()` calls freeze the event loop during file I/O. `asyncio.to_thread()` offloads file reads to the thread pool. The 500MB memory guard prevents OOM on unexpected inputs.
-
-### Why Redis for Job Persistence?
-Jobs stored in `DubbingJobRepository` backed by Redis with 7-day TTL. Falls back to in-memory `dict` if Redis is unavailable, so dev experience stays frictionless.
-
-### Why structlog?
-JSON-structured logging with `contextvars` means every log event in a pipeline run automatically includes `job_id` and `target_lang` — critical for debugging concurrent jobs in production.
+- `GET /health/` — public minimal liveness probe (`{"status": "ok"}`, always `200`).
+- `GET /health/ready` — **auth-gated** readiness probe (returns **`503 Service Unavailable`** when DB, FFmpeg, Whisper, or required `OFFLINE_MODE` manifest checks fail; pass `?strict_weights=true` to also require installed tier weights).
+- `GET /metrics` — **auth-gated** Prometheus metrics (accepts `X-API-Key` or `METRICS_SCRAPE_TOKEN`).
+- `POST /jobs/` — submit a dubbing job (`202 Accepted`, durable `queued` state).
+- `GET /jobs/`, `GET /jobs/{job_id}`, `DELETE /jobs/{job_id}` — tenant/owner-scoped listing, status, and cooperative cancellation.
+- `GET /jobs/{job_id}/events` — SSE live stage/progress stream.
+- `GET /jobs/{job_id}/download`, `GET /jobs/{job_id}/subtitles/{srt|vtt}` — contained artifact downloads.
+- `GET /voices/`, `GET /models/status`, `GET /stats` — voice catalog, offline manifest status, and persistent DB cost ledger.
 
 ---
 
 ## 🧪 Running Tests
 
+The repository contains **576 collected tests** across **46 test files** (`40` unit, `5` integration, `1` Playwright E2E):
+
 ```bash
-# All tests (171 passed)
-pytest -v
+# Fast deterministic offline suite (matches CI gate, excludes real-model benchmarks)
+HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1 pytest tests/unit tests/integration -m "not slow_models" --cov=vaaniflow --cov=api --cov-fail-under=80
 
-# Unit tests only
-pytest tests/unit/ -v
+# Include real cached ML/HF model tests
+pytest -m slow_models -v
 
-# Integration tests only
-pytest tests/integration/ -v
+# Playwright browser E2E smoke test (requires `pip install -e ".[e2e]"`)
+pytest tests/e2e -m e2e -v
 
-# With coverage
-pytest --cov=vaaniflow --cov=api -v
+# Static quality gates
+ruff check vaaniflow/ api/ tests/
+ruff format --check vaaniflow/ api/ tests/
+mypy --check-untyped-defs --ignore-missing-imports vaaniflow/ api/
+uv lock --check
 ```
-
-**Test breakdown:**
-
-| Suite | Tests | What's Covered |
-|-------|-------|----------------|
-| API Authentication | 6 | Dev mode bypass, static API key validation, health/metrics bypass |
-| Upload Validation | 8 | File size limit, format whitelist, content-type, empty file checks |
-| QC Pipeline | 7 | Silence ratio, length ratio, min bytes, mixed segments |
-| Emotion Detection | 16 | Neutral fallback, classification rules, TTS param mapping, language-aware routing |
-| Back-Translation | 10 | BLEU scoring, threshold, short-text skip, provider errors |
-| Boundary Optimizer | 5 | Merging, gap constraint, word limit, spaCy unavailable |
-| Pronunciation | 12 | Lexicon substitution, case-insensitive, Hinglish edge cases |
-| Ambient Audio | 6 | Separation, remix, scipy unavailable, error handling |
-| Job Repository | 8 | CRUD operations, Redis fallback |
-| Code-Switch Normalizer | 17 | Hinglish/Tanglish detection, marking, phrase mapping |
-| Cost Tracker | 10 | Cache hit rates, USD savings, provider breakdown |
-| Lip-Sync Exporter | 6 | Manifest creation, JSON structure, emotion metadata |
-| Voices Catalog API | 3 | List all voices, filter by provider, filter by provider+gender |
-| Audio Extractor | 3 | ffmpeg resolution, nonexistent file error, mocked extraction |
-| Audio Normalizer | 3 | Volume normalization, sample rate conversion, file checks |
-| Audio Stitcher | 2 | Empty segments, segments with audio stitching |
-| Providers + Pipeline + Infrastructure | 56 | Provider contracts, duration math, cache, retry logic, models |
-
-All external API calls are mocked. Tests run without network access, API keys, or Redis.
 
 ---
 
 ## 📁 Project Structure
 
-```
-VaaniFlow/
-├── vaaniflow/                         # Core Python library
-│   ├── pipeline.py                    # Main orchestrator (9 stages)
-│   ├── config.py                      # Pydantic settings + security + feature toggles
-│   ├── models.py                      # All data models (typed Pydantic v2)
-│   ├── exceptions.py                  # Custom exception hierarchy
-│   ├── metrics.py                     # Prometheus metric definitions
-│   ├── providers/                     # Provider abstraction layer
-│   │   ├── transcription/             # Whisper (local), AssemblyAI (cloud)
-│   │   ├── translation/               # Google (batch), Sarvam (gender/mode)
-│   │   └── tts/                       # ElevenLabs, Sarvam (loudness/voice), gTTS
-│   ├── audio/                         # Audio processing
-│   │   ├── extractor.py               # ffmpeg video → audio extraction
-│   │   ├── stitcher.py                # Segment → final audio assembly
-│   │   ├── normalizer.py              # Volume/sample rate normalization
-│   │   ├── ambient_separator.py       # Spectral subtraction (fallback)
-│   │   └── demucs_separator.py        # Neural 4-stem separation (primary)
-│   ├── emotion/                       # Emotion detection
-│   │   ├── detector.py                # Rule-based librosa analysis (fallback)
-│   │   └── neural_detector.py         # Language-aware router (wav2vec2 + IndicWav2Vec)
-│   ├── lipsync/                       # Lip-sync generation
-│   │   ├── __init__.py                # LipSyncExporter + JSON manifest
-│   │   └── musetalk_generator.py      # MuseTalk subprocess runner (MIT license)
-│   ├── cache/                         # Redis translation cache
-│   ├── cost/                          # API cost tracker + savings calculator
-│   ├── normalization/                 # Code-switching normalizer (Hinglish)
-│   ├── quality/                       # BackTranslationQualityScorer
-│   ├── segmentation/                  # SmartSegmentBoundaryOptimizer
-│   ├── pronunciation/                 # IndianNamePronunciationCorrector
-│   ├── qc/                            # Quality Control pipeline
-│   ├── repository/                    # Redis job persistence (with in-memory fallback)
-│   ├── subtitles/                     # SRT/VTT subtitle generation
-│   └── utils/                         # Async I/O, retry, logging, timing
-│       ├── audio_io.py                # Non-blocking read/write + memory guard
-│       ├── retry.py                   # Exponential backoff + provider fallback
-│       ├── logging.py                 # Structlog config
-│       └── timing.py                  # Stage timing utilities
-├── api/                               # FastAPI service
-│   ├── main.py                        # App + lifespan + middleware stack
-│   ├── dependencies.py                # Dependency injection
-│   ├── routes/                        # REST endpoints
-│   │   ├── jobs.py                    # CRUD + download + cancel
-│   │   ├── health.py                  # Liveness/readiness probes
-│   │   ├── metrics.py                 # Prometheus scrape endpoint
-│   │   ├── stats.py                   # Cost dashboard
-│   │   └── voices.py                  # Voice catalog listing
-│   └── middleware/                    # Request processing
-│       ├── auth_middleware.py         # Optional API key auth
-│       ├── upload_validation.py       # File size/format/type checks
-│       └── logging_middleware.py      # Request/response logging
-├── ui/                                # Web UI (single-page HTML)
-│   └── index.html                     # Dubbing job creation interface
-├── tests/                             # 171 unit + integration tests
-│   ├── conftest.py                    # Shared fixtures + mocks
-│   ├── unit/                          # 23 test files
-│   └── integration/                   # API + full pipeline tests
-├── docker/                            # Containerization
-│   ├── Dockerfile
-│   └── docker-compose.yml
-├── scripts/
-│   └── validate_emotion_classifier.py # Emotion classifier validation
-├── pyproject.toml                     # Build config + deps + ruff + pytest
-└── README.md
+```text
+VaniFlow/
+├── vaaniflow/              # Core pipeline (12 stages), DB, worker, runtime, providers, sidecar
+├── api/                    # FastAPI app, routes, auth/BOLA/rate-limit/upload middleware
+├── frontend/               # Modular React + TypeScript + Vite workstation SPA (dist/index.html)
+├── desktop-tauri/          # Tauri v2 desktop shell + Win32 Job Object / Unix sidecar watchdog
+├── docker/                 # Hardened Dockerfile.{core,gpu,offline}, compose overlays, FFmpeg LGPL script
+├── models/                 # Commercial-safe models/manifest.json with pinned SHA-256 digests
+├── scripts/                # Emotion validation & PyInstaller sidecar build helpers
+├── tests/                  # 46 test files (40 unit, 5 integration, 1 e2e; 576 collected tests)
+├── .github/workflows/      # SHA-pinned ci.yml and release.yml
+├── pyproject.toml          # Single-source metadata, extras, pytest/ruff/coverage config
+├── uv.lock                 # Hash-pinned dependency lockfile
+├── requirements-core.lock  # Exported SHA-256 locked slim core deps
+├── requirements-neural.lock# Exported SHA-256 locked neural + diarization deps
+└── requirements.txt        # Synced no-hash export from uv.lock
 ```
 
 ---
 
-## ⚙️ Configuration
+## ⚠️ Honest Limitations & Deferred Items (Phases 9–10)
 
-All features are **config-togglable** via environment variables:
-
-```env
-# Feature toggles (all default to true)
-EMOTION_DETECTION_ENABLED=true
-BACK_TRANSLATION_ENABLED=true
-BACK_TRANSLATION_THRESHOLD=0.30
-BOUNDARY_OPTIMIZATION_ENABLED=true
-PRONUNCIATION_CORRECTION_ENABLED=true
-AMBIENT_SEPARATION_ENABLED=true
-EMOTION_MODEL_ENGLISH=ehcalabres/wav2vec2-lg-xlsr-en-speech-emotion-recognition
-EMOTION_MODEL_INDIC=ai4bharat/indicwav2vec_v1_hindi
-QC_ENABLED=true
-QC_MAX_SILENCE_RATIO=0.7
-QC_MAX_LENGTH_RATIO=3.0
-
-# Showcase features
-CODE_SWITCH_NORMALIZATION_ENABLED=true   # Hinglish/Tanglish support
-LIPSYNC_EXPORT_ENABLED=false             # Lip-sync (disabled by default)
-SUBTITLE_GENERATION_ENABLED=true         # SRT/VTT output
-
-# API Security & Upload Validation
-VAANIFLOW_API_KEY=your_secret_api_key    # Leave blank for dev mode (no auth)
-CORS_ORIGINS=*
-MAX_UPLOAD_SIZE_MB=100
-MAX_AUDIO_BYTES=524288000                # 500MB memory guard
-ALLOWED_UPLOAD_FORMATS=.mp3,.mp4,.wav,.webm,.ogg,.m4a,.flac,.mkv
-
-# Provider API keys
-SARVAM_API_KEY=your-sarvam-key           # Only key needed for full E2E
-GOOGLE_TRANSLATE_API_KEY=your-google-key # Optional
-ELEVENLABS_API_KEY=your-elevenlabs-key   # Optional
-
-# Infrastructure
-REDIS_URL=redis://localhost:6379
-ENVIRONMENT=development
-LOG_LEVEL=INFO
-```
-
----
-
-## 📊 Performance Notes
-
-- **Batch translation**: 1 API call instead of N (Google), concurrent `asyncio.gather` (Sarvam)
-- **Concurrent TTS**: All segments synthesized in parallel via `asyncio.gather`
-- **FFmpeg stitching**: Native FFmpeg filtergraphs for audio assembly, bypasses Python memory limits
-- **Translation caching**: Redis-backed with 24h TTL — 40–60% cache hit rate on repeated content
-- **QC validation**: Catches bad TTS before stitching — prevents wasted compute
-- **Lazy model loading**: Whisper, spaCy, librosa, wav2vec2, Demucs all loaded on first use
-- **Non-blocking I/O**: File reads/writes offloaded to thread pool via `asyncio.to_thread`
-- **Background processing**: Jobs return 202 immediately; pipeline runs async
-- **Memory guard**: 500MB configurable limit prevents OOM on large file uploads
-
----
-
-## 🛣️ Pipeline Flow
-
-```
-  ┌─────────────┐
-  │  Input File  │
-  └──────┬───────┘
-         ▼
-  ┌──────────────┐     ┌───────────────────────┐
-  │   Extract    │────▶│  Ambient Separation    │  (Demucs neural / spectral fallback)
-  └──────────────┘     └──────────┬─────────────┘
-                                  ▼
-                       ┌───────────────────────┐
-                       │     Transcribe        │  (Whisper / AssemblyAI)
-                       └──────────┬─────────────┘
-                                  ▼
-                       ┌───────────────────────┐
-                       │ Boundary Optimization  │  (spaCy sentence merge)
-                       └──────────┬─────────────┘
-                                  ▼
-                       ┌───────────────────────┐
-                       │  Batch Translate       │  (1 API call + cache + gender/mode)
-                       └──────────┬─────────────┘
-                                  ▼
-                       ┌───────────────────────┐
-                       │ Back-Translation QC    │  (BLEU + embedding ≥ 0.30?)
-                       └──────────┬─────────────┘
-                                  ▼
-                       ┌───────────────────────┐
-                       │  Pronunciation Fix     │  (Indian name phonetic hints)
-                       └──────────┬─────────────┘
-                                  ▼
-                       ┌───────────────────────┐
-                       │   TTS Synthesize       │  (emotion-aware + loudness)
-                       └──────────┬─────────────┘
-                                  ▼
-                       ┌───────────────────────┐
-                       │    QC Validation       │  (silence, length, size)
-                       └──────────┬─────────────┘
-                                  ▼
-                       ┌───────────────────────┐
-                       │  Stitch + Remix        │  (ambient re-layering)
-                       └──────────┬─────────────┘
-                                  ▼
-                       ┌───────────────────────┐
-                       │  Video Mux + Subtitles │  (if input was video)
-                       └──────────┬─────────────┘
-                                  ▼
-                       ┌───────────────────────┐
-                       │   🔊 Dubbed Output     │
-                       └──────────────────────┘
-```
-
----
-
-## ⚠️ Known Limitations & Honest Assessment
-
-| Component | What's Built | What's Not | Status |
-|---|---|---|---|
-| **NeuralEmotionPreserver** | Language-aware routing: English → wav2vec2, Indian → IndicWav2Vec embeddings + heuristic classification, Unknown → rule-based librosa. All with confidence-scaled TTS parameters. | IndicWav2Vec produces **embeddings, not emotion labels**. The Indian language emotion classification is heuristic-based on embedding features — not a fine-tuned emotion classifier. For production accuracy, a labeled Indian emotional speech dataset would be needed. English emotion detection is validated on RAVDESS. | ✅ Built with language routing |
-| **DemucsAmbientPreserver** | Full Demucs 4-stem separation (htdemucs model). Falls back to scipy spectral subtraction. | Demucs is CPU-heavy (~10s per minute of audio). Requires `pip install -e ".[neural]"`. | ✅ Built with fallback |
-| **MuseTalkGenerator** | MIT-licensed lip-sync video generation via MuseTalk subprocess. Integrated into LipSyncExporter. | Requires separate MuseTalk installation + checkpoint download. Not bundled — runs as subprocess. | ✅ Built, needs external setup |
-| **LipSyncExporter** | Tries MuseTalk first → falls back to JSON timing manifest. | JSON manifest requires downstream renderer to consume it. | ✅ Built with fallback |
-| **Multi-character dubbing** | Single voice per job. | No speaker diarization — would need pyannote.audio to assign different voices to different speakers. | ❌ Not built |
-| **Upload validation** | Static API key auth, file size/format/type checks. | No OAuth2, JWT, or presigned URL upload. | ✅ Functional, not enterprise SSO |
-| **BackTranslation** | BLEU + multilingual embedding dual scoring. | Embedding model is 118MB. No streaming — loads full model to memory. | ✅ Built |
-| **Subtitle export** | SRT and VTT generation from segment timing. | No subtitle burn-in to video (would need ffmpeg text overlay). | ✅ Built |
+- **MuseTalk lip-sync:** Remains an optional stub/manifest exporter until Phase 10 isolates a Python 3.10 GPU sidecar and replaces non-commercial `face-parse-bisent` (`CelebAMask-HQ`) weights.
+- **Emotion detection:** Rule-based prosodic fallback runs on CPU without neural weights; `indicwav2vec_v1_hindi` is an ASR model whose embeddings use heuristic calibration rather than a labeled Indic SER classifier.
+- **Enterprise cryptography & compliance (Phase 9):** TLS 1.3 + hybrid PQC (`X25519MLKEM768`), KMS `AES-256-GCM` envelope encryption, hashed `vf_` multi-key rotation, DPDP/GDPR consent ledger + crypto-shredding, and C2PA v2.2 Content Credentials / `ML-DSA` signing are planned next.
+- **Multi-tenant SSO/RBAC (Phase 10):** Optional OIDC JWT auth, team workspaces, and S3/MinIO object storage are not yet implemented.
+- **Local Docker daemon note:** Container images and CI workflows are syntax- and policy-verified locally, `bandit`, `pip-audit` (`core` clean; `neural` reports `pillow` + `transformers` advisories), and `cyclonedx-py` SBOM generation execute cleanly via `uv tool run`, and Tauri Rust builds/tests pass locally on Windows; full `docker build` / `trivy` / `gitleaks` / `cdxgen` execution runs in GitHub Actions where those binaries exist.
 
 ---
 

@@ -2,6 +2,7 @@
 Unit tests for IndianNamePronunciationCorrector.
 Tests lexicon substitution, case insensitivity, custom entries.
 """
+
 import pytest
 
 from vaaniflow.pronunciation.corrector import IndianNamePronunciationCorrector

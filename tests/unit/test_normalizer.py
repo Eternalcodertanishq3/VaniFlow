@@ -1,8 +1,9 @@
 """
 Unit tests for AudioNormalizer.
 """
+
 from pathlib import Path
-from unittest.mock import MagicMock, patch
+from unittest.mock import AsyncMock, patch
 
 import pytest
 
@@ -11,7 +12,6 @@ from vaaniflow.exceptions import AudioProcessingError
 
 
 class TestAudioNormalizer:
-
     @pytest.mark.asyncio
     async def test_normalize_nonexistent_file(self):
         with pytest.raises(AudioProcessingError):
@@ -24,11 +24,10 @@ class TestAudioNormalizer:
         out_file = tmp_path / "out.wav"
 
         with patch("vaaniflow.audio.normalizer._resolve_ffmpeg", return_value="ffmpeg"):
-            with patch("subprocess.run") as mock_run:
-                mock_res = MagicMock()
-                mock_res.returncode = 0
-                mock_run.return_value = mock_res
-
+            with patch(
+                "vaaniflow.audio.normalizer.run_subprocess_cancellable",
+                new=AsyncMock(return_value=(0, b"", b"")),
+            ):
                 res = await AudioNormalizer.normalize_volume(in_file, out_file)
                 assert res == out_file
 
@@ -39,10 +38,9 @@ class TestAudioNormalizer:
         out_file = tmp_path / "resampled.wav"
 
         with patch("vaaniflow.audio.normalizer._resolve_ffmpeg", return_value="ffmpeg"):
-            with patch("subprocess.run") as mock_run:
-                mock_res = MagicMock()
-                mock_res.returncode = 0
-                mock_run.return_value = mock_res
-
+            with patch(
+                "vaaniflow.audio.normalizer.run_subprocess_cancellable",
+                new=AsyncMock(return_value=(0, b"", b"")),
+            ):
                 res = await AudioNormalizer.convert_sample_rate(in_file, out_file, target_rate=16000)
                 assert res == out_file

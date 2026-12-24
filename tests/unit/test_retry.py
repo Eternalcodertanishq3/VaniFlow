@@ -3,6 +3,8 @@ Unit tests for retry logic.
 Tests that different errors trigger the right retry behavior.
 """
 
+import asyncio
+
 import pytest
 
 from vaaniflow.exceptions import (
@@ -11,6 +13,16 @@ from vaaniflow.exceptions import (
     ProviderTimeoutError,
     RateLimitError,
 )
+
+
+@pytest.fixture(autouse=True)
+def _fast_retry_sleep(monkeypatch):
+    """Replace tenacity async backoff sleeps with an instant no-op in unit tests."""
+
+    async def _noop_sleep(_delay: float) -> None:
+        return None
+
+    monkeypatch.setattr(asyncio, "sleep", _noop_sleep)
 
 
 @pytest.mark.asyncio

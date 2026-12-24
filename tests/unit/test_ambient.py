@@ -2,8 +2,12 @@
 Unit tests for AmbientAudioPreserver.
 Tests separation and remix with mocked scipy.
 """
+
+import io
+import wave
 from unittest.mock import patch
 
+import numpy as np
 import pytest
 
 from vaaniflow.audio.ambient_separator import AmbientAudioPreserver, SeparationResult
@@ -74,7 +78,44 @@ async def test_remix_disabled_returns_dubbed(disabled_preserver):
 async def test_separation_error_graceful(preserver):
     """Separation errors should fall back gracefully."""
     preserver._scipy_available = True
-    with patch.object(preserver, '_separate_sync', side_effect=Exception("STFT failed")):
+    with patch.object(preserver, "_separate_sync", side_effect=Exception("STFT failed")):
         result = await preserver.separate(b"audio" * 100)
         assert result.vocals_bytes == b"audio" * 100
         assert result.ambient_bytes == b""
+
+
+def _make_dual_tone_noise_wav(duration_s: float = 2.0, sr: int = 16000) -> bytes:
+    """Create a 2s 16kHz mono WAV with dual tones and background noise."""
+    rng = np.random.default_rng(42)
+    t = np.linspace(0.0, duration_s, int(sr * duration_s), endpoint=False)
+    signal = (
+        0.35 * np.sin(2.0 * np.pi * 440.0 * t)
+        + 0.25 * np.sin(2.0 * np.pi * 880.0 * t)
+        + 0.08 * rng.normal(0.0, 1.0, size=len(t))
+    )
+    pcm = (np.clip(signal, -1.0, 1.0) * 32767.0).astype(np.int16)
+    buf = io.BytesIO()
+    with wave.open(buf, "wb") as wf:
+        wf.setnchannels(1)
+        wf.setsampwidth(2)
+        wf.setframerate(sr)
+        wf.writeframes(pcm.tobytes())
+    return buf.getvalue()
+
+
+@pytest.mark.asyncio
+async def test_real_separate_and_remix_wav_without_winerror(preserver):
+    """Real AmbientAudioPreserver.separate() and remix() succeed on Windows without WinError 5."""
+    wav_bytes = _make_dual_tone_noise_wav(duration_s=2.0, sr=16000)
+    sep = await preserver.separate(wav_bytes)
+
+    assert len(sep.vocals_bytes) > 44
+    assert len(sep.ambient_bytes) > 44
+    assert sep.vocals_bytes[:4] == b"RIFF"
+    assert sep.ambient_bytes[:4] == b"RIFF"
+
+    remixed = await preserver.remix(wav_bytes, sep.ambient_bytes)
+    assert len(remixed) > 44
+    with wave.open(io.BytesIO(remixed), "rb") as wf:
+        assert wf.getnframes() > 0
+        assert wf.getframerate() == 16000

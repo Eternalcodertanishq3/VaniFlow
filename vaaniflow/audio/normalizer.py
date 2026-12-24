@@ -5,12 +5,14 @@ Volume leveling and sample rate conversion.
 
 import asyncio
 import shutil
-import subprocess
 from pathlib import Path
 
 import structlog
 
+from vaaniflow.audio.stitcher import _read_wav_duration_sec, compute_ffmpeg_timeout
+from vaaniflow.cancellation import CancellationToken, JobCancelledError
 from vaaniflow.exceptions import AudioProcessingError
+from vaaniflow.utils.subprocess_utils import run_subprocess_cancellable
 
 log = structlog.get_logger(__name__)
 
@@ -30,14 +32,20 @@ class AudioNormalizer:
         input_path: Path,
         output_path: Path | None = None,
         target_lufs: float = -16.0,
+        *,
+        target_rate: int | None = 16000,
+        true_peak_db: float = -1.5,
+        cancellation_token: CancellationToken | None = None,
     ) -> Path:
         """
         Normalize audio volume using EBU R128 loudness normalization.
 
         Args:
             input_path: Path to input audio.
-            output_path: Path to output audio. If None, overwrites input.
+            output_path: Path to output audio. If None, creates sibling .normalized.wav.
             target_lufs: Target loudness in LUFS (default -16.0).
+            target_rate: Output sample rate in Hz (None preserves input sample rate).
+            true_peak_db: True peak ceiling in dBTP (default -1.5).
 
         Returns:
             Path to normalized audio file.
@@ -52,30 +60,39 @@ class AudioNormalizer:
         if not ffmpeg_path:
             raise AudioProcessingError("ffmpeg not found in PATH")
 
+        dur_s = await asyncio.to_thread(_read_wav_duration_sec, input_path)
+        timeout_s = compute_ffmpeg_timeout((dur_s or 0.0) * 1000.0, minimum=120.0)
+
         try:
             cmd = [
                 ffmpeg_path,
+                "-nostdin",
+                "-protocol_whitelist",
+                "file,pipe",
                 "-i",
                 str(input_path),
                 "-af",
-                f"loudnorm=I={target_lufs}:TP=-1.5:LRA=11",
-                "-ar",
-                "16000",
-                "-ac",
-                "1",
-                "-y",
-                str(output_path),
+                f"loudnorm=I={target_lufs}:TP={true_peak_db}:LRA=11",
             ]
+            if target_rate is not None:
+                cmd.extend(["-ar", str(target_rate)])
+            cmd.extend(
+                [
+                    "-ac",
+                    "1",
+                    "-y",
+                    str(output_path),
+                ]
+            )
 
-            def _run():
-                res = subprocess.run(
-                    cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=60
-                )
-                if res.returncode != 0:
-                    err = res.stderr.decode(errors="replace") if res.stderr else "Unknown error"
-                    raise AudioProcessingError(f"Volume normalization failed: {err[:500]}")
-
-            await asyncio.to_thread(_run)
+            rc, _stdout, stderr = await run_subprocess_cancellable(
+                cmd,
+                timeout=timeout_s,
+                cancellation_token=cancellation_token,
+            )
+            if rc != 0:
+                err = stderr.decode(errors="replace") if stderr else "Unknown error"
+                raise AudioProcessingError(f"Volume normalization failed: {err[:500]}")
 
             log.info(
                 "volume_normalized",
@@ -86,16 +103,18 @@ class AudioNormalizer:
 
             return output_path
 
-        except AudioProcessingError:
+        except (AudioProcessingError, JobCancelledError):
             raise
         except Exception as e:
-            raise AudioProcessingError(f"Volume normalization failed ({type(e).__name__}): {e}")
+            raise AudioProcessingError(f"Volume normalization failed ({type(e).__name__}): {e}") from e
 
     @staticmethod
     async def convert_sample_rate(
         input_path: Path,
         output_path: Path | None = None,
         target_rate: int = 16000,
+        *,
+        cancellation_token: CancellationToken | None = None,
     ) -> Path:
         """
         Convert audio sample rate.
@@ -115,9 +134,14 @@ class AudioNormalizer:
         if not ffmpeg_path:
             raise AudioProcessingError("ffmpeg not found in PATH")
 
+        dur_s = await asyncio.to_thread(_read_wav_duration_sec, input_path)
+        timeout_s = compute_ffmpeg_timeout((dur_s or 0.0) * 1000.0, minimum=120.0)
         try:
             cmd = [
                 ffmpeg_path,
+                "-nostdin",
+                "-protocol_whitelist",
+                "file,pipe",
                 "-i",
                 str(input_path),
                 "-ar",
@@ -128,14 +152,13 @@ class AudioNormalizer:
                 str(output_path),
             ]
 
-            def _run():
-                res = subprocess.run(
-                    cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=60
-                )
-                if res.returncode != 0:
-                    raise AudioProcessingError("Sample rate conversion failed")
-
-            await asyncio.to_thread(_run)
+            rc, _stdout, _stderr = await run_subprocess_cancellable(
+                cmd,
+                timeout=timeout_s,
+                cancellation_token=cancellation_token,
+            )
+            if rc != 0:
+                raise AudioProcessingError("Sample rate conversion failed")
 
             log.info(
                 "sample_rate_converted",
@@ -146,7 +169,7 @@ class AudioNormalizer:
 
             return output_path
 
-        except AudioProcessingError:
+        except (AudioProcessingError, JobCancelledError):
             raise
         except Exception as e:
-            raise AudioProcessingError(f"Sample rate conversion failed ({type(e).__name__}): {e}")
+            raise AudioProcessingError(f"Sample rate conversion failed ({type(e).__name__}): {e}") from e

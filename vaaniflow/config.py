@@ -3,8 +3,17 @@ Application configuration using Pydantic Settings.
 Loads from environment variables / .env file.
 """
 
-from pydantic import Field
+import os
+from pathlib import Path
+from typing import TYPE_CHECKING, Any
+
+from pydantic import Field, field_validator
 from pydantic_settings import BaseSettings
+
+if TYPE_CHECKING:
+    from vaaniflow.runtime.hardware_profile import HardwareProfile
+
+VALID_HARDWARE_TIERS = frozenset({"auto", "tier1", "tier2", "tier3"})
 
 
 class Settings(BaseSettings):
@@ -35,8 +44,21 @@ class Settings(BaseSettings):
     provider_timeout_seconds: int = Field(default=30, alias="PROVIDER_TIMEOUT_SECONDS")
     max_retries: int = Field(default=3, alias="MAX_RETRIES")
 
-    # Output
+    # Output & Durable Data Storage
     output_dir: str = Field(default="outputs", alias="OUTPUT_DIR")
+    data_dir: str = Field(default="data", alias="DATA_DIR")
+    database_url: str = Field(default="", alias="DATABASE_URL")
+    job_storage_backend: str = Field(default="db", alias="JOB_STORAGE_BACKEND")
+
+    # Worker & Retention GC
+    worker_id: str = Field(default="", alias="WORKER_ID")
+    worker_lease_seconds: int = Field(default=60, alias="WORKER_LEASE_SECONDS")
+    worker_heartbeat_seconds: int = Field(default=15, alias="WORKER_HEARTBEAT_SECONDS")
+    worker_poll_interval_seconds: float = Field(default=1.0, alias="WORKER_POLL_INTERVAL_SECONDS")
+    worker_max_attempts: int = Field(default=3, alias="WORKER_MAX_ATTEMPTS")
+    artifact_retention_seconds: int = Field(default=86400 * 7, alias="ARTIFACT_RETENTION_SECONDS")
+    tmp_orphan_max_age_seconds: int = Field(default=3600, alias="TMP_ORPHAN_MAX_AGE_SECONDS")
+    gc_interval_seconds: float = Field(default=300.0, alias="GC_INTERVAL_SECONDS")
 
     # Whisper model
     whisper_model_size: str = Field(default="base", alias="WHISPER_MODEL_SIZE")
@@ -48,9 +70,7 @@ class Settings(BaseSettings):
     back_translation_enabled: bool = Field(default=True, alias="BACK_TRANSLATION_ENABLED")
     back_translation_threshold: float = Field(default=0.30, alias="BACK_TRANSLATION_THRESHOLD")
     boundary_optimization_enabled: bool = Field(default=True, alias="BOUNDARY_OPTIMIZATION_ENABLED")
-    pronunciation_correction_enabled: bool = Field(
-        default=True, alias="PRONUNCIATION_CORRECTION_ENABLED"
-    )
+    pronunciation_correction_enabled: bool = Field(default=True, alias="PRONUNCIATION_CORRECTION_ENABLED")
     ambient_separation_enabled: bool = Field(default=True, alias="AMBIENT_SEPARATION_ENABLED")
     emotion_model_english: str = Field(
         default="ehcalabres/wav2vec2-lg-xlsr-en-speech-emotion-recognition",
@@ -67,34 +87,134 @@ class Settings(BaseSettings):
 
     # Phase 3: Showcase features
     lipsync_export_enabled: bool = Field(default=False, alias="LIPSYNC_EXPORT_ENABLED")
-    code_switch_normalization_enabled: bool = Field(
-        default=True, alias="CODE_SWITCH_NORMALIZATION_ENABLED"
-    )
+    code_switch_normalization_enabled: bool = Field(default=True, alias="CODE_SWITCH_NORMALIZATION_ENABLED")
     subtitle_generation_enabled: bool = Field(default=True, alias="SUBTITLE_GENERATION_ENABLED")
 
-    # API Security
+    # API Security & Auth
     api_key: str = Field(default="", alias="VAANIFLOW_API_KEY")
-    cors_origins: str = Field(default="*", alias="CORS_ORIGINS")
+    api_keys: str = Field(default="", alias="VAANIFLOW_API_KEYS")
+    oidc_issuer: str = Field(default="", alias="OIDC_ISSUER")
+    oidc_audience: str = Field(default="", alias="OIDC_AUDIENCE")
+    cors_origins: str = Field(
+        default="http://localhost:8000,http://127.0.0.1:8000",
+        alias="CORS_ORIGINS",
+    )
+    allowed_hosts: str = Field(default="localhost,127.0.0.1", alias="ALLOWED_HOSTS")
+    metrics_scrape_token: str = Field(default="", alias="METRICS_SCRAPE_TOKEN")
 
-    # Upload limits
-    max_upload_size_mb: int = Field(default=100, alias="MAX_UPLOAD_SIZE_MB")
+    # Cache & Redis Security
+    cache_key_pepper: str = Field(default="", alias="CACHE_KEY_PEPPER")
+    redis_ssl_ca_certs: str = Field(default="", alias="REDIS_SSL_CA_CERTS")
+
+    # Privacy & Rate Limiting
+    strict_privacy_mode: bool = Field(default=True, alias="STRICT_PRIVACY_MODE")
+    allow_unauthenticated_consumer_fallback: bool = Field(
+        default=False, alias="ALLOW_UNAUTHENTICATED_CONSUMER_FALLBACK"
+    )
+    rate_limit_jobs_per_minute: int = Field(default=20, alias="RATE_LIMIT_JOBS_PER_MINUTE")
+    rate_limit_auth_failures_per_minute: int = Field(default=20, alias="RATE_LIMIT_AUTH_FAILURES_PER_MINUTE")
+    max_concurrent_jobs_per_tenant: int = Field(default=5, alias="MAX_CONCURRENT_JOBS_PER_TENANT")
+    max_concurrent_jobs_global: int = Field(default=10, alias="MAX_CONCURRENT_JOBS_GLOBAL")
+
+    # Upload limits & Phase 6 long-form streaming / concurrency
+    max_upload_size_mb: int = Field(default=2048, alias="MAX_UPLOAD_SIZE_MB")
+    upload_chunk_timeout_seconds: float = Field(default=30.0, gt=0.0, alias="UPLOAD_CHUNK_TIMEOUT_SECONDS")
     max_audio_bytes: int = Field(default=524_288_000, alias="MAX_AUDIO_BYTES")  # 500MB
     allowed_upload_formats: str = Field(
         default=".mp3,.mp4,.wav,.webm,.ogg,.m4a,.flac,.mkv",
         alias="ALLOWED_UPLOAD_FORMATS",
     )
+    max_provider_concurrency: int = Field(default=6, ge=1, le=64, alias="MAX_PROVIDER_CONCURRENCY")
+    demucs_chunk_seconds: float = Field(default=240.0, ge=10.0, alias="DEMUCS_CHUNK_SECONDS")
+    subtitle_max_chars_per_line: int = Field(default=42, ge=16, le=80, alias="SUBTITLE_MAX_CHARS_PER_LINE")
+    subtitle_max_lines: int = Field(default=2, ge=1, le=4, alias="SUBTITLE_MAX_LINES")
 
     # Sarvam Model Versions
     sarvam_tts_model: str = Field(default="bulbul:v3", alias="SARVAM_TTS_MODEL")
     sarvam_translation_model: str = Field(default="mayura:v1", alias="SARVAM_TRANSLATION_MODEL")
+
+    # Phase 4: Offline-First Local AI Core & Hardware Runtime
+    offline_mode: bool = Field(default=False, alias="OFFLINE_MODE")
+    hardware_tier: str = Field(default="auto", alias="VAANIFLOW_HARDWARE_TIER")
+    models_dir: str = Field(default="models", alias="MODELS_DIR")
+    model_cache_dir: str = Field(default="", alias="MODEL_CACHE_DIR")
+    model_manifest_path: str = Field(default="models/manifest.json", alias="MODEL_MANIFEST_PATH")
+    vram_budget_gb: float = Field(default=0.0, ge=0.0, alias="VAANIFLOW_VRAM_BUDGET_GB")
+    espeak_ng_bin: str = Field(default="espeak-ng", alias="ESPEAK_NG_BIN")
+    local_tts_prefer_fast_cpu: bool = Field(default=True, alias="LOCAL_TTS_PREFER_FAST_CPU")
+
+    # Phase 5: Multi-Speaker Diarization, Forced Alignment, Voice Cloning & Indic NLP
+    diarization_enabled: bool = Field(default=True, alias="DIARIZATION_ENABLED")
+    diarization_chunk_seconds: float = Field(default=300.0, gt=0.0, alias="DIARIZATION_CHUNK_SECONDS")
+    speaker_similarity_threshold: float = Field(default=0.72, ge=0.0, le=1.0, alias="SPEAKER_SIMILARITY_THRESHOLD")
+    forced_alignment_enabled: bool = Field(default=True, alias="FORCED_ALIGNMENT_ENABLED")
+    direct_semantic_qe_enabled: bool = Field(default=False, alias="DIRECT_SEMANTIC_QE_ENABLED")
+    sarvam_max_translation_concurrency: int = Field(default=5, ge=1, le=20, alias="SARVAM_MAX_TRANSLATION_CONCURRENCY")
+    sarvam_odia_fallback_enabled: bool = Field(default=True, alias="SARVAM_ODIA_FALLBACK_ENABLED")
+    sarvam_tts_temperature: float = Field(default=0.6, ge=0.01, le=1.0, alias="SARVAM_TTS_TEMPERATURE")
+    allow_cpu_voice_cloning: bool = Field(default=False, alias="ALLOW_CPU_VOICE_CLONING")
+
+    @field_validator("hardware_tier")
+    @classmethod
+    def validate_hardware_tier(cls, v: str) -> str:
+        normalized = v.strip().lower()
+        if normalized not in VALID_HARDWARE_TIERS:
+            raise ValueError(f"Invalid hardware_tier '{v}'; must be one of {sorted(VALID_HARDWARE_TIERS)}")
+        return normalized
 
     model_config = {
         "env_file": ".env",
         "env_file_encoding": "utf-8",
         "extra": "ignore",
         "populate_by_name": True,
+        "protected_namespaces": ("settings_",),
     }
 
 
 # Singleton settings instance
 settings = Settings()
+
+
+def resolve_whisper_model_size(cfg: Settings, profile: "HardwareProfile") -> str:
+    """Resolve Whisper model size honoring explicit overrides before tier defaults."""
+    if "whisper_model_size" in cfg.model_fields_set:
+        return cfg.whisper_model_size
+    env_override = os.environ.get("WHISPER_MODEL_SIZE", "").strip()
+    if env_override:
+        return env_override
+    if cfg.whisper_model_size != "base":
+        return cfg.whisper_model_size
+    tier_val = getattr(profile, "whisper_model_size", "")
+    if isinstance(tier_val, str) and tier_val:
+        return tier_val
+    return "small" if str(getattr(profile, "tier", "")) == "tier1" else "large-v3-turbo"
+
+
+def apply_offline_env_guards(cfg: Settings | None = None) -> None:
+    """Set strict zero-egress environment variables only when offline_mode=True."""
+    active = cfg if cfg is not None else settings
+    if not active.offline_mode:
+        return
+    os.environ["HF_HUB_OFFLINE"] = "1"
+    os.environ["TRANSFORMERS_OFFLINE"] = "1"
+    os.environ["HF_DATASETS_OFFLINE"] = "1"
+    os.environ["TORCH_HOME"] = str(Path(active.models_dir) / "torch_cache")
+
+
+def build_redis_kwargs(url: str) -> dict[str, Any]:
+    """Return TLS keyword arguments for rediss:// URLs when configured."""
+    if url.lower().startswith("rediss://") and settings.redis_ssl_ca_certs.strip():
+        return {"ssl_ca_certs": settings.redis_ssl_ca_certs.strip()}
+    return {}
+
+
+def resolve_database_url(cfg: Settings | None = None) -> str:
+    """Resolve DATABASE_URL, defaulting to zero-daemon SQLite WAL under DATA_DIR."""
+    active = cfg if cfg is not None else settings
+    configured = active.database_url.strip()
+    if configured:
+        return configured
+
+    db_path = Path(active.data_dir).resolve() / "vaaniflow.db"
+    db_path.parent.mkdir(parents=True, exist_ok=True)
+    return f"sqlite+aiosqlite:///{db_path.as_posix()}"

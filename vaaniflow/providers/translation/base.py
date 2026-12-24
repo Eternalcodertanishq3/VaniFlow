@@ -3,6 +3,8 @@ Abstract base class for translation providers.
 """
 
 from abc import ABC, abstractmethod
+from enum import Enum
+from typing import Any
 
 import structlog
 
@@ -25,6 +27,9 @@ class BaseTranslationProvider(ABC):
         text: str,
         source_language: SupportedLanguage | str,
         target_language: SupportedLanguage | str,
+        speaker_gender: str | None = None,
+        translation_mode: str | None = None,
+        **kwargs: Any,
     ) -> str:
         """
         Translate text from source to target language.
@@ -57,6 +62,9 @@ class BaseTranslationProvider(ABC):
         texts: list[str],
         source_language: SupportedLanguage | str,
         target_language: SupportedLanguage | str,
+        speaker_gender: str | None = None,
+        translation_mode: str | None = None,
+        **kwargs: Any,
     ) -> list[str]:
         """
         Translate multiple texts concurrently.
@@ -64,7 +72,17 @@ class BaseTranslationProvider(ABC):
         """
         import asyncio
 
-        tasks = [self.translate(text, source_language, target_language) for text in texts]
+        tasks = [
+            self.translate(
+                text,
+                source_language,
+                target_language,
+                speaker_gender=speaker_gender,
+                translation_mode=translation_mode,
+                **kwargs,
+            )
+            for text in texts
+        ]
         return await asyncio.gather(*tasks)
 
     async def translate_with_logging(
@@ -72,22 +90,34 @@ class BaseTranslationProvider(ABC):
         text: str,
         source_language: SupportedLanguage | str,
         target_language: SupportedLanguage | str,
+        speaker_gender: str | None = None,
+        translation_mode: str | None = None,
+        **kwargs: Any,
     ) -> str:
         """Wrapper that adds structured logging to every translation call."""
+        source_code = source_language.value if isinstance(source_language, Enum) else str(source_language)
+        target_code = target_language.value if isinstance(target_language, Enum) else str(target_language)
         log.info(
             "translation_started",
             provider=self.provider_name,
-            source_lang=str(source_language),
-            target_lang=str(target_language),
+            source_lang=source_code,
+            target_lang=target_code,
             text_length=len(text),
         )
         try:
-            result = await self.translate(text, source_language, target_language)
+            result = await self.translate(
+                text,
+                source_language,
+                target_language,
+                speaker_gender=speaker_gender,
+                translation_mode=translation_mode,
+                **kwargs,
+            )
             log.info(
                 "translation_completed",
                 provider=self.provider_name,
-                source_lang=str(source_language),
-                target_lang=str(target_language),
+                source_lang=source_code,
+                target_lang=target_code,
                 result_length=len(result),
             )
             return result

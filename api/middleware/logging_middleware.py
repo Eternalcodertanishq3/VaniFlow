@@ -1,6 +1,7 @@
 """
 Request/Response structured logging middleware.
-Logs every HTTP request with method, path, status, and duration.
+Logs every HTTP request with method, path, status, and duration,
+scrubbing any sensitive values before emitting logs.
 """
 
 import time
@@ -10,21 +11,22 @@ from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.requests import Request
 from starlette.responses import Response
 
+from vaaniflow.utils.logging import redact_sensitive_text
+
 log = structlog.get_logger(__name__)
 
 
 class LoggingMiddleware(BaseHTTPMiddleware):
     """
     Middleware that logs every request/response with structured fields.
-    Adds request_id tracking and duration measurement.
+    Adds request timing measurement and scrubs sensitive values.
     """
 
     async def dispatch(self, request: Request, call_next) -> Response:
         start_time = time.perf_counter()
 
-        # Extract request metadata
         method = request.method
-        path = request.url.path
+        path = redact_sensitive_text(request.url.path)
         client_ip = request.client.host if request.client else "unknown"
 
         log.info(
@@ -46,7 +48,6 @@ class LoggingMiddleware(BaseHTTPMiddleware):
                 duration_ms=round(duration_ms, 2),
             )
 
-            # Add timing header to response
             response.headers["X-Process-Time-Ms"] = str(round(duration_ms, 2))
             return response
 
@@ -57,7 +58,7 @@ class LoggingMiddleware(BaseHTTPMiddleware):
                 method=method,
                 path=path,
                 error_type=type(e).__name__,
-                error=str(e),
+                error=redact_sensitive_text(str(e)),
                 duration_ms=round(duration_ms, 2),
             )
             raise

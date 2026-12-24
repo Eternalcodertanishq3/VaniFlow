@@ -1,0 +1,71 @@
+:root {
+  /* Core Alabaster & Stone Surface Palette (Warm Sovereign Modernism) */
+  --bg-canvas: #faf8f4;
+  --bg-surface: #ffffff;
+  --bg-subtle: #f2efe9;
+  --bg-elevated: #fdfcfa;
+  --bg-tint: #eae5dc;
+
+  /* High-Contrast Architectural Inks (WCAG 2.2 AA >= 4.5:1 on all paired surfaces) */
+  --ink-primary: #161412;   /* 17.5:1 on #FAF8F4 */
+  --ink-secondary: #4a453e; /*  8.8:1 on #FAF8F4 */
+  --ink-muted: #5d574e;     /*  6.4:1 on #FAF8F4, 5.9:1 on #F2EFE9 */
+  --ink-on-dark: #faf8f4;
+
+  /* Hairlines & Structural Dividers */
+  --border-subtle: rgba(22, 20, 18, 0.08);
+  --border-medium: rgba(22, 20, 18, 0.14);
+  --border-strong: rgba(22, 20, 18, 0.24);
+
+  /* Signature Sarvam-Inspired Atmospheric Spectrum (No Neon) */
+  --accent-indigo: #2d2b6b;      /* 12.6:1 with #FFFFFF */
+  --accent-indigo-soft: #eeeef8;
+  --accent-indigo-mid: #434092;  /*  8.4:1 with #FFFFFF */
+  --accent-lotus: #7a3566;       /*  8.5:1 with #FFFFFF */
+  --accent-lotus-soft: #f7eef4;
+  --accent-terracotta: #a4421a;  /*  5.6:1 with #FFFFFF */
+  --accent-terracotta-warm: #c45a28;
+  --accent-terracotta-soft: #fbf0eb;
+  --accent-ochre: #d4963b;
+  --accent-teal: #1a6b62;        /*  6.1:1 with #FFFFFF */
+  --accent-teal-soft: #e9f4f2;
+  --accent-danger: #991b1b;      /*  7.3:1 on #FEF2F2 */
+  --accent-danger-soft: #fef2f2;
+
+  /* Atmospheric Gradients (Gateway & Active Resonance — never garish) */
+  --grad-gateway: linear-gradient(125deg, #2d2b6b 0%, #7a3566 38%, #c45a28 74%, #d4963b 100%);
+  --grad-gateway-soft: linear-gradient(
+    135deg,
+    rgba(45, 43, 107, 0.08) 0%,
+    rgba(122, 53, 102, 0.07) 42%,
+    rgba(196, 90, 40, 0.08) 78%,
+    rgba(212, 150, 59, 0.09) 100%
+  );
+  --grad-btn-primary: linear-gradient(135deg, #2d2b6b 0%, #443c82 55%, #653362 100%);
+  --grad-progress: linear-gradient(90deg, #2d2b6b 0%, #7a3566 48%, #c45a28 82%, #d4963b 100%);
+
+  /* Dual-Script Humanist Typography (100% local system stack — zero external CDN) */
+  --font-display: "Bahnschrift", "Segoe UI Variable Display", "Inter", "Noto Sans Devanagari",
+    "Noto Sans Tamil", "Noto Sans Bengali", system-ui, -apple-system, sans-serif;
+  --font-sans: "Segoe UI Variable Text", "Inter", "Noto Sans Devanagari", "Noto Sans Tamil",
+    "Noto Sans Bengali", "Noto Sans Telugu", "Noto Sans Gujarati", "Noto Sans Kannada",
+    "Noto Sans Malayalam", "Noto Sans Gurmukhi", "Noto Sans Oriya", system-ui, -apple-system, sans-serif;
+  --font-mono: ui-monospace, "Cascadia Mono", "SFMono-Regular", Menlo, Consolas, monospace;
+
+  /* Motion Physics */
+  --ease-silk: cubic-bezier(0.22, 1, 0.36, 1);
+  --ease-spring: cubic-bezier(0.34, 1.38, 0.64, 1);
+  --ease-gentle: cubic-bezier(0.4, 0, 0.2, 1);
+
+  /* Radii — hierarchical rather than uniform SaaS card boxiness */
+  --radius-sm: 10px;
+  --radius-md: 16px;
+  --radius-lg: 24px;
+  --radius-arch: 999px;
+
+  /* Soft Architectural Elevation (warm sepia-tinted ink shadows) */
+  --shadow-xs: 0 1px 2px rgba(22, 20, 18, 0.04);
+  --shadow-sm: 0 4px 14px -2px rgba(22, 20, 18, 0.06), 0 1px 2px rgba(22, 20, 18, 0.04);
+  --shadow-md: 0 14px 34px -10px rgba(22, 20, 18, 0.1), 0 2px 6px rgba(22, 20, 18, 0.04);
+  --shadow-lg: 0 28px 64px -18px rgba(45, 43, 107, 0.16), 0 6px 18px rgba(22, 20, 18, 0.05);
+}

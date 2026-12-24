@@ -1,0 +1,18 @@
+{
+  "name": "vaaniflow-desktop",
+  "private": true,
+  "version": "2.0.0",
+  "description": "VaaniFlow Tauri v2 desktop workstation embedding the React SPA and hardened Python sidecar",
+  "scripts": {
+    "build:frontend": "npm --prefix ../frontend run build",
+    "build:sidecar": "python ../scripts/build_sidecar.py",
+    "tauri": "tauri",
+    "dev": "tauri dev",
+    "build": "tauri build",
+    "build:bundle": "tauri build --config src-tauri/tauri.bundle.conf.json",
+    "build:debug": "tauri build --debug"
+  },
+  "devDependencies": {
+    "@tauri-apps/cli": "^2.2.0"
+  }
+}

@@ -1,0 +1,9 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "default",
+  "description": "Default minimal capabilities for the VaaniFlow Dubbing Studio window.",
+  "windows": ["main"],
+  "permissions": [
+    "core:default"
+  ]
+}

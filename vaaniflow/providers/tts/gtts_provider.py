@@ -9,6 +9,7 @@ import io
 
 import structlog
 
+from vaaniflow.config import settings
 from vaaniflow.exceptions import TTSError
 from vaaniflow.providers.tts.base import BaseTTSProvider, TTSSynthesisRequest, TTSSynthesisResponse
 
@@ -25,7 +26,6 @@ GTTS_SUPPORTED_LANGUAGES = {
     "kn",
     "ml",
     "pa",
-    "or",
 }
 
 
@@ -44,13 +44,13 @@ class GTTSProvider(BaseTTSProvider):
     async def synthesize(self, request: TTSSynthesisRequest) -> TTSSynthesisResponse:
         """
         Synthesize speech using gTTS.
-        Runs in executor to avoid blocking the event loop (gTTS is synchronous).
+        Offloads synchronous gTTS call via asyncio.to_thread.
         """
+        if settings.strict_privacy_mode or not settings.allow_unauthenticated_consumer_fallback:
+            raise TTSError("gTTS consumer endpoint is blocked by STRICT_PRIVACY_MODE")
+
         try:
-            loop = asyncio.get_event_loop()
-            audio_bytes = await loop.run_in_executor(
-                None, self._synthesize_sync, request.text, request.language
-            )
+            audio_bytes = await asyncio.to_thread(self._synthesize_sync, request.text, request.language)
 
             return TTSSynthesisResponse(
                 audio_bytes=audio_bytes,
@@ -59,7 +59,7 @@ class GTTSProvider(BaseTTSProvider):
             )
 
         except Exception as e:
-            raise TTSError(f"gTTS synthesis failed: {e}")
+            raise TTSError(f"gTTS synthesis failed: {e}") from e
 
     def _synthesize_sync(self, text: str, language: str) -> bytes:
         """Synchronous gTTS synthesis — runs in thread pool."""

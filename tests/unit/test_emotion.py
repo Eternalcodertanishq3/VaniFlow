@@ -3,6 +3,11 @@ Unit tests for EmotionPreserver.
 Tests neutral fallback, emotion classification, and TTS param mapping.
 """
 
+import io
+import wave
+from unittest.mock import patch
+
+import numpy as np
 import pytest
 
 from vaaniflow.emotion.detector import (
@@ -69,8 +74,11 @@ def test_emotion_tts_params_complete():
 def test_classify_emotion_excited(preserver):
     """High energy + fast tempo + high pitch → excited."""
     result = preserver._classify_emotion(
-        pitch_mean=250, energy_rms=0.12,
-        tempo=180, spectral_centroid=3500, zcr=0.1,
+        pitch_mean=250,
+        energy_rms=0.12,
+        tempo=180,
+        spectral_centroid=3500,
+        zcr=0.1,
     )
     assert result == EmotionLabel.EXCITED
 
@@ -78,8 +86,11 @@ def test_classify_emotion_excited(preserver):
 def test_classify_emotion_sad(preserver):
     """Low pitch + slow tempo + low energy → sad."""
     result = preserver._classify_emotion(
-        pitch_mean=100, energy_rms=0.01,
-        tempo=70, spectral_centroid=1500, zcr=0.02,
+        pitch_mean=100,
+        energy_rms=0.01,
+        tempo=70,
+        spectral_centroid=1500,
+        zcr=0.02,
     )
     assert result == EmotionLabel.SAD
 
@@ -87,8 +98,11 @@ def test_classify_emotion_sad(preserver):
 def test_classify_emotion_neutral(preserver):
     """Mid-range features → neutral."""
     result = preserver._classify_emotion(
-        pitch_mean=170, energy_rms=0.05,
-        tempo=120, spectral_centroid=2000, zcr=0.05,
+        pitch_mean=170,
+        energy_rms=0.05,
+        tempo=120,
+        spectral_centroid=2000,
+        zcr=0.05,
     )
     assert result == EmotionLabel.NEUTRAL
 
@@ -156,3 +170,87 @@ def test_neural_preserver_language_routing_unknown(neural_preserver):
     """Unknown language should fall back to English model."""
     model_id = neural_preserver._get_model_id_for_language("xx")
     assert "wav2vec2" in model_id.lower() or "xlsr" in model_id.lower()
+
+
+def _make_energetic_wav_bytes(duration_s: float = 0.8, sr: int = 16000) -> bytes:
+    """Synthesize a high-pitch, high-energy, fast-pulsing WAV (>= 0.5s) for prosodic fallback."""
+    t = np.linspace(0.0, duration_s, int(sr * duration_s), endpoint=False)
+    # 300 Hz fundamental + harmonics + 3 Hz amplitude modulation (~180 BPM)
+    carrier = (
+        0.5 * np.sin(2.0 * np.pi * 300.0 * t)
+        + 0.3 * np.sin(2.0 * np.pi * 3200.0 * t)
+        + 0.2 * np.sin(2.0 * np.pi * 4500.0 * t)
+    )
+    envelope = 0.55 + 0.45 * np.sin(2.0 * np.pi * 3.0 * t)
+    y = np.clip(carrier * envelope * 0.5, -1.0, 1.0)
+    pcm = (y * 32767.0).astype(np.int16)
+    buf = io.BytesIO()
+    with wave.open(buf, "wb") as wf:
+        wf.setnchannels(1)
+        wf.setsampwidth(2)
+        wf.setframerate(sr)
+        wf.writeframes(pcm.tobytes())
+    return buf.getvalue()
+
+
+@pytest.mark.asyncio
+async def test_scipy_fallback_classifies_energetic_wav_and_warns(preserver):
+    """With librosa unavailable, valid energetic WAV classifies via scipy fallback and logs warning."""
+    preserver._librosa_available = False
+    wav_bytes = _make_energetic_wav_bytes(duration_s=0.8)
+
+    with patch("vaaniflow.emotion.detector.log.warning") as mock_warn:
+        result = await preserver.detect(wav_bytes, language="en")
+
+    assert mock_warn.called
+    assert result.label != EmotionLabel.NEUTRAL
+    assert result.pitch_mean_hz > 220.0
+    assert result.energy_rms > 0.08
+    assert result.confidence == pytest.approx(0.70)
+
+
+@pytest.mark.asyncio
+async def test_neural_preserver_emits_warning_on_rule_based_fallback(neural_preserver):
+    """NeuralEmotionPreserver emits WARNING telemetry when falling back to rule-based detection."""
+    wav_bytes = _make_energetic_wav_bytes(duration_s=0.8)
+
+    with (
+        patch.object(neural_preserver, "_check_dependencies", return_value=False),
+        patch("vaaniflow.emotion.neural_detector.log.warning") as mock_warn,
+    ):
+        result = await neural_preserver.detect(wav_bytes, language="hi")
+
+    assert isinstance(result, EmotionResult)
+    warn_events = [call.args[0] for call in mock_warn.call_args_list if call.args]
+    assert "neural_emotion_fallback_to_rule_based" in warn_events
+
+
+def test_decode_mono_16k_ffmpeg_enforces_nostdin_and_protocol_whitelist():
+    """_decode_mono_16k ffmpeg pipe invocation includes -nostdin and -protocol_whitelist file,pipe before -i."""
+    from unittest.mock import MagicMock
+
+    from vaaniflow.emotion.detector import _decode_mono_16k
+
+    captured: list[list[str]] = []
+
+    def fake_run(cmd, **kwargs):
+        captured.append(cmd)
+        res = MagicMock()
+        res.returncode = 0
+        res.stdout = b"\x00\x01" * 100
+        res.stderr = b""
+        return res
+
+    with (
+        patch("vaaniflow.emotion.detector.shutil.which", return_value="ffmpeg"),
+        patch("vaaniflow.emotion.detector.subprocess.run", side_effect=fake_run),
+    ):
+        decoded = _decode_mono_16k(b"ID3\x04\x00" + b"\x00" * 64, use_librosa=False)
+
+    assert decoded is not None
+    assert len(captured) == 1
+    cmd = captured[0]
+    assert cmd[1] == "-nostdin"
+    i_idx = cmd.index("-i")
+    assert cmd[i_idx - 2 : i_idx] == ["-protocol_whitelist", "file,pipe"]
+    assert cmd[i_idx + 1] == "pipe:0"
