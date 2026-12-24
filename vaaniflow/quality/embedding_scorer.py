@@ -72,11 +72,7 @@ class EmbeddingQualityScorer:
 
     def _get_model(self) -> Any:
         if self._model is None and not self._model_load_failed:
-            is_offline = (
-                bool(settings.offline_mode)
-                if self._offline_mode is None
-                else bool(self._offline_mode)
-            )
+            is_offline = bool(settings.offline_mode) if self._offline_mode is None else bool(self._offline_mode)
             try:
                 from sentence_transformers import SentenceTransformer
 
@@ -103,9 +99,7 @@ class EmbeddingQualityScorer:
 
                 resolved_target: str | None = None
                 try:
-                    resolved = manager.resolve_verified_path(
-                        chosen_id, offline_mode=is_offline
-                    )
+                    resolved = manager.resolve_verified_path(chosen_id, offline_mode=is_offline)
                     if resolved.exists():
                         resolved_target = str(resolved)
                         self._active_model_name = chosen_name
@@ -165,38 +159,28 @@ class EmbeddingQualityScorer:
         dots = np.sum(np.asarray(emb_a) * np.asarray(emb_b), axis=-1)
         return [float(max(0.0, min(1.0, float(v)))) for v in dots]
 
-    async def score_batch(
-        self, pairs: list[tuple[str, str]], batch_size: int = 64
-    ) -> list[EmbeddingScore]:
+    async def score_batch(self, pairs: list[tuple[str, str]], batch_size: int = 64) -> list[EmbeddingScore]:
         """Score a batch of text pairs using batched encoder inference."""
         if not pairs:
             return []
         if not self.enabled:
-            return [
-                EmbeddingScore(cosine_similarity=0.0, passed=False, model_used="disabled")
-                for _ in pairs
-            ]
+            return [EmbeddingScore(cosine_similarity=0.0, passed=False, model_used="disabled") for _ in pairs]
         model = await self._ensure_model()
         if model is None:
-            return [
-                EmbeddingScore(cosine_similarity=0.0, passed=False, model_used="unavailable")
-                for _ in pairs
-            ]
+            return [EmbeddingScore(cosine_similarity=0.0, passed=False, model_used="unavailable") for _ in pairs]
 
         is_e5 = "e5" in self._active_model_name.lower()
         effective_threshold = max(self.threshold, 0.85) if is_e5 else self.threshold
         texts_a = [f"passage: {a}" if is_e5 else a for a, _ in pairs]
         texts_b = [f"passage: {b}" if is_e5 else b for _, b in pairs]
-        sims = await asyncio.to_thread(
-            self._compute_batch_similarity_sync, model, texts_a, texts_b, batch_size
-        )
+        sims = await asyncio.to_thread(self._compute_batch_similarity_sync, model, texts_a, texts_b, batch_size)
         return [
             EmbeddingScore(
                 cosine_similarity=s,
                 passed=(bool(a.strip() and b.strip()) and s >= effective_threshold),
                 model_used=self._active_model_name,
             )
-            for (a, b), s in zip(pairs, sims)
+            for (a, b), s in zip(pairs, sims, strict=True)
         ]
 
     async def score(self, original_text: str, back_translated_text: str) -> EmbeddingScore:
@@ -208,9 +192,7 @@ class EmbeddingQualityScorer:
             return EmbeddingScore(cosine_similarity=0.0, passed=False, model_used="unavailable")
 
         if not original_text.strip() or not back_translated_text.strip():
-            return EmbeddingScore(
-                cosine_similarity=0.0, passed=False, model_used=self._active_model_name
-            )
+            return EmbeddingScore(cosine_similarity=0.0, passed=False, model_used=self._active_model_name)
 
         try:
             model_name_lower = self._active_model_name.lower()
@@ -219,9 +201,7 @@ class EmbeddingQualityScorer:
             enc_a = f"passage: {original_text}" if is_e5 else original_text
             enc_b = f"passage: {back_translated_text}" if is_e5 else back_translated_text
 
-            similarity = await asyncio.to_thread(
-                self._compute_similarity_sync, model, enc_a, enc_b
-            )
+            similarity = await asyncio.to_thread(self._compute_similarity_sync, model, enc_a, enc_b)
             passed = similarity >= effective_threshold
             log.debug(
                 "embedding_similarity_scored",

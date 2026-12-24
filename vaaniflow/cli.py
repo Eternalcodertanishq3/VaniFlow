@@ -133,14 +133,10 @@ def _handle_models(args: argparse.Namespace, cfg: Settings) -> int:
 
     if args.models_command == "list":
         manifest = manager.load_manifest()
-        entries = (
-            manifest.models_for_tier(args.tier) if args.tier else list(manifest.models)
-        )
+        entries = manifest.models_for_tier(args.tier) if args.tier else list(manifest.models)
         for entry in entries:
             tiers = ",".join(entry.tier)
-            print(
-                f"{entry.id}\t{entry.role}\t{entry.format}\t{entry.license_spdx}\t[{tiers}]\t{entry.revision[:12]}"
-            )
+            print(f"{entry.id}\t{entry.role}\t{entry.format}\t{entry.license_spdx}\t[{tiers}]\t{entry.revision[:12]}")
         return 0
 
     if args.models_command == "verify":

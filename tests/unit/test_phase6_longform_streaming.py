@@ -189,9 +189,7 @@ async def test_streaming_remix_and_normalizer_preserve_44100hz(tmp_path: Path):
     await preserver.remix_files(dubbed, ambient, remixed)
     assert remixed.exists() and remixed.stat().st_size > 1000
 
-    await AudioNormalizer.normalize_volume(
-        remixed, output_path=normalized, target_lufs=-16.0, target_rate=44100
-    )
+    await AudioNormalizer.normalize_volume(remixed, output_path=normalized, target_lufs=-16.0, target_rate=44100)
     assert normalized.exists()
     with wave.open(str(normalized), "rb") as wf:
         assert wf.getframerate() == 44100
@@ -253,12 +251,20 @@ def test_subtitle_wrapping_indic_and_english_monotonic_alignment(tmp_path: Path)
     gen = SubtitleGenerator(enabled=True, output_dir=str(tmp_path))
     segments = [
         AudioSegment(
-            index=0, start_ms=0.0, end_ms=5000.0, duration_ms=5000.0,
-            original_text=en_long, translated_text=en_long,
+            index=0,
+            start_ms=0.0,
+            end_ms=5000.0,
+            duration_ms=5000.0,
+            original_text=en_long,
+            translated_text=en_long,
         ),
         AudioSegment(
-            index=1, start_ms=4000.0, end_ms=9000.0, duration_ms=5000.0,
-            original_text=hi_long, translated_text=hi_long,
+            index=1,
+            start_ms=4000.0,
+            end_ms=9000.0,
+            duration_ms=5000.0,
+            original_text=hi_long,
+            translated_text=hi_long,
         ),
     ]
     srt_path = gen.generate_srt(segments, "p211")
@@ -298,9 +304,9 @@ async def test_embedding_scorer_score_batch_uses_single_batched_encode():
     """P2-11: score_batch encodes all pairs in batched calls rather than 1-by-1."""
     scorer = EmbeddingQualityScorer(threshold=0.7)
     fake_model = MagicMock()
-    fake_model.encode.side_effect = lambda texts, normalize_embeddings=True, batch_size=64: np.ones(
-        (len(texts), 4), dtype=np.float32
-    ) * 0.5
+    fake_model.encode.side_effect = lambda texts, normalize_embeddings=True, batch_size=64: (
+        np.ones((len(texts), 4), dtype=np.float32) * 0.5
+    )
     scorer._model = fake_model
 
     scores = await scorer.score_batch([("hello", "hi"), ("world", "earth"), ("foo", "bar")], batch_size=64)
@@ -372,8 +378,12 @@ def test_subtitle_line_length_never_exceeds_max_chars_on_early_word_breaks(tmp_p
     gen = SubtitleGenerator(enabled=True, output_dir=str(tmp_path), max_chars_per_line=42, max_lines=2)
     segs = [
         AudioSegment(
-            index=0, start_ms=0.0, end_ms=4000.0, duration_ms=4000.0,
-            original_text=text, translated_text=text,
+            index=0,
+            start_ms=0.0,
+            end_ms=4000.0,
+            duration_ms=4000.0,
+            original_text=text,
+            translated_text=text,
         )
     ]
     srt_path = gen.generate_srt(segs, "wrap_edge")
@@ -404,9 +414,11 @@ async def test_extractor_scales_ffmpeg_timeout_from_ffprobe_duration(tmp_path: P
         return (0, b"", b"")
 
     ext = AudioExtractor()
-    with patch("vaaniflow.audio.extractor._resolve_ffmpeg", return_value="ffmpeg"), \
-         patch("vaaniflow.audio.extractor._resolve_ffprobe", return_value="ffprobe"), \
-         patch("vaaniflow.audio.extractor.run_subprocess_cancellable", side_effect=_fake_subproc):
+    with (
+        patch("vaaniflow.audio.extractor._resolve_ffmpeg", return_value="ffmpeg"),
+        patch("vaaniflow.audio.extractor._resolve_ffprobe", return_value="ffprobe"),
+        patch("vaaniflow.audio.extractor.run_subprocess_cancellable", side_effect=_fake_subproc),
+    ):
         await ext.extract(inp, output_dir=out_dir)
 
     assert len(seen_timeouts) == 2
@@ -546,8 +558,10 @@ async def test_subtitle_burn_scales_timeout_from_duration(tmp_path: Path):
         return (0, b"", b"")
 
     gen = SubtitleGenerator(enabled=True, output_dir=str(tmp_path))
-    with patch("shutil.which", return_value="ffmpeg"), \
-         patch("vaaniflow.subtitles.generator.run_subprocess_cancellable", side_effect=_fake_run):
+    with (
+        patch("shutil.which", return_value="ffmpeg"),
+        patch("vaaniflow.subtitles.generator.run_subprocess_cancellable", side_effect=_fake_run),
+    ):
         await gen.burn_subtitles(vid, srt, out, duration_ms=3_600_000.0)
 
     assert seen_timeouts == [5400.0]
@@ -641,8 +655,13 @@ async def test_pipeline_stage65_propagates_job_cancelled_error(tmp_path: Path):
     pipe.ambient_preserver = _CancellingPreserver()  # type: ignore[assignment]
     pipe.extractor.extract = AsyncMock(return_value=in_wav)  # type: ignore[method-assign]
     seg = AudioSegment(
-        index=0, start_ms=0.0, end_ms=500.0, duration_ms=500.0,
-        original_text="hi", translated_text="नमस्ते", audio_bytes=_make_sine_wav(500.0, sr=44100),
+        index=0,
+        start_ms=0.0,
+        end_ms=500.0,
+        duration_ms=500.0,
+        original_text="hi",
+        translated_text="नमस्ते",
+        audio_bytes=_make_sine_wav(500.0, sr=44100),
     )
     pipe._transcribe = AsyncMock(  # type: ignore[method-assign]
         return_value=TranscriptionResult(
@@ -653,7 +672,9 @@ async def test_pipeline_stage65_propagates_job_cancelled_error(tmp_path: Path):
         )
     )
     pipe._translate = AsyncMock(  # type: ignore[method-assign]
-        return_value=MagicMock(segments=[seg], source_language=SupportedLanguage.ENGLISH, target_language=SupportedLanguage.HINDI)
+        return_value=MagicMock(
+            segments=[seg], source_language=SupportedLanguage.ENGLISH, target_language=SupportedLanguage.HINDI
+        )
     )
     pipe._synthesize = AsyncMock(  # type: ignore[method-assign]
         return_value=TTSResult(
@@ -663,7 +684,9 @@ async def test_pipeline_stage65_propagates_job_cancelled_error(tmp_path: Path):
             total_audio_bytes=len(seg.audio_bytes or b""),
         )
     )
-    pipe.qc = MagicMock(run=AsyncMock(return_value=MagicMock(retry_segments=[], failed_segments=[], status=MagicMock(value="pass"))))  # type: ignore[assignment]
+    pipe.qc = MagicMock(
+        run=AsyncMock(return_value=MagicMock(retry_segments=[], failed_segments=[], status=MagicMock(value="pass")))
+    )  # type: ignore[assignment]
     pipe.stitcher.stitch = AsyncMock(return_value=out_wav)  # type: ignore[method-assign]
 
     job = DubbingJob(config=DubbingJobConfig(target_language=SupportedLanguage.HINDI, preserve_ambient=True))
@@ -708,8 +731,13 @@ async def test_pipeline_stage65_guards_asyncmock_uses_remix(tmp_path: Path):
     pipe.ambient_preserver = mock_pres  # type: ignore[assignment]
     pipe.extractor.extract = AsyncMock(return_value=in_wav)  # type: ignore[method-assign]
     seg = AudioSegment(
-        index=0, start_ms=0.0, end_ms=500.0, duration_ms=500.0,
-        original_text="hi", translated_text="नमस्ते", audio_bytes=wav_bytes,
+        index=0,
+        start_ms=0.0,
+        end_ms=500.0,
+        duration_ms=500.0,
+        original_text="hi",
+        translated_text="नमस्ते",
+        audio_bytes=wav_bytes,
     )
     pipe._transcribe = AsyncMock(  # type: ignore[method-assign]
         return_value=TranscriptionResult(
@@ -720,7 +748,9 @@ async def test_pipeline_stage65_guards_asyncmock_uses_remix(tmp_path: Path):
         )
     )
     pipe._translate = AsyncMock(  # type: ignore[method-assign]
-        return_value=MagicMock(segments=[seg], source_language=SupportedLanguage.ENGLISH, target_language=SupportedLanguage.HINDI)
+        return_value=MagicMock(
+            segments=[seg], source_language=SupportedLanguage.ENGLISH, target_language=SupportedLanguage.HINDI
+        )
     )
     pipe._synthesize = AsyncMock(  # type: ignore[method-assign]
         return_value=TTSResult(
@@ -730,7 +760,9 @@ async def test_pipeline_stage65_guards_asyncmock_uses_remix(tmp_path: Path):
             total_audio_bytes=len(seg.audio_bytes or b""),
         )
     )
-    pipe.qc = MagicMock(run=AsyncMock(return_value=MagicMock(retry_segments=[], failed_segments=[], status=MagicMock(value="pass"))))  # type: ignore[assignment]
+    pipe.qc = MagicMock(
+        run=AsyncMock(return_value=MagicMock(retry_segments=[], failed_segments=[], status=MagicMock(value="pass")))
+    )  # type: ignore[assignment]
     pipe.stitcher.stitch = AsyncMock(return_value=out_wav)  # type: ignore[method-assign]
 
     job = DubbingJob(config=DubbingJobConfig(target_language=SupportedLanguage.HINDI, preserve_ambient=True))

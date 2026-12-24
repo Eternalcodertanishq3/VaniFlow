@@ -66,7 +66,11 @@ def restore_glossary_terms(
                 re.IGNORECASE,
             )
             if fuzzy.search(result):
-                result = fuzzy.sub(lambda _: tgt_term, result)
+
+                def _replace(_match: re.Match[str], _val: str = tgt_term) -> str:
+                    return _val
+
+                result = fuzzy.sub(_replace, result)
             elif tgt_term.lower() not in result.lower():
                 # Guarantee glossary term is still preserved if MT dropped placeholder
                 result = f"{result} {tgt_term}".strip()

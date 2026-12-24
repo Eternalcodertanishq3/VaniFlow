@@ -1,0 +1,41 @@
+# Secrets & local environment
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+
+# VCS & CI metadata
+.git
+.github
+.gitignore
+
+# Local runtime data, caches, and generated artifacts
+data/
+outputs/
+models/installed.lock
+*.db
+*.db-wal
+*.db-shm
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.mypy_cache/
+.pytest_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+# Non-runtime directories
+AUDIT_REPORT/
+tests/
+desktop-tauri/
+ui/
+scripts/
+*.md
+!README.md
+
+# Frontend build intermediates (Dockerfile builds frontend/dist cleanly)
+frontend/node_modules/
+frontend/.vite/

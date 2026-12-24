@@ -85,10 +85,7 @@ def _read_pcm_wav_header_bytes(
             if rate <= 0 or frames < 0:
                 return None
             is_uniform = (
-                wf.getnchannels() == 1
-                and wf.getsampwidth() == 2
-                and rate == 44100
-                and wf.getcomptype() == "NONE"
+                wf.getnchannels() == 1 and wf.getsampwidth() == 2 and rate == 44100 and wf.getcomptype() == "NONE"
             )
             return float(frames) / float(rate), is_uniform
     except Exception:
@@ -250,19 +247,13 @@ class AudioStitcher:
                     # Prefer O(1) in-memory WAV-header duration read (0 ffprobe spawns for PCM WAVs)
                     suffix = _detect_audio_suffix(segment.audio_bytes)
                     seg_file = temp_dir_path / f"seg_{i}{suffix}"
-                    wav_info = (
-                        _read_pcm_wav_header_bytes(segment.audio_bytes)
-                        if suffix == ".wav"
-                        else None
-                    )
+                    wav_info = _read_pcm_wav_header_bytes(segment.audio_bytes) if suffix == ".wav" else None
                     if wav_info is not None:
                         duration_sec, is_uniform_pcm = wav_info
                     else:
                         is_uniform_pcm = False
                         seg_file.write_bytes(segment.audio_bytes)
-                        duration_sec = await self._get_duration(
-                            seg_file, cancellation_token=cancellation_token
-                        )
+                        duration_sec = await self._get_duration(seg_file, cancellation_token=cancellation_token)
                     actual_ms = duration_sec * 1000.0
                     expected_ms = max(0.0, segment.end_ms - segment.start_ms)
 
@@ -481,7 +472,7 @@ class AudioStitcher:
             raise
         except Exception as e:
             tmp_output_path.unlink(missing_ok=True)
-            raise AudioProcessingError(f"Audio stitching failed ({type(e).__name__}): {e}")
+            raise AudioProcessingError(f"Audio stitching failed ({type(e).__name__}): {e}") from e
 
     @staticmethod
     def _try_fast_copy_pcm_wav(src: Path, dst: Path) -> bool:

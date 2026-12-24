@@ -197,9 +197,7 @@ class SQLJobRepository:
 
     async def count_active_jobs(self, tenant_id: str | None = None) -> int:
         await self.db.ensure_initialized()
-        stmt = select(func.count(JobRow.job_id)).where(
-            JobRow.status.in_(ACTIVE_DB_JOB_STATUSES)
-        )
+        stmt = select(func.count(JobRow.job_id)).where(JobRow.status.in_(ACTIVE_DB_JOB_STATUSES))
         if tenant_id is not None:
             stmt = stmt.where(JobRow.tenant_id == tenant_id)
         async with self.db.session() as session:
@@ -245,9 +243,7 @@ class SQLJobRepository:
         await self.db.ensure_initialized()
         async with self.db.session() as session:
             row = (
-                await session.execute(
-                    select(JobRow.cancel_requested, JobRow.status).where(JobRow.job_id == job_id)
-                )
+                await session.execute(select(JobRow.cancel_requested, JobRow.status).where(JobRow.job_id == job_id))
             ).first()
             if row is None:
                 return True
@@ -553,14 +549,18 @@ class SQLJobRepository:
         async with self.db.session() as session:
             async with session.begin():
                 rows = (
-                    await session.execute(
-                        select(JobRow).where(
-                            JobRow.status.in_(RUNNING_LEASE_STATUSES),
-                            JobRow.lease_expires_at.is_not(None),
-                            JobRow.lease_expires_at < ts,
+                    (
+                        await session.execute(
+                            select(JobRow).where(
+                                JobRow.status.in_(RUNNING_LEASE_STATUSES),
+                                JobRow.lease_expires_at.is_not(None),
+                                JobRow.lease_expires_at < ts,
+                            )
                         )
                     )
-                ).scalars().all()
+                    .scalars()
+                    .all()
+                )
                 for row in rows:
                     row.worker_id = None
                     row.lease_expires_at = None
@@ -627,12 +627,14 @@ class SQLJobRepository:
         await self.db.ensure_initialized()
         async with self.db.session() as session:
             rows = (
-                await session.execute(
-                    select(JobStageRow)
-                    .where(JobStageRow.job_id == job_id)
-                    .order_by(JobStageRow.id.asc())
+                (
+                    await session.execute(
+                        select(JobStageRow).where(JobStageRow.job_id == job_id).order_by(JobStageRow.id.asc())
+                    )
                 )
-            ).scalars().all()
+                .scalars()
+                .all()
+            )
             return [
                 {
                     "stage_name": r.stage_name,
@@ -668,9 +670,7 @@ class SQLJobRepository:
                             )
                         )
                     else:
-                        await session.execute(
-                            delete(JobSegmentRow).where(JobSegmentRow.job_id == job_id)
-                        )
+                        await session.execute(delete(JobSegmentRow).where(JobSegmentRow.job_id == job_id))
                 for seg in segments:
                     existing = (
                         await session.execute(
@@ -735,9 +735,7 @@ class SQLJobRepository:
             "original_text": r.original_text,
             "translated_text": r.translated_text,
             "emotion": json.loads(r.emotion_json) if r.emotion_json else None,
-            "word_timestamps": (
-                json.loads(r.word_timestamps_json) if r.word_timestamps_json else None
-            ),
+            "word_timestamps": (json.loads(r.word_timestamps_json) if r.word_timestamps_json else None),
             "qc_status": r.qc_status,
             "audio_artifact_id": r.audio_artifact_id,
         }
@@ -746,12 +744,14 @@ class SQLJobRepository:
         await self.db.ensure_initialized()
         async with self.db.session() as session:
             rows = (
-                await session.execute(
-                    select(JobSegmentRow)
-                    .where(JobSegmentRow.job_id == job_id)
-                    .order_by(JobSegmentRow.idx.asc())
+                (
+                    await session.execute(
+                        select(JobSegmentRow).where(JobSegmentRow.job_id == job_id).order_by(JobSegmentRow.idx.asc())
+                    )
                 )
-            ).scalars().all()
+                .scalars()
+                .all()
+            )
             return [self._segment_row_to_dict(r) for r in rows]
 
     async def get_segment(self, job_id: str, idx: int) -> dict[str, Any] | None:
@@ -833,9 +833,7 @@ class SQLJobRepository:
                             )
                         )
                     else:
-                        await session.execute(
-                            delete(SpeakerProfileRow).where(SpeakerProfileRow.job_id == job_id)
-                        )
+                        await session.execute(delete(SpeakerProfileRow).where(SpeakerProfileRow.job_id == job_id))
                 for sp in speakers:
                     existing = (
                         await session.execute(
@@ -845,11 +843,7 @@ class SQLJobRepository:
                             )
                         )
                     ).scalar_one_or_none()
-                    emb_json = (
-                        json.dumps(sp.embedding_centroid)
-                        if sp.embedding_centroid is not None
-                        else None
-                    )
+                    emb_json = json.dumps(sp.embedding_centroid) if sp.embedding_centroid is not None else None
                     if existing is None:
                         session.add(
                             SpeakerProfileRow(
@@ -887,21 +881,23 @@ class SQLJobRepository:
             target_voice_id=r.target_voice_id,
             clone_reference_artifact_id=r.clone_reference_artifact_id,
             clone_consent_attested=bool(r.clone_consent_attested),
-            embedding_centroid=(
-                json.loads(r.embedding_centroid_json) if r.embedding_centroid_json else None
-            ),
+            embedding_centroid=(json.loads(r.embedding_centroid_json) if r.embedding_centroid_json else None),
         )
 
     async def get_speakers(self, job_id: str) -> list[SpeakerProfile]:
         await self.db.ensure_initialized()
         async with self.db.session() as session:
             rows = (
-                await session.execute(
-                    select(SpeakerProfileRow)
-                    .where(SpeakerProfileRow.job_id == job_id)
-                    .order_by(SpeakerProfileRow.speaker_id.asc())
+                (
+                    await session.execute(
+                        select(SpeakerProfileRow)
+                        .where(SpeakerProfileRow.job_id == job_id)
+                        .order_by(SpeakerProfileRow.speaker_id.asc())
+                    )
                 )
-            ).scalars().all()
+                .scalars()
+                .all()
+            )
             return [self._speaker_row_to_model(r) for r in rows]
 
     async def get_speaker(self, job_id: str, speaker_id: str) -> SpeakerProfile | None:
@@ -1036,13 +1032,17 @@ class SQLJobRepository:
         ts = _ensure_utc(now) or _utcnow()
         async with self.db.session() as session:
             rows = (
-                await session.execute(
-                    select(ArtifactRow).where(
-                        ArtifactRow.expires_at.is_not(None),
-                        ArtifactRow.expires_at < ts,
+                (
+                    await session.execute(
+                        select(ArtifactRow).where(
+                            ArtifactRow.expires_at.is_not(None),
+                            ArtifactRow.expires_at < ts,
+                        )
                     )
                 )
-            ).scalars().all()
+                .scalars()
+                .all()
+            )
             return [
                 {
                     "artifact_id": r.artifact_id,
@@ -1058,18 +1058,14 @@ class SQLJobRepository:
         await self.db.ensure_initialized()
         async with self.db.session() as session:
             async with session.begin():
-                await session.execute(
-                    delete(ArtifactRow).where(ArtifactRow.artifact_id == artifact_id)
-                )
+                await session.execute(delete(ArtifactRow).where(ArtifactRow.artifact_id == artifact_id))
 
     async def delete_job_artifacts(self, job_id: str) -> int:
         """Delete all artifact metadata rows for a job (e.g., on cancellation purge)."""
         await self.db.ensure_initialized()
         async with self.db.session() as session:
             async with session.begin():
-                res = await session.execute(
-                    delete(ArtifactRow).where(ArtifactRow.job_id == job_id)
-                )
+                res = await session.execute(delete(ArtifactRow).where(ArtifactRow.job_id == job_id))
                 return int(getattr(res, "rowcount", 0) or 0)
 
     async def record_cost_event(
@@ -1140,13 +1136,9 @@ class SQLJobRepository:
             elif r.operation == "tts":
                 key = f"{r.provider}_tts"
                 provider_breakdown[key] = provider_breakdown.get(key, 0) + units_int
-                entry = tts_costs.setdefault(
-                    r.provider, {"calls": 0, "estimated_cost_usd": 0.0}
-                )
+                entry = tts_costs.setdefault(r.provider, {"calls": 0, "estimated_cost_usd": 0.0})
                 entry["calls"] += units_int
-                entry["estimated_cost_usd"] = round(
-                    entry["estimated_cost_usd"] + float(r.estimated_cost_usd), 6
-                )
+                entry["estimated_cost_usd"] = round(entry["estimated_cost_usd"] + float(r.estimated_cost_usd), 6)
             elif r.operation == "segments":
                 segments_processed += units_int
             elif r.operation == "job_completed":
@@ -1182,9 +1174,7 @@ class SQLJobRepository:
                 return None
             expires_at = _ensure_utc(row.expires_at)
             if expires_at is not None and expires_at < now:
-                await session.execute(
-                    delete(TranslationCacheRow).where(TranslationCacheRow.cache_key == cache_key)
-                )
+                await session.execute(delete(TranslationCacheRow).where(TranslationCacheRow.cache_key == cache_key))
                 await session.commit()
                 return None
             return row.translated_text
@@ -1220,24 +1210,26 @@ class SQLJobRepository:
                     existing.translated_text = translated_text
                     existing.expires_at = expires_at
 
-    async def list_expired_workspaces(
-        self, max_age_seconds: int, now: datetime | None = None
-    ) -> list[str]:
+    async def list_expired_workspaces(self, max_age_seconds: int, now: datetime | None = None) -> list[str]:
         """Return job_ids of terminal jobs whose updated_at is older than max_age_seconds."""
         await self.db.ensure_initialized()
         ts = _ensure_utc(now) or _utcnow()
         cutoff = ts - timedelta(seconds=max_age_seconds)
         async with self.db.session() as session:
             rows = (
-                await session.execute(
-                    select(JobRow.job_id).where(
-                        and_(
-                            JobRow.status.in_(TERMINAL_DB_JOB_STATUSES),
-                            JobRow.updated_at < cutoff,
+                (
+                    await session.execute(
+                        select(JobRow.job_id).where(
+                            and_(
+                                JobRow.status.in_(TERMINAL_DB_JOB_STATUSES),
+                                JobRow.updated_at < cutoff,
+                            )
                         )
                     )
                 )
-            ).scalars().all()
+                .scalars()
+                .all()
+            )
             return list(rows)
 
     async def close(self) -> None:

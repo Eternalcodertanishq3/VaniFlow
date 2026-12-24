@@ -15,9 +15,7 @@ SHA256_RE = re.compile(r"^[0-9a-fA-F]{64}$")
 GIT_BLOB_SHA1_RE = re.compile(r"^[0-9a-fA-F]{40}$")
 MODEL_ID_RE = re.compile(r"^[a-z0-9][a-z0-9._-]{0,127}$")
 
-ALLOWED_LANGUAGES = frozenset(
-    {"en", "hi", "bn", "te", "mr", "ta", "gu", "kn", "ml", "pa", "or"}
-)
+ALLOWED_LANGUAGES = frozenset({"en", "hi", "bn", "te", "mr", "ta", "gu", "kn", "ml", "pa", "or"})
 ALLOWED_TIERS = ("tier1", "tier2", "tier3")
 BANNED_PICKLE_SUFFIXES = (".pt", ".pth", ".pkl", ".pickle", ".ckpt")
 BANNED_LICENSE_RE = re.compile(
@@ -76,9 +74,7 @@ class ManifestFile(BaseModel):
     @model_validator(mode="after")
     def validate_digest_present(self) -> "ManifestFile":
         if not self.sha256 and not self.git_blob_sha1:
-            raise ValueError(
-                f"Manifest file {self.path!r} must pin either sha256 or git_blob_sha1"
-            )
+            raise ValueError(f"Manifest file {self.path!r} must pin either sha256 or git_blob_sha1")
         return self
 
 
@@ -115,9 +111,7 @@ class ModelManifestEntry(BaseModel):
     def validate_revision(cls, v: str) -> str:
         cleaned = v.strip().lower()
         if not REVISION_SHA_RE.fullmatch(cleaned):
-            raise ValueError(
-                f"revision must be an immutable 40-char lowercase hex commit SHA, got {v!r}"
-            )
+            raise ValueError(f"revision must be an immutable 40-char lowercase hex commit SHA, got {v!r}")
         return cleaned
 
     @field_validator("commercial_safe")
@@ -160,12 +154,8 @@ class ModelManifestEntry(BaseModel):
 
             lower = f.path.lower()
             if lower.endswith(BANNED_PICKLE_SUFFIXES):
-                raise ValueError(
-                    f"Banned pickle/checkpoint artifact {f.path!r} in model {self.id!r}"
-                )
-            if lower.endswith(".th") and not (
-                self.source == "direct" and self.isolated_weights_only
-            ):
+                raise ValueError(f"Banned pickle/checkpoint artifact {f.path!r} in model {self.id!r}")
+            if lower.endswith(".th") and not (self.source == "direct" and self.isolated_weights_only):
                 raise ValueError(
                     f"Raw .th artifact {f.path!r} in model {self.id!r} requires source='direct' and isolated_weights_only=True"
                 )
@@ -173,9 +163,7 @@ class ModelManifestEntry(BaseModel):
                 is_ct2 = self.format == "ctranslate2"
                 is_kokoro_voice = self.id == "kokoro-82m-onnx" and lower.startswith("voices/")
                 if not (is_ct2 or is_kokoro_voice):
-                    raise ValueError(
-                        f"Banned raw .bin artifact {f.path!r} in model {self.id!r}"
-                    )
+                    raise ValueError(f"Banned raw .bin artifact {f.path!r} in model {self.id!r}")
         return self
 
 

@@ -2,6 +2,7 @@
 Unit tests for AmbientAudioPreserver.
 Tests separation and remix with mocked scipy.
 """
+
 import io
 import wave
 from unittest.mock import patch
@@ -77,7 +78,7 @@ async def test_remix_disabled_returns_dubbed(disabled_preserver):
 async def test_separation_error_graceful(preserver):
     """Separation errors should fall back gracefully."""
     preserver._scipy_available = True
-    with patch.object(preserver, '_separate_sync', side_effect=Exception("STFT failed")):
+    with patch.object(preserver, "_separate_sync", side_effect=Exception("STFT failed")):
         result = await preserver.separate(b"audio" * 100)
         assert result.vocals_bytes == b"audio" * 100
         assert result.ambient_bytes == b""

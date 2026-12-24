@@ -148,6 +148,7 @@ def _is_compatible_extension(canonical_ext: str, declared_ext: str) -> bool:
         return True
     return False
 
+
 # Allowed content types for audio/video uploads
 ALLOWED_CONTENT_TYPES = {
     "audio/mpeg",
@@ -174,9 +175,7 @@ ALLOWED_CONTENT_TYPES = {
 
 def get_allowed_extensions() -> set[str]:
     """Dynamically get allowed extensions from settings."""
-    return set(
-        ext.strip().lower() for ext in settings.allowed_upload_formats.split(",") if ext.strip()
-    )
+    return set(ext.strip().lower() for ext in settings.allowed_upload_formats.split(",") if ext.strip())
 
 
 def get_max_upload_bytes() -> int:
@@ -316,9 +315,7 @@ async def stream_upload_to_file(
 
     max_upload_bytes = max_bytes if max_bytes is not None else get_max_upload_bytes()
     timeout_s = (
-        chunk_timeout
-        if chunk_timeout is not None
-        else float(getattr(settings, "upload_chunk_timeout_seconds", 30.0))
+        chunk_timeout if chunk_timeout is not None else float(getattr(settings, "upload_chunk_timeout_seconds", 30.0))
     )
 
     dest_dir.mkdir(parents=True, exist_ok=True)
@@ -330,7 +327,7 @@ async def stream_upload_to_file(
     fh = None
 
     try:
-        fh = open(tmp_path, "wb")
+        fh = await asyncio.to_thread(open, tmp_path, "wb")
         while True:
             try:
                 chunk = await asyncio.wait_for(file.read(chunk_size), timeout=timeout_s)
@@ -348,9 +345,7 @@ async def stream_upload_to_file(
                 if need > 0:
                     header_buf.extend(chunk[:need])
                 if len(header_buf) >= 32:
-                    canonical_ext = detect_canonical_extension(
-                        bytes(header_buf), declared_ext=ext
-                    )
+                    canonical_ext = detect_canonical_extension(bytes(header_buf), declared_ext=ext)
                     if canonical_ext is None or not _is_compatible_extension(canonical_ext, ext):
                         log.warning(
                             "upload_magic_bytes_rejected",
@@ -368,10 +363,7 @@ async def stream_upload_to_file(
                 max_mb = max_upload_bytes / (1024 * 1024)
                 raise HTTPException(
                     status_code=413,
-                    detail=(
-                        f"File too large ({total_size / 1024 / 1024:.1f}MB). "
-                        f"Maximum: {max_mb:.0f}MB"
-                    ),
+                    detail=(f"File too large ({total_size / 1024 / 1024:.1f}MB). Maximum: {max_mb:.0f}MB"),
                 )
 
             digest.update(chunk)

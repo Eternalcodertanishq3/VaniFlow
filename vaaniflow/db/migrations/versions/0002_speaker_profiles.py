@@ -34,9 +34,7 @@ def upgrade() -> None:
         sa.Column("clone_reference_artifact_id", sa.String(length=36), nullable=True),
         sa.Column("clone_consent_attested", sa.Boolean(), nullable=False, server_default=sa.false()),
         sa.Column("embedding_centroid_json", sa.Text(), nullable=True),
-        sa.ForeignKeyConstraint(
-            ["clone_reference_artifact_id"], ["artifacts.artifact_id"], ondelete="SET NULL"
-        ),
+        sa.ForeignKeyConstraint(["clone_reference_artifact_id"], ["artifacts.artifact_id"], ondelete="SET NULL"),
         sa.ForeignKeyConstraint(["job_id"], ["jobs.job_id"], ondelete="CASCADE"),
         sa.PrimaryKeyConstraint("id"),
         sa.UniqueConstraint("job_id", "speaker_id", name="uq_job_speakers_job_speaker"),

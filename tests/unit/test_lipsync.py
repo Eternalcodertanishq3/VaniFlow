@@ -1,6 +1,7 @@
 """
 Unit tests for LipSyncExporter — the multi-modal pipeline placeholder.
 """
+
 import json
 from pathlib import Path
 from unittest.mock import MagicMock
@@ -16,13 +17,19 @@ def segments():
     """Sample dubbed audio segments with timing."""
     return [
         AudioSegment(
-            index=0, start_ms=0, end_ms=2500,
-            duration_ms=2500, original_text="Hello world",
+            index=0,
+            start_ms=0,
+            end_ms=2500,
+            duration_ms=2500,
+            original_text="Hello world",
             translated_text="नमस्ते दुनिया",
         ),
         AudioSegment(
-            index=1, start_ms=2500, end_ms=5000,
-            duration_ms=2500, original_text="How are you",
+            index=1,
+            start_ms=2500,
+            end_ms=5000,
+            duration_ms=2500,
+            original_text="How are you",
             translated_text="आप कैसे हैं",
         ),
     ]
@@ -42,9 +49,11 @@ def disabled_exporter(tmp_path):
 async def test_disabled_returns_none(disabled_exporter, segments):
     """Disabled exporter should return None immediately."""
     result = await disabled_exporter.export(
-        segments=segments, job_id="test-123",
+        segments=segments,
+        job_id="test-123",
         dubbed_audio_path=Path("/tmp/dubbed.wav"),
-        source_language="en", target_language="hi",
+        source_language="en",
+        target_language="hi",
         total_duration_ms=5000.0,
     )
     assert result is None
@@ -54,9 +63,11 @@ async def test_disabled_returns_none(disabled_exporter, segments):
 async def test_export_creates_manifest(exporter, segments, tmp_path):
     """Exporter should create a JSON manifest file."""
     result = await exporter.export(
-        segments=segments, job_id="test-456",
+        segments=segments,
+        job_id="test-456",
         dubbed_audio_path=Path("/tmp/dubbed.wav"),
-        source_language="en", target_language="hi",
+        source_language="en",
+        target_language="hi",
         total_duration_ms=5000.0,
     )
     assert result is not None
@@ -69,9 +80,11 @@ async def test_export_creates_manifest(exporter, segments, tmp_path):
 async def test_manifest_content_structure(exporter, segments, tmp_path):
     """Manifest JSON should have correct structure and data."""
     result = await exporter.export(
-        segments=segments, job_id="job-789",
+        segments=segments,
+        job_id="job-789",
         dubbed_audio_path=Path("/tmp/dubbed.wav"),
-        source_language="en", target_language="hi",
+        source_language="en",
+        target_language="hi",
         total_duration_ms=5000.0,
     )
     with open(result, "r", encoding="utf-8") as f:
@@ -97,9 +110,11 @@ async def test_manifest_includes_emotion(exporter, segments, tmp_path):
     emotions = {0: mock_emotion}
 
     result = await exporter.export(
-        segments=segments, job_id="emo-test",
+        segments=segments,
+        job_id="emo-test",
         dubbed_audio_path=Path("/tmp/dubbed.wav"),
-        source_language="en", target_language="hi",
+        source_language="en",
+        target_language="hi",
         total_duration_ms=5000.0,
         emotions=emotions,
     )
@@ -115,9 +130,11 @@ async def test_manifest_includes_emotion(exporter, segments, tmp_path):
 async def test_manifest_default_renderer(exporter, segments, tmp_path):
     """Default renderer should be musetalk."""
     result = await exporter.export(
-        segments=segments, job_id="renderer-test",
+        segments=segments,
+        job_id="renderer-test",
         dubbed_audio_path=Path("/tmp/dubbed.wav"),
-        source_language="en", target_language="hi",
+        source_language="en",
+        target_language="hi",
         total_duration_ms=5000.0,
     )
     with open(result, "r", encoding="utf-8") as f:

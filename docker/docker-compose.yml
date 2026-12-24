@@ -1,48 +1,68 @@
-version: "3.9"
-
 services:
-  vaaniflow:
+  api:
     build:
       context: ..
-      dockerfile: docker/Dockerfile
+      dockerfile: docker/${VAANIFLOW_DOCKERFILE:-Dockerfile.core}
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
     ports:
-      - "8000:8000"
+      - "127.0.0.1:8000:8000"
     environment:
       - ENVIRONMENT=${ENVIRONMENT:-production}
       - LOG_LEVEL=${LOG_LEVEL:-INFO}
       - VAANIFLOW_API_KEY=${VAANIFLOW_API_KEY:?set VAANIFLOW_API_KEY}
       - DATA_DIR=/app/data
       - OUTPUT_DIR=/app/outputs
+      - MODELS_DIR=/app/models
       - DATABASE_URL=${DATABASE_URL:-sqlite+aiosqlite:////app/data/vaaniflow.db}
       - REDIS_URL=redis://vaaniflow:${REDIS_PASSWORD:?set REDIS_PASSWORD}@redis:6379
       - ELEVENLABS_API_KEY=${ELEVENLABS_API_KEY:-}
       - SARVAM_API_KEY=${SARVAM_API_KEY:-}
       - GOOGLE_TRANSLATE_API_KEY=${GOOGLE_TRANSLATE_API_KEY:-}
+      - OFFLINE_MODE=${OFFLINE_MODE:-false}
       - STRICT_PRIVACY_MODE=${STRICT_PRIVACY_MODE:-true}
       - CORS_ORIGINS=${CORS_ORIGINS:-http://localhost:8000,http://127.0.0.1:8000}
       - ALLOWED_HOSTS=${ALLOWED_HOSTS:-localhost,127.0.0.1}
     depends_on:
       redis:
         condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health/', timeout=3)"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
+    deploy:
+      resources:
+        limits:
+          cpus: "2.0"
+          memory: 2G
     volumes:
       - ../outputs:/app/outputs
       - vaaniflow_data:/app/data
+      - vaaniflow_models:/app/models
 
   worker:
     build:
       context: ..
-      dockerfile: docker/Dockerfile
+      dockerfile: docker/${VAANIFLOW_DOCKERFILE:-Dockerfile.core}
     command: ["python", "-m", "vaaniflow.worker"]
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
     environment:
       - ENVIRONMENT=${ENVIRONMENT:-production}
       - LOG_LEVEL=${LOG_LEVEL:-INFO}
       - DATA_DIR=/app/data
       - OUTPUT_DIR=/app/outputs
+      - MODELS_DIR=/app/models
       - DATABASE_URL=${DATABASE_URL:-sqlite+aiosqlite:////app/data/vaaniflow.db}
       - REDIS_URL=redis://vaaniflow:${REDIS_PASSWORD:?set REDIS_PASSWORD}@redis:6379
       - ELEVENLABS_API_KEY=${ELEVENLABS_API_KEY:-}
       - SARVAM_API_KEY=${SARVAM_API_KEY:-}
       - GOOGLE_TRANSLATE_API_KEY=${GOOGLE_TRANSLATE_API_KEY:-}
+      - OFFLINE_MODE=${OFFLINE_MODE:-false}
       - STRICT_PRIVACY_MODE=${STRICT_PRIVACY_MODE:-true}
       - WORKER_LEASE_SECONDS=${WORKER_LEASE_SECONDS:-60}
       - WORKER_HEARTBEAT_SECONDS=${WORKER_HEARTBEAT_SECONDS:-15}
@@ -50,12 +70,23 @@ services:
     depends_on:
       redis:
         condition: service_healthy
+      api:
+        condition: service_healthy
+    deploy:
+      resources:
+        limits:
+          cpus: "4.0"
+          memory: 6G
     volumes:
       - ../outputs:/app/outputs
       - vaaniflow_data:/app/data
+      - vaaniflow_models:/app/models
 
   redis:
     image: redis:7-alpine
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
     environment:
       - REDIS_PASSWORD=${REDIS_PASSWORD:?set REDIS_PASSWORD}
     command:
@@ -68,9 +99,15 @@ services:
       interval: 5s
       timeout: 3s
       retries: 5
+    deploy:
+      resources:
+        limits:
+          cpus: "1.0"
+          memory: 512M
     volumes:
       - redis_data:/data
 
 volumes:
   redis_data:
   vaaniflow_data:
+  vaaniflow_models:

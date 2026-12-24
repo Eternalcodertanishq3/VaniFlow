@@ -182,9 +182,7 @@ class StageModelLeaseManager:
         """Evict all idle (active_leases == 0) resident models and return evicted IDs."""
         evicted: list[str] = []
         async with self._lock:
-            idle_ids = [
-                mid for mid, handle in self._resident.items() if handle.active_leases == 0
-            ]
+            idle_ids = [mid for mid, handle in self._resident.items() if handle.active_leases == 0]
             for mid in idle_ids:
                 handle = self._resident.pop(mid)
                 self._eviction_history.append(mid)

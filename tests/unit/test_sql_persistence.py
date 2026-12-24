@@ -81,12 +81,7 @@ def test_alembic_upgrade_downgrade_roundtrip(tmp_path):
 
     command.upgrade(alembic_cfg, "head")
     with sqlite3.connect(str(db_file)) as conn:
-        tables = {
-            r[0]
-            for r in conn.execute(
-                "SELECT name FROM sqlite_master WHERE type='table'"
-            ).fetchall()
-        }
+        tables = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()}
     assert {
         "jobs",
         "job_stages",
@@ -98,23 +93,13 @@ def test_alembic_upgrade_downgrade_roundtrip(tmp_path):
 
     command.downgrade(alembic_cfg, "base")
     with sqlite3.connect(str(db_file)) as conn:
-        tables_after = {
-            r[0]
-            for r in conn.execute(
-                "SELECT name FROM sqlite_master WHERE type='table'"
-            ).fetchall()
-        }
+        tables_after = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()}
     assert "jobs" not in tables_after
     assert "cost_events" not in tables_after
 
     command.upgrade(alembic_cfg, "head")
     with sqlite3.connect(str(db_file)) as conn:
-        tables_rebuilt = {
-            r[0]
-            for r in conn.execute(
-                "SELECT name FROM sqlite_master WHERE type='table'"
-            ).fetchall()
-        }
+        tables_rebuilt = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()}
     assert "jobs" in tables_rebuilt
 
 
@@ -172,9 +157,7 @@ async def test_survives_restart_with_stages_segments_artifacts_and_costs(tmp_pat
         operation="translation_cache_hit",
         units=1,
     )
-    await repo1.set_cached_translation(
-        "k1", "acme", "en", "hi", "नमस्ते", ttl_seconds=3600
-    )
+    await repo1.set_cached_translation("k1", "acme", "en", "hi", "नमस्ते", ttl_seconds=3600)
     await db1.close()
 
     # Re-open brand new DatabaseManager + repository (simulates full restart)
@@ -267,9 +250,7 @@ async def test_atomic_claim_only_one_worker_wins(tmp_path):
         )
         await repo.save(job)
 
-        results = await asyncio.gather(
-            *[repo.claim_next_job(f"worker-{i}", lease_seconds=60) for i in range(6)]
-        )
+        results = await asyncio.gather(*[repo.claim_next_job(f"worker-{i}", lease_seconds=60) for i in range(6)])
         winners = [r for r in results if r is not None]
         assert len(winners) == 1
         assert winners[0].job_id == job.job_id
@@ -368,17 +349,10 @@ async def test_terminal_state_guards_worker_fencing_and_segment_pruning(tmp_path
             is False
         )
         assert (
-            await repo.mark_failed_if_not_cancelled(
-                j_owned.job_id, "Err", "stale err", expected_worker_id="worker-A"
-            )
+            await repo.mark_failed_if_not_cancelled(j_owned.job_id, "Err", "stale err", expected_worker_id="worker-A")
             is False
         )
-        assert (
-            await repo.mark_cancelled(
-                j_owned.job_id, "stale cancel", expected_worker_id="worker-A"
-            )
-            is False
-        )
+        assert await repo.mark_cancelled(j_owned.job_id, "stale cancel", expected_worker_id="worker-A") is False
         assert (
             await repo.update_progress(
                 j_owned.job_id, JobStatus.TRANSLATING, 40.0, "translate", expected_worker_id="worker-A"
@@ -401,7 +375,9 @@ async def test_terminal_state_guards_worker_fencing_and_segment_pruning(tmp_path
         await repo.save_segments(
             j_owned.job_id,
             [
-                AudioSegment(index=0, start_ms=0, end_ms=3000, duration_ms=3000, original_text="abc", translated_text="अ"),
+                AudioSegment(
+                    index=0, start_ms=0, end_ms=3000, duration_ms=3000, original_text="abc", translated_text="अ"
+                ),
             ],
             prune_stale=True,
         )

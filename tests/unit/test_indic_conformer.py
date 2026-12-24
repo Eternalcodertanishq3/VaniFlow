@@ -45,7 +45,9 @@ def _write_wav_from_array(path: Path, samples: np.ndarray, sr: int = 16000) -> P
     return path
 
 
-def _make_speech_like_wav(path: Path, duration_s: float = 2.0, trailing_silence_s: float = 0.0, sr: int = 16000) -> Path:
+def _make_speech_like_wav(
+    path: Path, duration_s: float = 2.0, trailing_silence_s: float = 0.0, sr: int = 16000
+) -> Path:
     t = np.linspace(0.0, duration_s, int(sr * duration_s), endpoint=False, dtype=np.float32)
     tone = 0.4 * np.sin(2.0 * math.pi * 320.0 * t).astype(np.float32)
     if trailing_silence_s > 0.0:
@@ -158,9 +160,7 @@ def test_indic_conformer_supported_languages_and_no_nemo_or_librosa():
     assert provider.supports_language("en") is False
     assert provider.supports_language("fr") is False
 
-    src = Path("vaaniflow/providers/transcription/indic_conformer_provider.py").read_text(
-        encoding="utf-8"
-    )
+    src = Path("vaaniflow/providers/transcription/indic_conformer_provider.py").read_text(encoding="utf-8")
     assert "import librosa" not in src
     assert "import nemo" not in src
     assert "run_in_executor" not in src

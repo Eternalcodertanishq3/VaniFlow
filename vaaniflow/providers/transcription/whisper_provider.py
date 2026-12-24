@@ -193,9 +193,7 @@ class WhisperProvider(BaseTranscriptionProvider):
             return self._model
 
     def supports_language(self, language_code: str) -> bool:
-        normalized = (
-            language_code.value if hasattr(language_code, "value") else str(language_code)
-        ).strip().lower()
+        normalized = (language_code.value if hasattr(language_code, "value") else str(language_code)).strip().lower()
         return normalized in WHISPER_SUPPORTED_LANGUAGES
 
     async def transcribe(self, audio_path: Path, source_language: str) -> TranscriptionResult:
@@ -204,13 +202,11 @@ class WhisperProvider(BaseTranscriptionProvider):
         Runs model loading and inference off the event loop via asyncio.to_thread().
         """
         source_code = (
-            source_language.value if hasattr(source_language, "value") else str(source_language)
-        ).strip().lower()
+            (source_language.value if hasattr(source_language, "value") else str(source_language)).strip().lower()
+        )
 
         if source_code == "or":
-            raise TranscriptionError(
-                "faster-whisper does not support Odia ('or'); route to IndicConformerProvider"
-            )
+            raise TranscriptionError("faster-whisper does not support Odia ('or'); route to IndicConformerProvider")
 
         if not audio_path.exists():
             raise TranscriptionError(f"Audio file not found: {audio_path}")

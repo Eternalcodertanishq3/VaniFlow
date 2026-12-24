@@ -97,10 +97,7 @@ class TestRedactSensitiveText:
             assert secret not in redacted
 
     def test_redacts_query_parameter_secrets(self):
-        raw = (
-            "GET https://translation.googleapis.com/language/translate/v2"
-            "?key=AIzaSyDummyGoogleKey1234567890&q=hello"
-        )
+        raw = "GET https://translation.googleapis.com/language/translate/v2?key=AIzaSyDummyGoogleKey1234567890&q=hello"
         redacted = redact_sensitive_text(raw)
         assert "AIzaSyDummyGoogleKey1234567890" not in redacted
         assert "?key=[REDACTED]&q=hello" in redacted
@@ -109,7 +106,10 @@ class TestRedactSensitiveText:
         redacted_multi = redact_sensitive_text(multi)
         for leaked in ("k123456", "tok999", "at888", "s777", "p666"):
             assert leaked not in redacted_multi
-        assert "?api_key=[REDACTED]&token=[REDACTED]&access_token=[REDACTED]&secret=[REDACTED]&password=[REDACTED]" in redacted_multi
+        assert (
+            "?api_key=[REDACTED]&token=[REDACTED]&access_token=[REDACTED]&secret=[REDACTED]&password=[REDACTED]"
+            in redacted_multi
+        )
 
     def test_redacts_bearer_header(self):
         raw = "Request failed with Authorization: Bearer eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.abc.def"
@@ -363,7 +363,7 @@ class TestSanitizeUserError:
         assert "[path]" in out
         assert "[REDACTED]" in out
 
-        only_tb = "Traceback (most recent call last):\n  File \"/app/a.py\", line 1"
+        only_tb = 'Traceback (most recent call last):\n  File "/app/a.py", line 1'
         assert sanitize_user_error(only_tb, stage="audio") == "Dubbing pipeline failed at stage 'audio'"
 
 
@@ -403,9 +403,7 @@ class TestModelsAndConfigContracts:
 
     def test_build_redis_kwargs(self, monkeypatch):
         monkeypatch.setattr(settings, "redis_ssl_ca_certs", "/etc/ssl/certs/ca.pem")
-        assert build_redis_kwargs("rediss://redis:6379") == {
-            "ssl_ca_certs": "/etc/ssl/certs/ca.pem"
-        }
+        assert build_redis_kwargs("rediss://redis:6379") == {"ssl_ca_certs": "/etc/ssl/certs/ca.pem"}
         assert build_redis_kwargs("redis://redis:6379") == {}
 
         monkeypatch.setattr(settings, "redis_ssl_ca_certs", "   ")

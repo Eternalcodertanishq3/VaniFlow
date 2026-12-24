@@ -100,11 +100,7 @@ class SmartSegmentBoundaryOptimizer:
     def _get_nlp(self) -> Any:
         """Lazy-load local spaCy model without network downloads, else regex/Indic danda fallback."""
         if self._nlp is None:
-            is_offline = (
-                bool(settings.offline_mode)
-                if self._offline_mode is None
-                else bool(self._offline_mode)
-            )
+            is_offline = bool(settings.offline_mode) if self._offline_mode is None else bool(self._offline_mode)
             if self.language != "en":
                 self._nlp = self._regex_splitter
                 return self._nlp
@@ -148,9 +144,7 @@ class SmartSegmentBoundaryOptimizer:
             nlp = self._regex_splitter
 
         try:
-            optimized_segments = await asyncio.to_thread(
-                self._optimize_sync, transcription.segments, nlp
-            )
+            optimized_segments = await asyncio.to_thread(self._optimize_sync, transcription.segments, nlp)
 
             log.info(
                 "segment_boundaries_optimized",
@@ -180,9 +174,7 @@ class SmartSegmentBoundaryOptimizer:
         doc = nlp(full_text)
         sentence_boundaries = {sent.end_char for sent in doc.sents}
         if "।" in full_text or "॥" in full_text:
-            sentence_boundaries |= {
-                sent.end_char for sent in self._regex_splitter(full_text).sents
-            }
+            sentence_boundaries |= {sent.end_char for sent in self._regex_splitter(full_text).sents}
 
         merged: list[AudioSegment] = []
         buffer_segments = [segments[0]]
@@ -193,9 +185,8 @@ class SmartSegmentBoundaryOptimizer:
             gap_ms = seg.start_ms - prev.end_ms
 
             at_sentence_end = char_pos in sentence_boundaries
-            speaker_changed = (
-                prev.speaker_id != seg.speaker_id
-                and (prev.speaker_id is not None or seg.speaker_id is not None)
+            speaker_changed = prev.speaker_id != seg.speaker_id and (
+                prev.speaker_id is not None or seg.speaker_id is not None
             )
             current_words = sum(len(s.original_text.split()) for s in buffer_segments)
             current_chars = sum(len(s.original_text.strip()) for s in buffer_segments) + max(

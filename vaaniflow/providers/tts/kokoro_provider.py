@@ -37,21 +37,120 @@ KOKORO_SUPPORTED_LANGUAGES: frozenset[str] = frozenset({"en", "hi"})
 
 # Verified Kokoro-82M IPA phoneme -> integer token ID table (Apache-2.0)
 KOKORO_DEFAULT_VOCAB: dict[str, int] = {
-    ";": 1, ":": 2, ",": 3, ".": 4, "!": 5, "?": 6, "—": 9, "…": 10,
-    '"': 11, "(": 12, ")": 13, "“": 14, "”": 15, " ": 16, "̃": 17,
-    "ʣ": 18, "ʥ": 19, "ʦ": 20, "ʨ": 21, "ᵝ": 22, "ꭧ": 23,
-    "A": 24, "I": 25, "O": 31, "Q": 33, "S": 35, "T": 36, "W": 39, "Y": 41, "ᵊ": 42,
-    "a": 43, "b": 44, "c": 45, "d": 46, "e": 47, "f": 48, "h": 50, "i": 51,
-    "j": 52, "k": 53, "l": 54, "m": 55, "n": 56, "o": 57, "p": 58, "q": 59,
-    "r": 60, "s": 61, "t": 62, "u": 63, "v": 64, "w": 65, "x": 66, "y": 67, "z": 68,
-    "ɑ": 69, "ɐ": 70, "ɒ": 71, "æ": 72, "β": 75, "ɔ": 76, "ɕ": 77, "ç": 78,
-    "ɖ": 80, "ð": 81, "ʤ": 82, "ə": 83, "ɚ": 85, "ɛ": 86, "ɜ": 87, "ɟ": 90,
-    "ɡ": 92, "ɥ": 99, "ɨ": 101, "ɪ": 102, "ʝ": 103, "ɯ": 110, "ɰ": 111,
-    "ŋ": 112, "ɳ": 113, "ɲ": 114, "ɴ": 115, "ø": 116, "ɸ": 118, "θ": 119,
-    "œ": 120, "ɹ": 123, "ɾ": 125, "ɻ": 126, "ʁ": 128, "ɽ": 129, "ʂ": 130,
-    "ʃ": 131, "ʈ": 132, "ʧ": 133, "ʊ": 135, "ʋ": 136, "ʌ": 138, "ɣ": 139,
-    "ɤ": 140, "χ": 142, "ʎ": 143, "ʒ": 147, "ʔ": 148, "ˈ": 156, "ˌ": 157,
-    "ː": 158, "ʰ": 162, "ʲ": 164, "↓": 169, "→": 171, "↗": 172, "↘": 173, "ᵻ": 177,
+    ";": 1,
+    ":": 2,
+    ",": 3,
+    ".": 4,
+    "!": 5,
+    "?": 6,
+    "—": 9,
+    "…": 10,
+    '"': 11,
+    "(": 12,
+    ")": 13,
+    "“": 14,
+    "”": 15,
+    " ": 16,
+    "̃": 17,
+    "ʣ": 18,
+    "ʥ": 19,
+    "ʦ": 20,
+    "ʨ": 21,
+    "ᵝ": 22,
+    "ꭧ": 23,
+    "A": 24,
+    "I": 25,
+    "O": 31,
+    "Q": 33,
+    "S": 35,
+    "T": 36,
+    "W": 39,
+    "Y": 41,
+    "ᵊ": 42,
+    "a": 43,
+    "b": 44,
+    "c": 45,
+    "d": 46,
+    "e": 47,
+    "f": 48,
+    "h": 50,
+    "i": 51,
+    "j": 52,
+    "k": 53,
+    "l": 54,
+    "m": 55,
+    "n": 56,
+    "o": 57,
+    "p": 58,
+    "q": 59,
+    "r": 60,
+    "s": 61,
+    "t": 62,
+    "u": 63,
+    "v": 64,
+    "w": 65,
+    "x": 66,
+    "y": 67,
+    "z": 68,
+    "ɑ": 69,
+    "ɐ": 70,
+    "ɒ": 71,
+    "æ": 72,
+    "β": 75,
+    "ɔ": 76,
+    "ɕ": 77,
+    "ç": 78,
+    "ɖ": 80,
+    "ð": 81,
+    "ʤ": 82,
+    "ə": 83,
+    "ɚ": 85,
+    "ɛ": 86,
+    "ɜ": 87,
+    "ɟ": 90,
+    "ɡ": 92,
+    "ɥ": 99,
+    "ɨ": 101,
+    "ɪ": 102,
+    "ʝ": 103,
+    "ɯ": 110,
+    "ɰ": 111,
+    "ŋ": 112,
+    "ɳ": 113,
+    "ɲ": 114,
+    "ɴ": 115,
+    "ø": 116,
+    "ɸ": 118,
+    "θ": 119,
+    "œ": 120,
+    "ɹ": 123,
+    "ɾ": 125,
+    "ɻ": 126,
+    "ʁ": 128,
+    "ɽ": 129,
+    "ʂ": 130,
+    "ʃ": 131,
+    "ʈ": 132,
+    "ʧ": 133,
+    "ʊ": 135,
+    "ʋ": 136,
+    "ʌ": 138,
+    "ɣ": 139,
+    "ɤ": 140,
+    "χ": 142,
+    "ʎ": 143,
+    "ʒ": 147,
+    "ʔ": 148,
+    "ˈ": 156,
+    "ˌ": 157,
+    "ː": 158,
+    "ʰ": 162,
+    "ʲ": 164,
+    "↓": 169,
+    "→": 171,
+    "↗": 172,
+    "↘": 173,
+    "ᵻ": 177,
 }
 
 KOKORO_DEFAULT_VOICES: dict[str, str] = {
@@ -74,24 +173,73 @@ KOKORO_APPROVED_VOICES: frozenset[str] = frozenset(
 )
 
 _DEVANAGARI_CONSONANTS: dict[str, str] = {
-    "क": "k", "ख": "kʰ", "ग": "ɡ", "घ": "ɡʰ", "ङ": "ŋ",
-    "च": "ʧ", "छ": "ʧʰ", "ज": "ʤ", "झ": "ʤʰ", "ञ": "ɲ",
-    "ट": "ʈ", "ठ": "ʈʰ", "ड": "ɖ", "ढ": "ɖʰ", "ण": "ɳ",
-    "त": "t", "थ": "tʰ", "द": "d", "ध": "dʰ", "न": "n",
-    "प": "p", "फ": "pʰ", "ब": "b", "भ": "bʰ", "म": "m",
-    "य": "j", "र": "ɾ", "ल": "l", "व": "ʋ",
-    "श": "ʃ", "ष": "ʂ", "स": "s", "ह": "h",
-    "ड़": "ɽ", "ढ़": "ɽʰ", "क़": "q", "ख़": "χ", "ग़": "ɣ", "ज़": "z", "फ़": "f",
+    "क": "k",
+    "ख": "kʰ",
+    "ग": "ɡ",
+    "घ": "ɡʰ",
+    "ङ": "ŋ",
+    "च": "ʧ",
+    "छ": "ʧʰ",
+    "ज": "ʤ",
+    "झ": "ʤʰ",
+    "ञ": "ɲ",
+    "ट": "ʈ",
+    "ठ": "ʈʰ",
+    "ड": "ɖ",
+    "ढ": "ɖʰ",
+    "ण": "ɳ",
+    "त": "t",
+    "थ": "tʰ",
+    "द": "d",
+    "ध": "dʰ",
+    "न": "n",
+    "प": "p",
+    "फ": "pʰ",
+    "ब": "b",
+    "भ": "bʰ",
+    "म": "m",
+    "य": "j",
+    "र": "ɾ",
+    "ल": "l",
+    "व": "ʋ",
+    "श": "ʃ",
+    "ष": "ʂ",
+    "स": "s",
+    "ह": "h",
+    "ड़": "ɽ",
+    "ढ़": "ɽʰ",
+    "क़": "q",
+    "ख़": "χ",
+    "ग़": "ɣ",
+    "ज़": "z",
+    "फ़": "f",
 }
 
 _DEVANAGARI_INDEPENDENT_VOWELS: dict[str, str] = {
-    "अ": "ə", "आ": "ɑː", "इ": "ɪ", "ई": "iː", "उ": "ʊ", "ऊ": "uː",
-    "ऋ": "ɾɪ", "ए": "eː", "ऐ": "ɛː", "ओ": "oː", "औ": "ɔː",
+    "अ": "ə",
+    "आ": "ɑː",
+    "इ": "ɪ",
+    "ई": "iː",
+    "उ": "ʊ",
+    "ऊ": "uː",
+    "ऋ": "ɾɪ",
+    "ए": "eː",
+    "ऐ": "ɛː",
+    "ओ": "oː",
+    "औ": "ɔː",
 }
 
 _DEVANAGARI_MATRAS: dict[str, str] = {
-    "ा": "ɑː", "ि": "ɪ", "ी": "iː", "ु": "ʊ", "ू": "uː",
-    "ृ": "ɾɪ", "े": "eː", "ै": "ɛː", "ो": "oː", "ौ": "ɔː",
+    "ा": "ɑː",
+    "ि": "ɪ",
+    "ी": "iː",
+    "ु": "ʊ",
+    "ू": "uː",
+    "ृ": "ɾɪ",
+    "े": "eː",
+    "ै": "ɛː",
+    "ो": "oː",
+    "ौ": "ɔː",
 }
 
 _DEVANAGARI_NUKTA_COMPOSITES: dict[tuple[str, str], str] = {
@@ -232,9 +380,7 @@ class KokoroTTSProvider(BaseTTSProvider):
         if offline:
             apply_offline_env_guards(self._active_settings())
         try:
-            return self._model_manager.resolve_verified_path(
-                KOKORO_MODEL_ID, offline_mode=offline
-            )
+            return self._model_manager.resolve_verified_path(KOKORO_MODEL_ID, offline_mode=offline)
         except ConfigurationError as exc:
             if offline or self._session_factory is None:
                 raise TTSError(f"Kokoro ONNX model unavailable: {exc}") from exc
@@ -295,9 +441,7 @@ class KokoroTTSProvider(BaseTTSProvider):
             return self._session, self._model_dir, self._vocab
         async with self._load_lock:
             if self._session is None:
-                self._session, self._model_dir, self._vocab = await asyncio.to_thread(
-                    self._load_session_sync
-                )
+                self._session, self._model_dir, self._vocab = await asyncio.to_thread(self._load_session_sync)
                 log.info("kokoro_onnx_session_loaded", model_dir=str(self._model_dir))
         assert self._model_dir is not None
         return self._session, self._model_dir, self._vocab
@@ -320,9 +464,7 @@ class KokoroTTSProvider(BaseTTSProvider):
         raw_bytes = voice_path.read_bytes()
         arr = np.frombuffer(raw_bytes, dtype=np.float32)
         if arr.size < 256 or arr.size % 256 != 0:
-            raise TTSError(
-                f"Invalid Kokoro float32 voice buffer size ({arr.size} floats) in {voice_path.name}"
-            )
+            raise TTSError(f"Invalid Kokoro float32 voice buffer size ({arr.size} floats) in {voice_path.name}")
         reshaped = arr.reshape(-1, 256)
         self._voices_cache[voice_name] = reshaped
         return reshaped
@@ -394,12 +536,10 @@ class KokoroTTSProvider(BaseTTSProvider):
         speed: float,
     ) -> np.ndarray:
         input_names = [inp.name for inp in session.get_inputs()]
-        token_key = "input_ids" if "input_ids" in input_names else (
-            "tokens" if "tokens" in input_names else input_names[0]
+        token_key = (
+            "input_ids" if "input_ids" in input_names else ("tokens" if "tokens" in input_names else input_names[0])
         )
-        style_key = "style" if "style" in input_names else (
-            "ref_s" if "ref_s" in input_names else input_names[1]
-        )
+        style_key = "style" if "style" in input_names else ("ref_s" if "ref_s" in input_names else input_names[1])
         speed_key = "speed" if "speed" in input_names else None
 
         speed_val = float(np.clip(speed, 0.5, 2.0))
@@ -437,9 +577,7 @@ class KokoroTTSProvider(BaseTTSProvider):
         try:
             session, model_dir, vocab = await self._ensure_loaded()
             voice_name = self._resolve_voice_name(request)
-            voice_table = await asyncio.to_thread(
-                self._load_voice_embedding_sync, model_dir, voice_name
-            )
+            voice_table = await asyncio.to_thread(self._load_voice_embedding_sync, model_dir, voice_name)
             phonemes = await self._text_to_phonemes(request.text, request.language, voice_name)
             token_chunks = self._phonemes_to_token_chunks(phonemes, vocab)
 
@@ -450,9 +588,7 @@ class KokoroTTSProvider(BaseTTSProvider):
                 token_chunks,
                 request.speaking_rate,
             )
-            wav_bytes, duration_ms = await asyncio.to_thread(
-                encode_pcm16_wav, waveform, KOKORO_SAMPLE_RATE
-            )
+            wav_bytes, duration_ms = await asyncio.to_thread(encode_pcm16_wav, waveform, KOKORO_SAMPLE_RATE)
             return TTSSynthesisResponse(
                 audio_bytes=wav_bytes,
                 duration_ms=duration_ms,

@@ -54,9 +54,7 @@ class TranslationCache:
         if settings.cache_key_pepper.strip():
             return settings.cache_key_pepper.strip().encode("utf-8")
         if settings.api_key.strip():
-            return hashlib.sha256(
-                f"vaaniflow-cache-pepper:{settings.api_key.strip()}".encode("utf-8")
-            ).digest()
+            return hashlib.sha256(f"vaaniflow-cache-pepper:{settings.api_key.strip()}".encode("utf-8")).digest()
         return b"vaaniflow-local-cache"
 
     def build_key(

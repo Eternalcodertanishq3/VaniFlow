@@ -95,9 +95,7 @@ PIPER_BANNED_VOICES: frozenset[str] = frozenset(
     }
 )
 
-PIPER_SUPPORTED_LANGUAGES: frozenset[str] = frozenset(
-    info["language"] for info in PIPER_APPROVED_VOICES.values()
-)
+PIPER_SUPPORTED_LANGUAGES: frozenset[str] = frozenset(info["language"] for info in PIPER_APPROVED_VOICES.values())
 
 DEFAULT_PIPER_PHONEME_ID_MAP: dict[str, list[int]] = {
     "_": [0],
@@ -153,9 +151,7 @@ def validate_piper_voice(voice_id: str, metadata: dict[str, Any] | None = None) 
         for key in ("license", "license_spdx", "dataset_license", "rights"):
             val = metadata.get(key)
             if isinstance(val, str) and BANNED_LICENSE_RE.search(val):
-                raise TTSError(
-                    f"Voice rejected: non-commercial or unverified license ({cleaned!r}: {val!r})"
-                )
+                raise TTSError(f"Voice rejected: non-commercial or unverified license ({cleaned!r}: {val!r})")
 
     info = PIPER_APPROVED_VOICES.get(cleaned)
     if info is None:
@@ -274,9 +270,7 @@ class PiperTTSProvider(BaseTTSProvider):
         session = ort.InferenceSession(str(onnx_path), providers=["CPUExecutionProvider"])
         return session, voice_cfg
 
-    async def _ensure_voice_loaded(
-        self, voice_id: str, voice_info: dict[str, str]
-    ) -> tuple[Any, dict[str, Any]]:
+    async def _ensure_voice_loaded(self, voice_id: str, voice_info: dict[str, str]) -> tuple[Any, dict[str, Any]]:
         cached = self._sessions.get(voice_id)
         if cached is not None:
             return cached
@@ -315,9 +309,7 @@ class PiperTTSProvider(BaseTTSProvider):
 
     @staticmethod
     def _phonemes_to_ids(phonemes: str, voice_cfg: dict[str, Any]) -> list[int]:
-        phoneme_id_map: dict[str, list[int]] = voice_cfg.get(
-            "phoneme_id_map", DEFAULT_PIPER_PHONEME_ID_MAP
-        )
+        phoneme_id_map: dict[str, list[int]] = voice_cfg.get("phoneme_id_map", DEFAULT_PIPER_PHONEME_ID_MAP)
         bos = list(phoneme_id_map.get("^", [1]))
         eos = list(phoneme_id_map.get("$", [2]))
         pad = list(phoneme_id_map.get("_", [0]))
@@ -394,9 +386,7 @@ class PiperTTSProvider(BaseTTSProvider):
             waveform, sample_rate = await asyncio.to_thread(
                 self._run_onnx_sync, session, phoneme_ids, voice_cfg, request.speaking_rate
             )
-            wav_bytes, duration_ms = await asyncio.to_thread(
-                encode_pcm16_wav, waveform, sample_rate
-            )
+            wav_bytes, duration_ms = await asyncio.to_thread(encode_pcm16_wav, waveform, sample_rate)
             return TTSSynthesisResponse(
                 audio_bytes=wav_bytes,
                 duration_ms=duration_ms,

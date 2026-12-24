@@ -63,7 +63,7 @@ def _align_energy_proportional(
 
     cursor = span_start
     word_ts: list[WordTimestamp] = []
-    for idx, (word, w_len) in enumerate(zip(words, weights)):
+    for idx, (word, w_len) in enumerate(zip(words, weights, strict=True)):
         dur = total_ms * (float(w_len) / total_weight)
         w_end = span_end if idx == len(words) - 1 else cursor + dur
         word_ts.append(
@@ -111,30 +111,20 @@ class ForcedAligner:
         if self._model is not None or self._load_attempted:
             return self._model, self._processor
         self._load_attempted = True
-        is_offline = (
-            bool(settings.offline_mode)
-            if self._offline_mode is None
-            else bool(self._offline_mode)
-        )
+        is_offline = bool(settings.offline_mode) if self._offline_mode is None else bool(self._offline_mode)
         try:
             manager = self._model_manager or ModelManager(
                 manifest_path=settings.model_manifest_path,
                 models_dir=settings.models_dir,
                 offline_mode=is_offline,
             )
-            model_dir = manager.resolve_verified_path(
-                self.MANIFEST_MODEL_ID, offline_mode=is_offline
-            )
+            model_dir = manager.resolve_verified_path(self.MANIFEST_MODEL_ID, offline_mode=is_offline)
             if not model_dir.exists():
                 return None, None
             from transformers import AutoModelForCTC, AutoProcessor
 
-            self._processor = AutoProcessor.from_pretrained(
-                str(model_dir), local_files_only=True
-            )
-            self._model = AutoModelForCTC.from_pretrained(
-                str(model_dir), local_files_only=True
-            )
+            self._processor = AutoProcessor.from_pretrained(str(model_dir), local_files_only=True)
+            self._model = AutoModelForCTC.from_pretrained(str(model_dir), local_files_only=True)
             self._model.eval()
             log.info("forced_aligner_wav2vec2_loaded", path=str(model_dir))
         except Exception as err:
@@ -194,9 +184,7 @@ class ForcedAligner:
             start_ms, end_ms = seg.start_ms, seg.end_ms
             if model is not None and processor is not None:
                 try:
-                    start_ms, end_ms, word_ts = self._align_ctc(
-                        samples, sr, seg, model, processor
-                    )
+                    start_ms, end_ms, word_ts = self._align_ctc(samples, sr, seg, model, processor)
                 except Exception as err:
                     log.debug("forced_aligner_ctc_fallback", segment=seg.index, reason=str(err))
                     word_ts = []
@@ -262,7 +250,7 @@ class ForcedAligner:
         cursor = a_start
         word_ts: list[WordTimestamp] = []
         mean_conf = float(np.mean(non_blank[active])) if active.size > 0 else 0.5
-        for idx, (word, w_len) in enumerate(zip(words, weights)):
+        for idx, (word, w_len) in enumerate(zip(words, weights, strict=True)):
             w_dur = span * (float(w_len) / total_w)
             w_end = a_end if idx == len(words) - 1 else cursor + w_dur
             word_ts.append(

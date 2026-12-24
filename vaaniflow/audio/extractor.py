@@ -142,8 +142,7 @@ class AudioExtractor:
             )
 
         raise AudioProcessingError(
-            f"Unsupported format '{suffix}' and ffmpeg is not installed. "
-            f"Install ffmpeg for full format support."
+            f"Unsupported format '{suffix}' and ffmpeg is not installed. Install ffmpeg for full format support."
         )
 
     async def _extract_with_ffmpeg(
@@ -182,14 +181,8 @@ class AudioExtractor:
                     cancellation_token=cancellation_token,
                 )
                 if probe_rc != 0:
-                    probe_err = (
-                        probe_stderr.decode(errors="replace")
-                        if probe_stderr
-                        else "ffprobe preflight failed"
-                    )
-                    raise AudioProcessingError(
-                        f"ffprobe preflight rejected input (code {probe_rc}): {probe_err[:500]}"
-                    )
+                    probe_err = probe_stderr.decode(errors="replace") if probe_stderr else "ffprobe preflight failed"
+                    raise AudioProcessingError(f"ffprobe preflight rejected input (code {probe_rc}): {probe_err[:500]}")
                 raw_probe = probe_stdout.decode(errors="replace").strip()
                 format_name = ""
                 for line in raw_probe.splitlines():
@@ -212,9 +205,7 @@ class AudioExtractor:
                         format_name = stripped.lower()
                 demuxers = {tok.strip() for tok in format_name.split(",") if tok.strip()}
                 if not demuxers or (demuxers & BLOCKED_DEMUXERS):
-                    raise AudioProcessingError(
-                        f"Blocked or unsupported media demuxer: '{format_name}'"
-                    )
+                    raise AudioProcessingError(f"Blocked or unsupported media demuxer: '{format_name}'")
 
             cmd = [
                 ffmpeg_path,  # use full resolved path (Windows compat)
@@ -242,9 +233,7 @@ class AudioExtractor:
 
             if rc != 0:
                 error_msg = stderr.decode(errors="replace") if stderr else "Unknown ffmpeg error"
-                raise AudioProcessingError(
-                    f"ffmpeg extraction failed (code {rc}): {error_msg[:500]}"
-                )
+                raise AudioProcessingError(f"ffmpeg extraction failed (code {rc}): {error_msg[:500]}")
 
             if not output_path.exists() or output_path.stat().st_size == 0:
                 raise AudioProcessingError("ffmpeg produced empty output file")
@@ -267,9 +256,7 @@ class AudioExtractor:
             output_path.unlink(missing_ok=True)
             raise AudioProcessingError(f"Audio extraction failed ({type(e).__name__}): {e}") from e
 
-    async def _extract_with_pydub(
-        self, input_path: Path, output_dir: Path | None = None
-    ) -> Path:
+    async def _extract_with_pydub(self, input_path: Path, output_dir: Path | None = None) -> Path:
         """
         Extract audio using pydub (requires ffmpeg for MP3/OGG decoding).
         This provides better error messages than raw subprocess.
@@ -324,9 +311,7 @@ class AudioExtractor:
         )
         return output_path
 
-    async def _passthrough_wav(
-        self, input_path: Path, output_dir: Path | None = None
-    ) -> Path:
+    async def _passthrough_wav(self, input_path: Path, output_dir: Path | None = None) -> Path:
         """
         Handle WAV files without ffmpeg.
         Checks if already 16kHz mono — if so, just copies.
@@ -357,9 +342,7 @@ class AudioExtractor:
                 # Convert to mono if stereo
                 if channels == 2 and sampwidth == 2:
                     samples = struct.unpack(f"<{len(frames) // 2}h", frames)
-                    mono_samples = [
-                        (samples[i] + samples[i + 1]) // 2 for i in range(0, len(samples), 2)
-                    ]
+                    mono_samples = [(samples[i] + samples[i + 1]) // 2 for i in range(0, len(samples), 2)]
                     frames = struct.pack(f"<{len(mono_samples)}h", *mono_samples)
                     channels = 1
 
@@ -368,9 +351,7 @@ class AudioExtractor:
                     samples = struct.unpack(f"<{len(frames) // 2}h", frames)
                     ratio = TARGET_SAMPLE_RATE / framerate
                     new_length = int(len(samples) * ratio)
-                    resampled = [
-                        samples[min(int(i / ratio), len(samples) - 1)] for i in range(new_length)
-                    ]
+                    resampled = [samples[min(int(i / ratio), len(samples) - 1)] for i in range(new_length)]
                     frames = struct.pack(f"<{len(resampled)}h", *resampled)
                     framerate = TARGET_SAMPLE_RATE
 
@@ -426,7 +407,7 @@ class AudioExtractor:
                     rate = wav.getframerate()
                     return (frames / rate) * 1000
             except Exception as e:
-                raise AudioProcessingError(f"Failed to get WAV duration: {e}")
+                raise AudioProcessingError(f"Failed to get WAV duration: {e}") from e
 
         return await asyncio.to_thread(_read_duration)
 
@@ -466,7 +447,7 @@ class AudioExtractor:
         except JobCancelledError:
             raise
         except (ValueError, AudioProcessingError) as e:
-            raise AudioProcessingError(f"Failed to get audio duration: {e}")
+            raise AudioProcessingError(f"Failed to get audio duration: {e}") from e
 
     async def _get_duration_pydub(self, audio_path: Path) -> float:
         """Get duration using pydub as fallback."""
@@ -478,6 +459,6 @@ class AudioExtractor:
                 audio = PydubSegment.from_file(str(audio_path))
                 return len(audio)  # pydub returns duration in ms
             except Exception as e:
-                raise AudioProcessingError(f"Failed to get duration: {e}")
+                raise AudioProcessingError(f"Failed to get duration: {e}") from e
 
         return await asyncio.to_thread(_read)

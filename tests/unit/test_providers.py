@@ -2,6 +2,7 @@
 Unit tests for providers.
 Tests language support, response parsing, and error mapping.
 """
+
 from unittest.mock import AsyncMock, MagicMock, create_autospec, patch
 
 import pytest
@@ -210,9 +211,7 @@ class TestGoogleTranslationProvider:
 
         mock_resp = MagicMock()
         mock_resp.status = 200
-        mock_resp.json = AsyncMock(
-            return_value={"data": {"translations": [{"translatedText": "नमस्ते"}]}}
-        )
+        mock_resp.json = AsyncMock(return_value={"data": {"translations": [{"translatedText": "नमस्ते"}]}})
         mock_resp.raise_for_status = MagicMock()
 
         mock_cm = MagicMock()
@@ -310,9 +309,7 @@ class TestSarvamTranslationProvider:
         mock_session.post.return_value = mock_cm
         provider._get_session = AsyncMock(return_value=mock_session)
 
-        result = await provider.translate(
-            "Hello", "en", "hi", speaker_gender="Female", translation_mode="informal"
-        )
+        result = await provider.translate("Hello", "en", "hi", speaker_gender="Female", translation_mode="informal")
         assert result == "नमस्ते"
 
         args, kwargs = mock_session.post.call_args

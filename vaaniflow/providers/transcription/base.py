@@ -47,9 +47,7 @@ class BaseTranscriptionProvider(ABC):
         """Return True if this provider supports the given language."""
         ...
 
-    async def transcribe_with_logging(
-        self, audio_path: Path, source_language: str
-    ) -> TranscriptionResult:
+    async def transcribe_with_logging(self, audio_path: Path, source_language: str) -> TranscriptionResult:
         """Wrapper that adds structured logging to every transcription call."""
         log.info(
             "transcription_started",

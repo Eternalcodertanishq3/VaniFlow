@@ -74,9 +74,7 @@ class ReferenceClipExtractor:
         speakers: list[SpeakerProfile],
         output_dir: Path,
     ) -> dict[str, ReferenceClip]:
-        return await asyncio.to_thread(
-            self._extract_all_sync, vocal_audio_path, segments, speakers, output_dir
-        )
+        return await asyncio.to_thread(self._extract_all_sync, vocal_audio_path, segments, speakers, output_dir)
 
     def _extract_all_sync(
         self,

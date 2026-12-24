@@ -153,17 +153,11 @@ class ElevenLabsProvider(BaseTTSProvider):
                 # Distinguish error types — this is exactly what Sarvam wants
                 if resp.status == 429:
                     retry_after = resp.headers.get("Retry-After", "unknown")
-                    raise RateLimitError(
-                        self.provider_name, f"Rate limited. Retry-After: {retry_after}"
-                    )
+                    raise RateLimitError(self.provider_name, f"Rate limited. Retry-After: {retry_after}")
                 if resp.status in (401, 403):
-                    raise AuthenticationError(
-                        self.provider_name, f"Invalid API key. Status: {resp.status}"
-                    )
+                    raise AuthenticationError(self.provider_name, f"Invalid API key. Status: {resp.status}")
                 if resp.status >= 500:
-                    raise ProviderServerError(
-                        self.provider_name, f"Server error. Status: {resp.status}"
-                    )
+                    raise ProviderServerError(self.provider_name, f"Server error. Status: {resp.status}")
 
                 resp.raise_for_status()
                 audio_bytes = await resp.read()
@@ -174,10 +168,10 @@ class ElevenLabsProvider(BaseTTSProvider):
                     provider=self.provider_name,
                 )
 
-        except asyncio.TimeoutError:
+        except asyncio.TimeoutError as e:
             raise ProviderTimeoutError(
                 self.provider_name, f"Request timed out after {settings.provider_timeout_seconds}s"
-            )
+            ) from e
 
     async def health_check(self) -> bool:
         try:

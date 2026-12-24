@@ -27,7 +27,7 @@ async def run_subprocess_cancellable(
     cmd: list[str],
     *,
     cwd: Path | str | None = None,
-    timeout: float = 120.0,
+    timeout: float = 120.0,  # noqa: ASYNC109
     cancellation_token: CancellationToken | None = None,
     input_bytes: bytes | None = None,
 ) -> tuple[int, bytes, bytes]:
@@ -58,9 +58,7 @@ async def run_subprocess_cancellable(
 
     comm_task = asyncio.create_task(proc.communicate(input=input_bytes))
     cancel_task: asyncio.Task[None] | None = (
-        asyncio.create_task(cancellation_token.wait_cancelled())
-        if cancellation_token is not None
-        else None
+        asyncio.create_task(cancellation_token.wait_cancelled()) if cancellation_token is not None else None
     )
 
     try:

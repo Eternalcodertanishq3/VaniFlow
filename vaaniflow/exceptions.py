@@ -16,9 +16,7 @@ _TRACEBACK_BLOCK_RE = re.compile(
 _TRACEBACK_WORD_RE = re.compile(r"Traceback", re.IGNORECASE)
 _FILE_URI_RE = re.compile(r"file://[^\s'\"<>|]+", re.IGNORECASE)
 _WIN_PATH_RE = re.compile(r"(?<![A-Za-z0-9_])[A-Za-z]:(?:\\|/(?!/))[^\s'\"<>|]*")
-_UNIX_PATH_RE = re.compile(
-    r"(?<![:/A-Za-z0-9_])/(?:tmp|var|app|home|Users|etc|opt|usr|mnt|root)(?:/[^\s'\"<>|]*)?"
-)
+_UNIX_PATH_RE = re.compile(r"(?<![:/A-Za-z0-9_])/(?:tmp|var|app|home|Users|etc|opt|usr|mnt|root)(?:/[^\s'\"<>|]*)?")
 
 
 def _scrub_error_text(text: str) -> str:

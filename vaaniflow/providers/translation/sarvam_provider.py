@@ -103,16 +103,8 @@ class SarvamTranslationProvider(BaseTranslationProvider):
         **kwargs: Any,
     ) -> str:
         """Translate text using Sarvam AI API (chunking <= 900 chars + glossary preservation)."""
-        source = (
-            source_language.value
-            if isinstance(source_language, Enum)
-            else str(source_language)
-        )
-        target = (
-            target_language.value
-            if isinstance(target_language, Enum)
-            else str(target_language)
-        )
+        source = source_language.value if isinstance(source_language, Enum) else str(source_language)
+        target = target_language.value if isinstance(target_language, Enum) else str(target_language)
 
         if not text or not text.strip():
             return text
@@ -203,11 +195,11 @@ class SarvamTranslationProvider(BaseTranslationProvider):
                     async with session.post(SARVAM_TRANSLATE_URL, json=fb_payload) as fb_resp:
                         return await self._parse_translate_response(fb_resp, source, target, len(text))
                 return await self._parse_translate_response(resp, source, target, len(text))
-        except asyncio.TimeoutError:
+        except asyncio.TimeoutError as e:
             raise ProviderTimeoutError(
                 self.provider_name,
                 f"Sarvam request timed out after {settings.provider_timeout_seconds}s",
-            )
+            ) from e
 
     async def _parse_translate_response(
         self,
@@ -219,13 +211,9 @@ class SarvamTranslationProvider(BaseTranslationProvider):
         if resp.status == 429:
             raise RateLimitError(self.provider_name, "Rate limited by Sarvam API")
         if resp.status in (401, 403):
-            raise AuthenticationError(
-                self.provider_name, f"Invalid Sarvam API key. Status: {resp.status}"
-            )
+            raise AuthenticationError(self.provider_name, f"Invalid Sarvam API key. Status: {resp.status}")
         if resp.status >= 500:
-            raise ProviderServerError(
-                self.provider_name, f"Sarvam server error: {resp.status}"
-            )
+            raise ProviderServerError(self.provider_name, f"Sarvam server error: {resp.status}")
         if resp.status == 400:
             err_msg = redact_sensitive_text(await resp.text())
             log.warning("sarvam_translate_bad_request", error=err_msg, source=source, target=target)
@@ -261,23 +249,13 @@ class SarvamTranslationProvider(BaseTranslationProvider):
         Sarvam API is single-text only.
         Translate texts with bounded concurrency Semaphore to avoid HTTP 429 storms.
         """
-        source = (
-            source_language.value
-            if isinstance(source_language, Enum)
-            else str(source_language)
-        )
-        target = (
-            target_language.value
-            if isinstance(target_language, Enum)
-            else str(target_language)
-        )
+        source = source_language.value if isinstance(source_language, Enum) else str(source_language)
+        target = target_language.value if isinstance(target_language, Enum) else str(target_language)
         if source == target:
             return texts
         max_conc = max(1, int(settings.sarvam_max_translation_concurrency))
         sem = asyncio.Semaphore(max_conc)
-        forwarded_kwargs = {
-            k: v for k, v in kwargs.items() if k not in ("context_prev", "context_next")
-        }
+        forwarded_kwargs = {k: v for k, v in kwargs.items() if k not in ("context_prev", "context_next")}
 
         async def _bounded_one(idx: int, txt: str) -> str:
             prev_txt = texts[idx - 1] if idx > 0 else None

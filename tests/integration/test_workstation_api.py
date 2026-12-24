@@ -72,9 +72,7 @@ def test_config_endpoint_returns_truthful_limits_and_languages(tmp_path: Path):
         assert body["strict_privacy_mode"] is True
         assert body["indic_language_count"] == 10
         codes = {lang["code"] for lang in body["supported_languages"]}
-        assert {"auto", "en", "hi", "bn", "te", "mr", "ta", "gu", "kn", "ml", "pa", "or"}.issubset(
-            codes
-        )
+        assert {"auto", "en", "hi", "bn", "te", "mr", "ta", "gu", "kn", "ml", "pa", "or"}.issubset(codes)
         assert body["is_admin"] is True
 
 
@@ -216,10 +214,7 @@ async def test_segments_edit_resynth_subtitles_artifacts_and_bola(tmp_path: Path
         # Artifact list & BOLA-protected download
         arts = client.get(f"/jobs/{job.job_id}/artifacts", headers=admin_h).json()
         assert any(a["artifact_id"] == artifact_id for a in arts)
-        assert (
-            client.get(f"/jobs/{job.job_id}/artifacts/{artifact_id}/download", headers=other_h).status_code
-            == 403
-        )
+        assert client.get(f"/jobs/{job.job_id}/artifacts/{artifact_id}/download", headers=other_h).status_code == 403
         dl = client.get(f"/jobs/{job.job_id}/artifacts/{artifact_id}/download", headers=admin_h)
         assert dl.status_code == 200
         assert dl.content[:4] == b"RIFF"
@@ -324,9 +319,7 @@ async def test_segments_edit_resynth_subtitles_artifacts_and_bola(tmp_path: Path
             storage_path=str(evil_path),
             size_bytes=11,
         )
-        blocked = client.get(
-            f"/jobs/{job.job_id}/artifacts/{evil_art_id}/download", headers=admin_h
-        )
+        blocked = client.get(f"/jobs/{job.job_id}/artifacts/{evil_art_id}/download", headers=admin_h)
         assert blocked.status_code == 403
         assert store.is_contained_path(evil_path) is False
 

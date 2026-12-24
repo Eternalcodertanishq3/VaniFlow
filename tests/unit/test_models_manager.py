@@ -509,15 +509,11 @@ def test_pull_blocked_offline_and_converts_htdemucs_safetensors(tmp_path):
         encoding="utf-8",
     )
 
-    offline_mgr = ModelManager(
-        manifest_path=manifest_path, models_dir=tmp_path / "models", offline_mode=True
-    )
+    offline_mgr = ModelManager(manifest_path=manifest_path, models_dir=tmp_path / "models", offline_mode=True)
     with pytest.raises(ConfigurationError, match="OFFLINE_MODE=true"):
         offline_mgr.pull(tier="tier1")
 
-    online_mgr = ModelManager(
-        manifest_path=manifest_path, models_dir=tmp_path / "models", offline_mode=False
-    )
+    online_mgr = ModelManager(manifest_path=manifest_path, models_dir=tmp_path / "models", offline_mode=False)
 
     class _FakeStreamResp:
         def __enter__(self):

@@ -97,9 +97,7 @@ def _build_models_status(
         }
 
     lock_data = model_manager._read_lock()
-    lock_models = (
-        lock_data.get("models", {}) if isinstance(lock_data.get("models"), dict) else {}
-    )
+    lock_models = lock_data.get("models", {}) if isinstance(lock_data.get("models"), dict) else {}
     current_tier = str(hardware_profile.tier.value)
 
     models_out: list[dict[str, Any]] = []
@@ -112,9 +110,7 @@ def _build_models_status(
         if installed:
             installed_count += 1
         lock_entry = lock_models.get(entry.id)
-        verified_in_lock = isinstance(lock_entry, dict) and (
-            lock_entry.get("revision") == entry.revision
-        )
+        verified_in_lock = isinstance(lock_entry, dict) and (lock_entry.get("revision") == entry.revision)
         total_bytes = sum(int(mf.bytes) for mf in entry.files)
         models_out.append(
             {
@@ -169,18 +165,12 @@ async def get_runtime_config(
     hardware_profile: HardwareProfile = Depends(get_hardware_profile),
 ):
     """Return truthful UI configuration synced with backend settings and supported languages."""
-    allowed_formats = [
-        ext.strip().lower()
-        for ext in app_settings.allowed_upload_formats.split(",")
-        if ext.strip()
-    ]
+    allowed_formats = [ext.strip().lower() for ext in app_settings.allowed_upload_formats.split(",") if ext.strip()]
     return {
         "version": "2.0.0",
         "offline_mode": bool(app_settings.offline_mode),
         "strict_privacy_mode": bool(app_settings.strict_privacy_mode),
-        "allow_unauthenticated_consumer_fallback": bool(
-            app_settings.allow_unauthenticated_consumer_fallback
-        ),
+        "allow_unauthenticated_consumer_fallback": bool(app_settings.allow_unauthenticated_consumer_fallback),
         "max_upload_size_mb": int(app_settings.max_upload_size_mb),
         "allowed_upload_formats": allowed_formats,
         "hardware_tier": str(hardware_profile.tier.value),
@@ -210,9 +200,7 @@ async def get_models_status(
     app_settings: Settings = Depends(get_settings),
 ):
     """Return hardware tier detection and offline manifest installation/verification status."""
-    status = await asyncio.to_thread(
-        _build_models_status, model_manager, hardware_profile, app_settings
-    )
+    status = await asyncio.to_thread(_build_models_status, model_manager, hardware_profile, app_settings)
     registry = _get_pull_registry(request)
     with _pull_lock:
         recent_pulls = list(registry.values())[-10:]
@@ -305,9 +293,7 @@ async def pull_models(
                 task_record["completed_at"] = datetime.now(timezone.utc).isoformat()
 
     task = asyncio.create_task(_run_pull())
-    active_tasks: set[asyncio.Task[None]] | None = getattr(
-        request.app.state, "model_pull_tasks", None
-    )
+    active_tasks: set[asyncio.Task[None]] | None = getattr(request.app.state, "model_pull_tasks", None)
     if not isinstance(active_tasks, set):
         active_tasks = set()
         request.app.state.model_pull_tasks = active_tasks

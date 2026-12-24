@@ -104,20 +104,14 @@ class SileroVAD:
         if self._session is not None or self._load_attempted:
             return self._session
         self._load_attempted = True
-        is_offline = (
-            bool(settings.offline_mode)
-            if self._offline_mode is None
-            else bool(self._offline_mode)
-        )
+        is_offline = bool(settings.offline_mode) if self._offline_mode is None else bool(self._offline_mode)
         try:
             manager = self._model_manager or ModelManager(
                 manifest_path=settings.model_manifest_path,
                 models_dir=settings.models_dir,
                 offline_mode=is_offline,
             )
-            model_dir = manager.resolve_verified_path(
-                self.MANIFEST_MODEL_ID, offline_mode=is_offline
-            )
+            model_dir = manager.resolve_verified_path(self.MANIFEST_MODEL_ID, offline_mode=is_offline)
             onnx_path = model_dir / "onnx" / "model.onnx"
             if not onnx_path.exists():
                 onnx_path = model_dir / "model.onnx"
@@ -126,9 +120,7 @@ class SileroVAD:
 
             import onnxruntime as ort
 
-            self._session = ort.InferenceSession(
-                str(onnx_path), providers=["CPUExecutionProvider"]
-            )
+            self._session = ort.InferenceSession(str(onnx_path), providers=["CPUExecutionProvider"])
             log.info("silero_vad_onnx_loaded", path=str(onnx_path))
         except Exception as err:
             log.debug("silero_vad_onnx_unavailable_using_energy_fallback", reason=str(err))
@@ -211,9 +203,7 @@ class SileroVAD:
         total_ms = (samples.size / float(sample_rate)) * 1000.0
         return self._probs_to_regions(probs, frame_ms, total_ms)
 
-    def _probs_to_regions(
-        self, probs: list[float], frame_ms: float, total_ms: float
-    ) -> list[SpeechRegion]:
+    def _probs_to_regions(self, probs: list[float], frame_ms: float, total_ms: float) -> list[SpeechRegion]:
         regions: list[SpeechRegion] = []
         in_speech = False
         start_idx = 0

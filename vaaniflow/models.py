@@ -15,7 +15,7 @@ VOICE_ID_PATTERN = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
 
 
 class SupportedLanguage(StrEnum):
-    """10+ Indian languages supported by VaaniFlow."""
+    """English plus 10 Indian languages supported by VaaniFlow (plus auto-detect)."""
 
     AUTO = "auto"
     HINDI = "hi"
@@ -91,9 +91,7 @@ class DubbingJobConfig(BaseModel):
         default="formal", description="Translation mode (formal/informal)"
     )
     loudness: float = Field(default=1.5, ge=0.5, le=2.5, description="TTS loudness multiplier")
-    burn_subtitles: bool = Field(
-        default=False, description="Hardcode/burn generated subtitles into output video"
-    )
+    burn_subtitles: bool = Field(default=False, description="Hardcode/burn generated subtitles into output video")
     max_retries: int = Field(default=3, ge=1, le=5)
     timeout_seconds: int = Field(default=30, ge=5, le=120)
     # Phase 5: Multi-speaker diarization, voice casting, cloning consent & glossary
@@ -138,9 +136,7 @@ class DubbingJobConfig(BaseModel):
         if (
             self.enable_voice_cloning or self.tts_provider in CLONING_TTS_PROVIDERS
         ) and not self.clone_consent_attested:
-            raise ValueError(
-                "Zero-shot voice cloning requires explicit clone_consent_attested=True"
-            )
+            raise ValueError("Zero-shot voice cloning requires explicit clone_consent_attested=True")
         return self
 
 
@@ -277,25 +273,17 @@ class DubbingJobRequest(BaseModel):
     translation_provider: Optional[TranslationProvider] = None
     transcription_provider: Optional[TranscriptionProvider] = None
     voice_id: Optional[str] = None
-    speaker_gender: Literal["Male", "Female"] = Field(
-        default="Male", description="Speaker gender (Male/Female)"
-    )
+    speaker_gender: Literal["Male", "Female"] = Field(default="Male", description="Speaker gender (Male/Female)")
     translation_mode: Literal["formal", "informal"] = Field(
         default="formal", description="Translation mode (formal/informal)"
     )
     loudness: float = Field(default=1.5, ge=0.5, le=2.5, description="TTS loudness")
-    preserve_ambient: bool = Field(
-        default=True, description="Preserve background music/ambient audio"
-    )
-    enable_diarization: bool = Field(
-        default=True, description="Enable multi-speaker diarization and voice consistency"
-    )
+    preserve_ambient: bool = Field(default=True, description="Preserve background music/ambient audio")
+    enable_diarization: bool = Field(default=True, description="Enable multi-speaker diarization and voice consistency")
     speaker_voice_map: dict[str, str] = Field(
         default_factory=dict, description="Optional mapping of speaker_id -> target voice_id"
     )
-    glossary: dict[str, str] = Field(
-        default_factory=dict, description="Optional source->target glossary terms"
-    )
+    glossary: dict[str, str] = Field(default_factory=dict, description="Optional source->target glossary terms")
     enable_voice_cloning: bool = Field(
         default=False, description="Enable zero-shot voice cloning (requires consent attestation)"
     )
@@ -319,9 +307,7 @@ class DubbingJobRequest(BaseModel):
             target_language=self.target_language,
             tts_provider=self.tts_provider,
             translation_provider=(
-                self.translation_provider
-                if self.translation_provider is not None
-                else TranslationProvider.SARVAM
+                self.translation_provider if self.translation_provider is not None else TranslationProvider.SARVAM
             ),
             transcription_provider=(
                 self.transcription_provider
@@ -362,11 +348,7 @@ class SegmentUpdateRequest(BaseModel):
 
     @model_validator(mode="after")
     def validate_times(self) -> "SegmentUpdateRequest":
-        if (
-            self.start_ms is not None
-            and self.end_ms is not None
-            and self.end_ms <= self.start_ms
-        ):
+        if self.start_ms is not None and self.end_ms is not None and self.end_ms <= self.start_ms:
             raise ValueError("end_ms must be greater than start_ms")
         return self
 

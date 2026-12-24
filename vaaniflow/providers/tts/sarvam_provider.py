@@ -80,16 +80,16 @@ SARVAM_V3_SPEAKERS: list[dict[str, str]] = [
 
 # Default Sarvam voice per language (bulbul:v3 compatible)
 SARVAM_DEFAULT_VOICES = {
-    "hi": "shubh",   # Default bulbul:v3
-    "bn": "roopa",   # Female Bengali
-    "te": "kavitha", # Female Telugu
-    "mr": "soham",   # Male Marathi
-    "ta": "vijay",   # Male Tamil
-    "gu": "pooja",   # Female Gujarati
-    "kn": "shubh",   # Male Kannada
-    "ml": "kavitha", # Female Malayalam
-    "pa": "anand",   # Male Punjabi
-    "or": "shubh",   # Male Odia
+    "hi": "shubh",  # Default bulbul:v3
+    "bn": "roopa",  # Female Bengali
+    "te": "kavitha",  # Female Telugu
+    "mr": "soham",  # Male Marathi
+    "ta": "vijay",  # Male Tamil
+    "gu": "pooja",  # Female Gujarati
+    "kn": "shubh",  # Male Kannada
+    "ml": "kavitha",  # Female Malayalam
+    "pa": "anand",  # Male Punjabi
+    "or": "shubh",  # Male Odia
     "en": "aditya",  # Male English
 }
 
@@ -173,18 +173,23 @@ class SarvamTTSProvider(BaseTTSProvider):
         session = await self._get_session()
         try:
             async with session.post(SARVAM_TTS_URL, json=payload) as resp:
-                if resp.status == 400 and lang_code == "or" and sarvam_lang == "od-IN" and settings.sarvam_odia_fallback_enabled:
+                if (
+                    resp.status == 400
+                    and lang_code == "or"
+                    and sarvam_lang == "od-IN"
+                    and settings.sarvam_odia_fallback_enabled
+                ):
                     log.warning("sarvam_tts_odia_retrying_or_in")
                     fallback_payload = self._build_payload(
                         request, SARVAM_ODIA_FALLBACK_CODE, voice, model, is_legacy_model
                     )
                     return await self._execute_post(session, fallback_payload)
                 return await self._handle_response(resp)
-        except asyncio.TimeoutError:
+        except asyncio.TimeoutError as e:
             raise ProviderTimeoutError(
                 self.provider_name,
                 f"Sarvam TTS timed out after {settings.provider_timeout_seconds}s",
-            )
+            ) from e
 
     @staticmethod
     def _build_payload(
@@ -207,11 +212,7 @@ class SarvamTTSProvider(BaseTTSProvider):
                 "model": model,
             }
         # Official bulbul:v3 REST contract (no deprecated pitch/loudness fields)
-        temperature = (
-            request.temperature
-            if request.temperature is not None
-            else settings.sarvam_tts_temperature
-        )
+        temperature = request.temperature if request.temperature is not None else settings.sarvam_tts_temperature
         return {
             "text": request.text,
             "language_code": sarvam_lang,
@@ -224,9 +225,7 @@ class SarvamTTSProvider(BaseTTSProvider):
             "model": model,
         }
 
-    async def _execute_post(
-        self, session: aiohttp.ClientSession, payload: dict[str, object]
-    ) -> TTSSynthesisResponse:
+    async def _execute_post(self, session: aiohttp.ClientSession, payload: dict[str, object]) -> TTSSynthesisResponse:
         async with session.post(SARVAM_TTS_URL, json=payload) as resp:
             return await self._handle_response(resp)
 
@@ -234,17 +233,13 @@ class SarvamTTSProvider(BaseTTSProvider):
         if resp.status == 429:
             raise RateLimitError(self.provider_name, "Rate limited by Sarvam TTS")
         if resp.status in (401, 403):
-            raise AuthenticationError(
-                self.provider_name, f"Invalid Sarvam API key. Status: {resp.status}"
-            )
+            raise AuthenticationError(self.provider_name, f"Invalid Sarvam API key. Status: {resp.status}")
         if resp.status == 400:
             err_msg = redact_sensitive_text(await resp.text())
             log.warning("sarvam_tts_bad_request", error=err_msg)
             raise TTSError(f"Sarvam TTS bad request (HTTP 400): {err_msg}")
         if resp.status >= 500:
-            raise ProviderServerError(
-                self.provider_name, f"Sarvam TTS server error: {resp.status}"
-            )
+            raise ProviderServerError(self.provider_name, f"Sarvam TTS server error: {resp.status}")
 
         resp.raise_for_status()
         data = await resp.json()

@@ -129,9 +129,7 @@ class BackTranslationQualityScorer:
         self.threshold = threshold
         self.enabled = enabled
         self._nltk_ready = False
-        self.embedding_scorer = EmbeddingQualityScorer(
-            threshold=embedding_threshold, enabled=embedding_enabled
-        )
+        self.embedding_scorer = EmbeddingQualityScorer(threshold=embedding_threshold, enabled=embedding_enabled)
 
     async def _ensure_nltk(self) -> None:
         """Harmless local-only no-op retained for backward-compatible test patching."""
@@ -162,12 +160,8 @@ class BackTranslationQualityScorer:
         try:
             await self._ensure_nltk()
 
-            source_code = (
-                source_lang.value if isinstance(source_lang, Enum) else str(source_lang)
-            )
-            target_code = (
-                target_lang.value if isinstance(target_lang, Enum) else str(target_lang)
-            )
+            source_code = source_lang.value if isinstance(source_lang, Enum) else str(source_lang)
+            target_code = target_lang.value if isinstance(target_lang, Enum) else str(target_lang)
 
             # Back-translate: target_lang -> source_lang
             back_translated = await translation_provider.translate(
@@ -181,11 +175,7 @@ class BackTranslationQualityScorer:
             chrf = await asyncio.to_thread(compute_chrf_plus_plus, original_text, back_translated)
 
             embedding_result = await self.embedding_scorer.score(original_text, back_translated)
-            passed = (
-                (bleu >= self.threshold)
-                or (chrf >= max(self.threshold, 0.45))
-                or embedding_result.passed
-            )
+            passed = (bleu >= self.threshold) or (chrf >= max(self.threshold, 0.45)) or embedding_result.passed
 
             log.info(
                 "back_translation_scored",
@@ -255,9 +245,7 @@ class BackTranslationQualityScorer:
                 passed=False,
                 should_retry=True,
             )
-        embedding_result = await self.embedding_scorer.score_cross_lingual(
-            original_text, translated_text
-        )
+        embedding_result = await self.embedding_scorer.score_cross_lingual(original_text, translated_text)
         if embedding_result.model_used in ("unavailable", "disabled", "error_fallback"):
             return BackTranslationScore(
                 original_text=original_text,
@@ -345,11 +333,8 @@ class BackTranslationQualityScorer:
             if callable(score_batch_fn):
                 emb_results = await score_batch_fn(to_score_pairs, batch_size=batch_size)
             else:
-                emb_results = [
-                    await self.embedding_scorer.score_cross_lingual(o, t)
-                    for o, t in to_score_pairs
-                ]
-            for idx, (orig, trans), emb_res in zip(to_score_indices, to_score_pairs, emb_results):
+                emb_results = [await self.embedding_scorer.score_cross_lingual(o, t) for o, t in to_score_pairs]
+            for idx, (orig, trans), emb_res in zip(to_score_indices, to_score_pairs, emb_results, strict=True):
                 if emb_res.model_used in ("unavailable", "disabled", "error_fallback"):
                     results[idx] = BackTranslationScore(
                         original_text=orig,

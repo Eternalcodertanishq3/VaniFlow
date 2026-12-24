@@ -130,9 +130,7 @@ def get_or_create_ephemeral_dev_key(app_settings: Settings | None = None) -> str
     global _ephemeral_dev_key
     cfg = app_settings if app_settings is not None else settings
     if not _is_development_env(cfg) or _has_configured_auth(cfg):
-        raise RuntimeError(
-            "Ephemeral dev API key is only available in development without configured auth"
-        )
+        raise RuntimeError("Ephemeral dev API key is only available in development without configured auth")
     with _ephemeral_lock:
         if _ephemeral_dev_key is None:
             _ephemeral_dev_key = secrets.token_urlsafe(32)
@@ -160,23 +158,16 @@ def validate_startup_security(app_settings: Settings) -> None:
                 "VAANIFLOW_API_KEYS, or OIDC_ISSUER to be configured."
             )
         cors_raw = getattr(app_settings, "cors_origins", "")
-        cors_list = (
-            [o.strip() for o in cors_raw.split(",") if o.strip()]
-            if isinstance(cors_raw, str)
-            else []
-        )
+        cors_list = [o.strip() for o in cors_raw.split(",") if o.strip()] if isinstance(cors_raw, str) else []
         if (isinstance(cors_raw, str) and cors_raw.strip() == "*") or "*" in cors_list:
-            raise RuntimeError(
-                "Startup aborted: wildcard CORS_ORIGINS='*' is forbidden outside development."
-            )
+            raise RuntimeError("Startup aborted: wildcard CORS_ORIGINS='*' is forbidden outside development.")
     else:
         if not has_auth:
             get_or_create_ephemeral_dev_key(app_settings)
             log.warning(
                 "dev_ephemeral_api_key_generated",
                 message=(
-                    "No VAANIFLOW_API_KEY configured in development; "
-                    "generated ephemeral session key for this process."
+                    "No VAANIFLOW_API_KEY configured in development; generated ephemeral session key for this process."
                 ),
             )
 

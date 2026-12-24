@@ -17,9 +17,7 @@ from structlog.types import EventDict, ExcInfo, Processor, WrappedLogger
 
 from vaaniflow.config import settings
 
-_URL_CREDENTIALS_RE = re.compile(
-    r"([a-zA-Z][a-zA-Z0-9+.-]*://)([^:/@\s]*):([^\s/?\"<>]+)@([^\s/?#\"<>]+)"
-)
+_URL_CREDENTIALS_RE = re.compile(r"([a-zA-Z][a-zA-Z0-9+.-]*://)([^:/@\s]*):([^\s/?\"<>]+)@([^\s/?#\"<>]+)")
 _QUERY_SECRET_RE = re.compile(
     r"([?&](?:key|api_key|token|access_token|secret|password)=)[^&\s'\"]+",
     re.IGNORECASE,
@@ -131,9 +129,7 @@ def _scrub_value(value: Any) -> Any:
     return value
 
 
-def redact_secrets(
-    logger: WrappedLogger, method: str, event_dict: EventDict
-) -> EventDict:
+def redact_secrets(logger: WrappedLogger, method: str, event_dict: EventDict) -> EventDict:
     """Structlog processor that recursively scrubs sensitive values and keys."""
     for key in list(event_dict.keys()):
         if key == "exc_info" and not isinstance(event_dict[key], str):

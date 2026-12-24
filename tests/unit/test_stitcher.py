@@ -1,6 +1,7 @@
 """
 Unit tests for AudioStitcher.
 """
+
 import io
 import math
 import shutil
@@ -34,7 +35,6 @@ def _make_sine_wav(duration_ms: int, freq: float = 440.0, sr: int = 44100) -> by
 
 
 class TestAudioStitcher:
-
     @pytest.mark.asyncio
     async def test_stitch_empty_segments_creates_silence(self, tmp_path):
         stitcher = AudioStitcher(output_dir=tmp_path)
@@ -54,8 +54,7 @@ class TestAudioStitcher:
         stitcher = AudioStitcher(output_dir=tmp_path)
         segments = [
             AudioSegment(
-                index=0, start_ms=0, end_ms=2000, duration_ms=2000,
-                original_text="hello", audio_bytes=b"fake_pcm"
+                index=0, start_ms=0, end_ms=2000, duration_ms=2000, original_text="hello", audio_bytes=b"fake_pcm"
             )
         ]
 
@@ -148,9 +147,11 @@ class TestAudioStitcher:
             Path(cmd[-1]).write_bytes(b"RIFF" + b"\x00" * 40)
             return (0, b"", b"")
 
-        with patch("vaaniflow.audio.stitcher._resolve_ffmpeg", return_value="ffmpeg"), \
-             patch.object(stitcher, "_get_duration", return_value=1.0), \
-             patch("vaaniflow.audio.stitcher.run_subprocess_cancellable", side_effect=fake_run):
+        with (
+            patch("vaaniflow.audio.stitcher._resolve_ffmpeg", return_value="ffmpeg"),
+            patch.object(stitcher, "_get_duration", return_value=1.0),
+            patch("vaaniflow.audio.stitcher.run_subprocess_cancellable", side_effect=fake_run),
+        ):
             await stitcher.stitch(segments, total_duration_ms=2000.0, job_id="mp3ext")
 
         segment_inputs = [p for p in recorded_inputs if not p.endswith("concat_list.txt")]
@@ -173,8 +174,10 @@ class TestAudioStitcher:
             Path(cmd[-1]).write_bytes(b"partial corrupt mp4")
             return (1, b"", b"mux failed")
 
-        with patch("vaaniflow.audio.stitcher._resolve_ffmpeg", return_value="ffmpeg"), \
-             patch("vaaniflow.audio.stitcher.run_subprocess_cancellable", side_effect=failing_ffmpeg):
+        with (
+            patch("vaaniflow.audio.stitcher._resolve_ffmpeg", return_value="ffmpeg"),
+            patch("vaaniflow.audio.stitcher.run_subprocess_cancellable", side_effect=failing_ffmpeg),
+        ):
             with pytest.raises(AudioStitchingError):
                 await stitcher.merge_video_and_audio(video_path, audio_path, "failjob")
 
@@ -186,8 +189,17 @@ class TestAudioStitcher:
         """Every -i in stitch() and merge_video_and_audio() is preceded by -protocol_whitelist file,pipe."""
         stitcher = AudioStitcher(output_dir=tmp_path)
         segments = [
-            AudioSegment(index=0, start_ms=0, end_ms=1000, duration_ms=1000, original_text="a", audio_bytes=b"RIFF\x00\x00\x00\x00WAVEfmt "),
-            AudioSegment(index=1, start_ms=1000, end_ms=2000, duration_ms=1000, original_text="b", audio_bytes=b"ID3\x04\x00\x00"),
+            AudioSegment(
+                index=0,
+                start_ms=0,
+                end_ms=1000,
+                duration_ms=1000,
+                original_text="a",
+                audio_bytes=b"RIFF\x00\x00\x00\x00WAVEfmt ",
+            ),
+            AudioSegment(
+                index=1, start_ms=1000, end_ms=2000, duration_ms=1000, original_text="b", audio_bytes=b"ID3\x04\x00\x00"
+            ),
         ]
         captured_cmds: list[list[str]] = []
 
@@ -197,9 +209,11 @@ class TestAudioStitcher:
                 Path(cmd[-1]).write_bytes(b"RIFF\x00\x00\x00\x00WAVEfmt ")
             return (0, b"1.0\n", b"")
 
-        with patch("vaaniflow.audio.stitcher._resolve_ffmpeg", return_value="ffmpeg"), \
-             patch("vaaniflow.audio.stitcher._resolve_ffprobe", return_value="ffprobe"), \
-             patch("vaaniflow.audio.stitcher.run_subprocess_cancellable", side_effect=fake_run):
+        with (
+            patch("vaaniflow.audio.stitcher._resolve_ffmpeg", return_value="ffmpeg"),
+            patch("vaaniflow.audio.stitcher._resolve_ffprobe", return_value="ffprobe"),
+            patch("vaaniflow.audio.stitcher.run_subprocess_cancellable", side_effect=fake_run),
+        ):
             dubbed = await stitcher.stitch(segments, total_duration_ms=2000.0, job_id="wljob")
             video_in = tmp_path / "orig.mp4"
             video_in.write_bytes(b"mp4")

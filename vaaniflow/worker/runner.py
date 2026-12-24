@@ -52,9 +52,7 @@ class WorkerRunner:
         self.pipeline = pipeline
         self.artifact_store = artifact_store
         self.worker_id = worker_id or default_worker_id(self._settings)
-        self.reconciler = CrashReconciler(
-            job_repo, max_attempts=self._settings.worker_max_attempts
-        )
+        self.reconciler = CrashReconciler(job_repo, max_attempts=self._settings.worker_max_attempts)
         self.gc = ArtifactGC(
             job_repo,
             artifact_store,
@@ -106,9 +104,7 @@ class WorkerRunner:
 
             if time.monotonic() >= next_heartbeat:
                 try:
-                    renewed = await self.job_repo.heartbeat_lease(
-                        job_id, self.worker_id, lease_seconds
-                    )
+                    renewed = await self.job_repo.heartbeat_lease(job_id, self.worker_id, lease_seconds)
                     if renewed is False:
                         cancel_req = await self.job_repo.is_cancel_requested(job_id)
                         if cancel_req:
@@ -135,18 +131,14 @@ class WorkerRunner:
         Attempt to claim and execute a single queued job.
         Returns True if a job was claimed and processed, False if queue was empty.
         """
-        job = await self.job_repo.claim_next_job(
-            self.worker_id, lease_seconds=int(self._settings.worker_lease_seconds)
-        )
+        job = await self.job_repo.claim_next_job(self.worker_id, lease_seconds=int(self._settings.worker_lease_seconds))
         if job is None:
             return False
 
         token = CancellationToken()
         self._active_token = token
         done_event = asyncio.Event()
-        watchdog = asyncio.create_task(
-            self._heartbeat_and_cancel_watch(job.job_id, token, done_event)
-        )
+        watchdog = asyncio.create_task(self._heartbeat_and_cancel_watch(job.job_id, token, done_event))
 
         input_path = Path(job.input_path) if job.input_path else None
         log.info("worker_claimed_job", job_id=job.job_id, worker_id=self.worker_id, attempt=job.attempt_count)

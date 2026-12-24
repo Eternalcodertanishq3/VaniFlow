@@ -35,6 +35,7 @@ def _detect_ram_gb() -> float:
 
     if sys.platform == "win32":
         try:
+
             class _MemoryStatusEx(ctypes.Structure):
                 _fields_ = [
                     ("dwLength", ctypes.c_ulong),
@@ -114,11 +115,7 @@ class HardwareProfiler:
         gpu_backend_override: Literal["cuda", "mps", "cpu"] | None = None,
         vram_gb_override: float | None = None,
     ) -> HardwareProfile:
-        raw_override = (
-            override_tier
-            if override_tier is not None
-            else os.environ.get("VAANIFLOW_HARDWARE_TIER", "auto")
-        )
+        raw_override = override_tier if override_tier is not None else os.environ.get("VAANIFLOW_HARDWARE_TIER", "auto")
         normalized_override = raw_override.strip().lower() or "auto"
         if normalized_override not in _VALID_TIER_INPUTS:
             raise ConfigurationError(

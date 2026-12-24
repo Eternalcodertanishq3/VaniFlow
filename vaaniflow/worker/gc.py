@@ -39,15 +39,11 @@ class ArtifactGC:
             await self.job_repo.delete_artifact_record(item["artifact_id"])
             artifacts_deleted += 1
 
-        orphan_temps_deleted = self.artifact_store.cleanup_orphan_temps(
-            max_age_seconds=self.tmp_orphan_max_age_seconds
-        )
+        orphan_temps_deleted = self.artifact_store.cleanup_orphan_temps(max_age_seconds=self.tmp_orphan_max_age_seconds)
 
         workspaces_deleted = 0
         if self.retention_seconds > 0 and hasattr(self.job_repo, "list_expired_workspaces"):
-            expired_job_ids = await self.job_repo.list_expired_workspaces(
-                self.retention_seconds, now=now
-            )
+            expired_job_ids = await self.job_repo.list_expired_workspaces(self.retention_seconds, now=now)
             for jid in expired_job_ids:
                 ws = self.artifact_store.workspace_dir(jid, create=False)
                 art_dir = self.artifact_store.artifact_dir(jid, create=False)

@@ -50,12 +50,8 @@ def test_zero_get_event_loop_run_in_executor_or_runtime_downloads_in_m4_modules(
         tree = ast.parse(source, filename=str(mod_path))
         for node in ast.walk(tree):
             if isinstance(node, ast.Attribute):
-                assert node.attr != "run_in_executor", (
-                    f"Forbidden run_in_executor found in {mod_path}"
-                )
-                assert node.attr != "get_event_loop", (
-                    f"Deprecated get_event_loop found in {mod_path}"
-                )
+                assert node.attr != "run_in_executor", f"Forbidden run_in_executor found in {mod_path}"
+                assert node.attr != "get_event_loop", f"Deprecated get_event_loop found in {mod_path}"
                 if node.attr == "download" and isinstance(node.value, ast.Name):
                     assert node.value.id != "nltk", f"Forbidden nltk.download in {mod_path}"
             if isinstance(node, ast.Call):
@@ -94,9 +90,7 @@ async def test_embedding_scorer_single_init_lock_and_nonblocking_loop():
     with patch.object(scorer, "_get_model", side_effect=slow_get_model):
         tick_task = asyncio.create_task(ticker())
         try:
-            results = await asyncio.gather(
-                *[scorer.score("Hello world", "Hello world") for _ in range(5)]
-            )
+            results = await asyncio.gather(*[scorer.score("Hello world", "Hello world") for _ in range(5)])
         finally:
             stop_ticker = True
             await tick_task
@@ -106,6 +100,7 @@ async def test_embedding_scorer_single_init_lock_and_nonblocking_loop():
     assert max_tick_gap < 0.05
 
 
+@pytest.mark.slow_models
 @pytest.mark.asyncio
 async def test_embedding_scorer_resolves_lowercase_manifest_id_airgapped(tmp_path, monkeypatch):
     """EmbeddingQualityScorer resolves lowercase manifest ID offline with empty HF_HOME."""
@@ -175,8 +170,16 @@ async def test_embedding_scorer_resolves_lowercase_manifest_id_airgapped(tmp_pat
         return fake_st
 
     scorer = EmbeddingQualityScorer(threshold=0.75, enabled=True)
-    with patch("sentence_transformers.SentenceTransformer", side_effect=fake_sentence_transformer), \
-         patch.object(ModelManager, "resolve_verified_path", wraps=ModelManager(manifest_path=manifest_path, models_dir=models_dir, offline_mode=True).resolve_verified_path) as spy_resolve:
+    with (
+        patch("sentence_transformers.SentenceTransformer", side_effect=fake_sentence_transformer),
+        patch.object(
+            ModelManager,
+            "resolve_verified_path",
+            wraps=ModelManager(
+                manifest_path=manifest_path, models_dir=models_dir, offline_mode=True
+            ).resolve_verified_path,
+        ) as spy_resolve,
+    ):
         score = await scorer.score("hello", "hello")
 
     spy_resolve.assert_called_once_with("paraphrase-multilingual-minilm-l12-v2", offline_mode=True)
@@ -201,26 +204,20 @@ async def test_boundary_optimizer_single_init_lock_and_indic_danda_fallback():
 
     transcription = TranscriptionResult(
         segments=[
-            AudioSegment(
-                index=0, start_ms=0, end_ms=1000, duration_ms=1000, original_text="यह पहला वाक्य"
-            ),
-            AudioSegment(
-                index=1, start_ms=1100, end_ms=2000, duration_ms=900, original_text="है।"
-            ),
-            AudioSegment(
-                index=2, start_ms=2100, end_ms=3000, duration_ms=900, original_text="दूसरा वाक्य।"
-            ),
+            AudioSegment(index=0, start_ms=0, end_ms=1000, duration_ms=1000, original_text="यह पहला वाक्य"),
+            AudioSegment(index=1, start_ms=1100, end_ms=2000, duration_ms=900, original_text="है।"),
+            AudioSegment(index=2, start_ms=2100, end_ms=3000, duration_ms=900, original_text="दूसरा वाक्य।"),
         ],
         source_language="hi",
         total_duration_ms=3000,
         provider_used=TranscriptionProvider.WHISPER,
     )
 
-    with patch.object(optimizer, "_get_nlp", side_effect=tracked_get_nlp), \
-         patch("subprocess.run", side_effect=AssertionError("Must never run spacy download")):
-        results = await asyncio.gather(
-            *[optimizer.optimize(transcription) for _ in range(4)]
-        )
+    with (
+        patch.object(optimizer, "_get_nlp", side_effect=tracked_get_nlp),
+        patch("subprocess.run", side_effect=AssertionError("Must never run spacy download")),
+    ):
+        results = await asyncio.gather(*[optimizer.optimize(transcription) for _ in range(4)])
 
     assert load_count == 1
     assert len(results[0].segments) == 2
@@ -242,8 +239,10 @@ async def test_boundary_optimizer_en_oserror_falls_back_to_regex_without_subproc
         provider_used=TranscriptionProvider.WHISPER,
     )
 
-    with patch("spacy.load", side_effect=OSError("missing en_core_web_sm")), \
-         patch("subprocess.run", side_effect=AssertionError("Must never run spacy download")):
+    with (
+        patch("spacy.load", side_effect=OSError("missing en_core_web_sm")),
+        patch("subprocess.run", side_effect=AssertionError("Must never run spacy download")),
+    ):
         res = await optimizer.optimize(transcription)
 
     assert len(res.segments) == 1
@@ -278,9 +277,7 @@ async def test_neural_detector_single_init_lock_and_offline_local_files_only():
     wav_bytes = buf.getvalue()
 
     with patch.object(preserver, "_load_english_classifier", side_effect=slow_load):
-        results = await asyncio.gather(
-            *[preserver.detect(wav_bytes, language="en") for _ in range(4)]
-        )
+        results = await asyncio.gather(*[preserver.detect(wav_bytes, language="en") for _ in range(4)])
 
     assert load_count == 1
     assert all(r.label.value == "happy" for r in results)
@@ -362,8 +359,10 @@ async def test_concurrent_health_requests_under_50ms_during_cold_model_load():
     latencies_ms: list[float] = []
 
     async with httpx.AsyncClient(transport=transport, base_url="http://localhost") as client:
-        with patch.object(scorer, "_get_model", side_effect=blocking_init), \
-             patch.object(demucs, "_load_separator_sync", side_effect=blocking_demucs_load):
+        with (
+            patch.object(scorer, "_get_model", side_effect=blocking_init),
+            patch.object(demucs, "_load_separator_sync", side_effect=blocking_demucs_load),
+        ):
             load_tasks = [
                 asyncio.create_task(scorer.score("hello", "hello")),
                 asyncio.create_task(demucs._ensure_separator()),

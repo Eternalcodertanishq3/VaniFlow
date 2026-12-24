@@ -189,11 +189,16 @@ class MuseTalkGenerator:
         cmd = [
             "python",
             str(self._inference_script),
-            "--checkpoint", str(self._checkpoint),
-            "--video", str(video_path),
-            "--audio", str(audio_path),
-            "--output", str(output_path),
-            "--batch_size", "1",
+            "--checkpoint",
+            str(self._checkpoint),
+            "--video",
+            str(video_path),
+            "--audio",
+            str(audio_path),
+            "--output",
+            str(output_path),
+            "--batch_size",
+            "1",
         ]
 
         log.info("musetalk_inference_started", video=str(video_path))

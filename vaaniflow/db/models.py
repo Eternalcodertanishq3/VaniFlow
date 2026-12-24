@@ -73,9 +73,7 @@ class JobStageRow(Base):
     completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     metadata_json: Mapped[str | None] = mapped_column(Text, nullable=True)
 
-    __table_args__ = (
-        UniqueConstraint("job_id", "stage_name", name="uq_job_stages_job_stage"),
-    )
+    __table_args__ = (UniqueConstraint("job_id", "stage_name", name="uq_job_stages_job_stage"),)
 
 
 class ArtifactRow(Base):
@@ -113,9 +111,7 @@ class JobSegmentRow(Base):
         String(36), ForeignKey("artifacts.artifact_id", ondelete="SET NULL"), nullable=True
     )
 
-    __table_args__ = (
-        UniqueConstraint("job_id", "idx", name="uq_job_segments_job_idx"),
-    )
+    __table_args__ = (UniqueConstraint("job_id", "idx", name="uq_job_segments_job_idx"),)
 
 
 class SpeakerProfileRow(Base):
@@ -135,9 +131,7 @@ class SpeakerProfileRow(Base):
     clone_consent_attested: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     embedding_centroid_json: Mapped[str | None] = mapped_column(Text, nullable=True)
 
-    __table_args__ = (
-        UniqueConstraint("job_id", "speaker_id", name="uq_job_speakers_job_speaker"),
-    )
+    __table_args__ = (UniqueConstraint("job_id", "speaker_id", name="uq_job_speakers_job_speaker"),)
 
 
 class CostEventRow(Base):

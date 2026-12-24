@@ -354,12 +354,8 @@ class AmbientAudioPreserver:
 
     def _remix_sync(self, dubbed_bytes: bytes, ambient_bytes: bytes) -> bytes:
         """Synchronous remix using numpy/scipy without temp files or pydub."""
-        dubbed, dubbed_sr = _decode_audio_to_float32(
-            dubbed_bytes, target_sr=None, target_channels=1
-        )
-        ambient, _ = _decode_audio_to_float32(
-            ambient_bytes, target_sr=dubbed_sr, target_channels=1
-        )
+        dubbed, dubbed_sr = _decode_audio_to_float32(dubbed_bytes, target_sr=None, target_channels=1)
+        ambient, _ = _decode_audio_to_float32(ambient_bytes, target_sr=dubbed_sr, target_channels=1)
 
         # Match lengths
         if len(ambient) > len(dubbed):

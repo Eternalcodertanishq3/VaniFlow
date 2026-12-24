@@ -93,8 +93,7 @@ def test_whisper_tier_model_size_resolution_and_explicit_override(monkeypatch):
     assert WhisperProvider(hardware_profile=t2, app_settings=cfg)._resolve_model_params()[0] == "large-v3-turbo"
     assert WhisperProvider(hardware_profile=t3, app_settings=cfg)._resolve_model_params()[0] == "large-v3-turbo"
     assert (
-        WhisperProvider(model_size="base", hardware_profile=t2, app_settings=cfg)._resolve_model_params()[0]
-        == "base"
+        WhisperProvider(model_size="base", hardware_profile=t2, app_settings=cfg)._resolve_model_params()[0] == "base"
     )
 
 
@@ -261,6 +260,7 @@ async def test_whisper_concurrent_load_guarded_by_lock_and_uncached_offline_fail
     assert models[0] is models[1] is models[2]
 
 
+@pytest.mark.slow_models
 @pytest.mark.asyncio
 async def test_whisper_real_cached_small_offline_zero_egress(tmp_path, monkeypatch):
     """

@@ -2,6 +2,7 @@
 Unit tests for BackTranslationQualityScorer.
 Tests BLEU scoring, threshold pass/fail, short-text skip.
 """
+
 from unittest.mock import AsyncMock
 
 import pytest
@@ -12,7 +13,10 @@ from vaaniflow.quality.back_translation import (
 
 
 @pytest.fixture
-def scorer():
+def scorer(monkeypatch):
+    from vaaniflow.quality.embedding_scorer import EmbeddingQualityScorer
+
+    monkeypatch.setattr(EmbeddingQualityScorer, "_get_model", lambda self: None)
     return BackTranslationQualityScorer(threshold=0.30, enabled=True)
 
 
@@ -34,7 +38,8 @@ async def test_disabled_returns_pass(disabled_scorer, mock_provider):
     result = await disabled_scorer.score(
         original_text="Hello how are you doing today",
         translated_text="नमस्ते आप कैसे हैं आज",
-        source_lang="en", target_lang="hi",
+        source_lang="en",
+        target_lang="hi",
         translation_provider=mock_provider,
     )
     assert result.passed is True
@@ -48,7 +53,8 @@ async def test_short_text_skipped(scorer, mock_provider):
     result = await scorer.score(
         original_text="Hello world",
         translated_text="नमस्ते दुनिया",
-        source_lang="en", target_lang="hi",
+        source_lang="en",
+        target_lang="hi",
         translation_provider=mock_provider,
     )
     assert result.passed is True
@@ -64,7 +70,8 @@ async def test_good_back_translation_passes(scorer, mock_provider):
     result = await scorer.score(
         original_text=original,
         translated_text="नमस्ते आप कैसे हैं आज",
-        source_lang="en", target_lang="hi",
+        source_lang="en",
+        target_lang="hi",
         translation_provider=mock_provider,
     )
     assert result.passed is True
@@ -79,7 +86,8 @@ async def test_bad_back_translation_fails(scorer, mock_provider):
     result = await scorer.score(
         original_text="Hello how are you doing today my friend",
         translated_text="नमस्ते आप कैसे हैं",
-        source_lang="en", target_lang="hi",
+        source_lang="en",
+        target_lang="hi",
         translation_provider=mock_provider,
     )
     assert result.bleu_score < 0.3
@@ -95,7 +103,8 @@ async def test_provider_error_graceful(scorer):
     result = await scorer.score(
         original_text="Hello how are you doing today",
         translated_text="नमस्ते आप कैसे हैं",
-        source_lang="en", target_lang="hi",
+        source_lang="en",
+        target_lang="hi",
         translation_provider=error_provider,
     )
     assert result.passed is True

@@ -46,9 +46,7 @@ INDIC_PARLER_SPEAKERS: dict[str, tuple[str, str]] = {
 
 # Known catalog voice_id -> speaker display name
 INDIC_PARLER_VOICE_ALIASES: dict[str, str] = {
-    speaker.lower(): speaker
-    for pair in INDIC_PARLER_SPEAKERS.values()
-    for speaker in pair
+    speaker.lower(): speaker for pair in INDIC_PARLER_SPEAKERS.values() for speaker in pair
 }
 for _lang, (_male, _female) in INDIC_PARLER_SPEAKERS.items():
     INDIC_PARLER_VOICE_ALIASES[f"indic_parler_{_lang}_male"] = _male
@@ -176,9 +174,7 @@ class IndicParlerTTSProvider(BaseTTSProvider):
         if offline:
             apply_offline_env_guards(self._active_settings())
         try:
-            return self._model_manager.resolve_verified_path(
-                INDIC_PARLER_MODEL_ID, offline_mode=offline
-            )
+            return self._model_manager.resolve_verified_path(INDIC_PARLER_MODEL_ID, offline_mode=offline)
         except ConfigurationError as exc:
             if offline or self._model_loader is None:
                 raise TTSError(f"Indic-Parler-TTS local model unavailable: {exc}") from exc
@@ -210,9 +206,7 @@ class IndicParlerTTSProvider(BaseTTSProvider):
             ) from exc
 
         device = self._resolve_device()
-        model = ParlerTTSForConditionalGeneration.from_pretrained(
-            str(model_dir), local_files_only=True
-        ).to(device)
+        model = ParlerTTSForConditionalGeneration.from_pretrained(str(model_dir), local_files_only=True).to(device)
         tokenizer = AutoTokenizer.from_pretrained(str(model_dir), local_files_only=True)
         desc_tokenizer = AutoTokenizer.from_pretrained(
             getattr(model.config.text_encoder, "_name_or_path", str(model_dir)),
@@ -275,9 +269,7 @@ class IndicParlerTTSProvider(BaseTTSProvider):
         prompt = build_parler_prompt(request)
         try:
             bundle = await self._ensure_loaded()
-            wav_bytes, duration_ms = await asyncio.to_thread(
-                self._synthesize_sync, bundle, request, prompt
-            )
+            wav_bytes, duration_ms = await asyncio.to_thread(self._synthesize_sync, bundle, request, prompt)
             return TTSSynthesisResponse(
                 audio_bytes=wav_bytes,
                 duration_ms=duration_ms,

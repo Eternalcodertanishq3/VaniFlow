@@ -1,6 +1,7 @@
 """
 Unit tests for file upload validation.
 """
+
 from io import BytesIO
 from unittest.mock import patch
 
@@ -43,6 +44,7 @@ class TestUploadValidation:
     async def test_valid_wav_upload(self):
         """Valid WAV file should pass validation."""
         from api.middleware.upload_validation import validate_upload
+
         file = self._make_upload("test.wav", VALID_MAGIC_BY_EXT[".wav"], "audio/wav")
         content = await validate_upload(file)
         assert len(content) > 0
@@ -51,6 +53,7 @@ class TestUploadValidation:
     async def test_valid_mp4_upload(self):
         """Valid MP4 file should pass validation."""
         from api.middleware.upload_validation import validate_upload
+
         file = self._make_upload("video.mp4", VALID_MAGIC_BY_EXT[".mp4"], "video/mp4")
         content = await validate_upload(file)
         assert len(content) > 0
@@ -59,6 +62,7 @@ class TestUploadValidation:
     async def test_reject_unsupported_extension(self):
         """Files with unsupported extensions should be rejected."""
         from api.middleware.upload_validation import validate_upload
+
         file = self._make_upload("malware.exe", b"bad_content", "application/octet-stream")
         with pytest.raises(HTTPException) as exc_info:
             await validate_upload(file)
@@ -69,6 +73,7 @@ class TestUploadValidation:
     async def test_reject_no_filename(self):
         """Files without a filename should be rejected."""
         from api.middleware.upload_validation import validate_upload
+
         file = self._make_upload("", b"content", "audio/wav")
         file.filename = ""
         with pytest.raises(HTTPException) as exc_info:
@@ -79,6 +84,7 @@ class TestUploadValidation:
     async def test_reject_oversized_file(self):
         """Files exceeding the size limit should be rejected."""
         from api.middleware.upload_validation import validate_upload
+
         # Create content larger than the limit
         huge_content = b"x" * (101 * 1024 * 1024)  # 101MB
         file = self._make_upload("large.wav", huge_content, "audio/wav")
@@ -91,6 +97,7 @@ class TestUploadValidation:
     async def test_reject_empty_file(self):
         """Empty files should be rejected."""
         from api.middleware.upload_validation import validate_upload
+
         file = self._make_upload("empty.wav", b"", "audio/wav")
         with pytest.raises(HTTPException) as exc_info:
             await validate_upload(file)
@@ -101,6 +108,7 @@ class TestUploadValidation:
     async def test_reject_bad_content_type(self):
         """Files with non-audio/video content types should be rejected."""
         from api.middleware.upload_validation import validate_upload
+
         file = self._make_upload("file.wav", VALID_MAGIC_BY_EXT[".wav"], "text/html")
         with pytest.raises(HTTPException) as exc_info:
             await validate_upload(file)
@@ -111,6 +119,7 @@ class TestUploadValidation:
     async def test_accept_all_allowed_formats(self):
         """All allowed formats with valid magic bytes should pass validation."""
         from api.middleware.upload_validation import validate_upload
+
         for ext, magic_bytes in VALID_MAGIC_BY_EXT.items():
             file = self._make_upload(f"test{ext}", magic_bytes, "application/octet-stream")
             content = await validate_upload(file)
@@ -120,6 +129,7 @@ class TestUploadValidation:
     async def test_accept_valid_mpeg_frame_sync_mp3(self):
         """Raw MP3 starting with valid MPEG-1 Layer III frame sync (0xFF 0xFB) passes."""
         from api.middleware.upload_validation import validate_upload
+
         file = self._make_upload("raw.mp3", b"\xff\xfb\x90\x00" + b"\x00" * 64, "audio/mpeg")
         content = await validate_upload(file)
         assert len(content) > 0
@@ -150,6 +160,7 @@ class TestUploadValidation:
     async def test_reject_disguised_or_spoofed_magic_bytes(self, filename, payload):
         """Disguised playlists, scripts, non-media binaries, and mismatched containers return 400."""
         from api.middleware.upload_validation import validate_upload
+
         file = self._make_upload(filename, payload, "application/octet-stream")
         with pytest.raises(HTTPException) as exc_info:
             await validate_upload(file)

@@ -7,7 +7,8 @@ import shutil
 from typing import Any
 
 import structlog
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Query
+from fastapi.responses import JSONResponse
 
 from api.dependencies import (
     get_current_principal,
@@ -44,18 +45,25 @@ async def readiness_check(
     app_settings: Settings = Depends(get_settings),
     hardware_profile: HardwareProfile = Depends(get_hardware_profile),
     model_manager: ModelManager = Depends(get_model_manager),
+    strict_weights: bool = Query(
+        False,
+        description="When true in OFFLINE_MODE, also require installed weights for the active hardware tier.",
+    ),
 ):
     """
     Auth-gated readiness probe — checks database, ffmpeg, optional Redis cache,
     whisper, offline mode, hardware tier, and models manifest status.
+    Returns HTTP 503 Service Unavailable when any required dependency is unavailable.
     """
     db_ok = await db_manager.ping()
     ffmpeg_ok = shutil.which("ffmpeg") is not None
     redis_ok = await _check_redis(app_settings)
     whisper_ok: bool = await _check_whisper()
-    manifest_status = await asyncio.to_thread(
-        _inspect_models_manifest, model_manager, hardware_profile
-    )
+    manifest_status = await asyncio.to_thread(_inspect_models_manifest, model_manager, hardware_profile)
+
+    manifest_ok = bool(manifest_status["available"])
+    offline_required = bool(app_settings.offline_mode)
+    tier_weights_ok = bool(manifest_status.get("tier_weights_installed", False))
 
     checks: dict[str, dict[str, Any]] = {
         "database": {
@@ -66,11 +74,9 @@ async def readiness_check(
         },
         "ffmpeg": {
             "available": ffmpeg_ok,
-            "required": False,
+            "required": True,
             "note": (
-                "Installed and ready"
-                if ffmpeg_ok
-                else "Not found - WAV-only mode. Install: winget install ffmpeg"
+                "Installed and ready" if ffmpeg_ok else "Not found - install LGPL FFmpeg >= 8.1.3 (CVE-2026-107697)"
             ),
         },
         "redis": {
@@ -88,18 +94,23 @@ async def readiness_check(
             "note": "Local transcription model",
         },
         "models_manifest": {
-            "available": bool(manifest_status["available"]),
-            "required": bool(app_settings.offline_mode),
+            "available": manifest_ok and (tier_weights_ok if (offline_required and strict_weights) else True),
+            "required": offline_required,
             "note": (
                 f"{manifest_status['installed_count']}/{manifest_status['total_models']} models present "
                 f"(tier={hardware_profile.tier.value})"
-                if manifest_status["available"]
+                if manifest_ok
                 else str(manifest_status.get("error", "Manifest unavailable"))
             ),
         },
     }
 
-    all_critical_ready: bool = db_ok and whisper_ok
+    all_critical_ready: bool = (
+        db_ok
+        and ffmpeg_ok
+        and whisper_ok
+        and (manifest_ok and (tier_weights_ok if strict_weights else True) if offline_required else True)
+    )
 
     supported_formats = [".wav"]
     if ffmpeg_ok:
@@ -107,20 +118,21 @@ async def readiness_check(
     else:
         supported_formats.extend([".mp3 (needs ffmpeg)", ".mp4 (needs ffmpeg)"])
 
-    return {
+    payload = {
         "status": "ready" if all_critical_ready else "degraded",
-        "offline_mode": bool(app_settings.offline_mode),
+        "offline_mode": offline_required,
         "hardware_tier": str(hardware_profile.tier.value),
         "models_manifest": manifest_status,
         "checks": checks,
         "supported_formats": supported_formats,
         "tips": _get_setup_tips(ffmpeg_ok, redis_ok, db_ok),
     }
+    if not all_critical_ready:
+        return JSONResponse(status_code=503, content=payload)
+    return payload
 
 
-def _inspect_models_manifest(
-    model_manager: ModelManager, hardware_profile: HardwareProfile
-) -> dict[str, Any]:
+def _inspect_models_manifest(model_manager: ModelManager, hardware_profile: HardwareProfile) -> dict[str, Any]:
     """Fast non-hashing manifest and local presence inspection for /health/ready."""
     try:
         manifest = model_manager.load_manifest()
@@ -130,12 +142,10 @@ def _inspect_models_manifest(
             model_dir = model_manager.resolve_model_dir(entry.id)
             if all((model_dir / mf.path).is_file() for mf in entry.files):
                 installed_models.append(entry.id)
+        tier_model_ids = [m.id for m in tier_entries]
+        missing_tier_models = [mid for mid in tier_model_ids if mid not in installed_models]
         lock_data = model_manager._read_lock()
-        lock_models = (
-            sorted(lock_data.get("models", {}).keys())
-            if isinstance(lock_data.get("models"), dict)
-            else []
-        )
+        lock_models = sorted(lock_data.get("models", {}).keys()) if isinstance(lock_data.get("models"), dict) else []
         return {
             "available": True,
             "manifest_path": str(model_manager.manifest_path),
@@ -143,7 +153,9 @@ def _inspect_models_manifest(
             "total_models": len(manifest.models),
             "installed_count": len(installed_models),
             "installed_models": installed_models,
-            "tier_models": [m.id for m in tier_entries],
+            "tier_models": tier_model_ids,
+            "missing_tier_models": missing_tier_models,
+            "tier_weights_installed": len(tier_model_ids) > 0 and len(missing_tier_models) == 0,
             "verified_in_lock": lock_models,
         }
     except Exception as exc:
@@ -154,6 +166,8 @@ def _inspect_models_manifest(
             "installed_count": 0,
             "installed_models": [],
             "tier_models": [],
+            "missing_tier_models": [],
+            "tier_weights_installed": False,
             "verified_in_lock": [],
             "error": redact_sensitive_text(str(exc)),
         }

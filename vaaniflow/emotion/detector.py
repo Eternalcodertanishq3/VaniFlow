@@ -66,9 +66,7 @@ EMOTION_TTS_PARAMS = {
 }
 
 
-def _decode_mono_16k(
-    audio_bytes: bytes, *, use_librosa: bool = False
-) -> tuple[np.ndarray, int] | None:
+def _decode_mono_16k(audio_bytes: bytes, *, use_librosa: bool = False) -> tuple[np.ndarray, int] | None:
     """
     Decode raw audio bytes to a mono 16 kHz float32 waveform in [-1.0, 1.0].
 
@@ -166,10 +164,7 @@ def _decode_mono_16k(
             )
             if res.returncode == 0 and len(res.stdout) >= 2:
                 usable_bytes = (len(res.stdout) // 2) * 2
-                samples = (
-                    np.frombuffer(res.stdout[:usable_bytes], dtype=np.int16).astype(np.float32)
-                    / 32768.0
-                )
+                samples = np.frombuffer(res.stdout[:usable_bytes], dtype=np.int16).astype(np.float32) / 32768.0
                 if len(samples) > 0:
                     return samples, 16000
         except Exception:
@@ -419,9 +414,7 @@ class CalibratedProsodicSER:
         return best_label, max(0.0, min(1.0, confidence))
 
     @classmethod
-    def classify_audio(
-        cls, y: np.ndarray, sr: int
-    ) -> tuple[EmotionLabel, float, AcousticProsodicFeatures]:
+    def classify_audio(cls, y: np.ndarray, sr: int) -> tuple[EmotionLabel, float, AcousticProsodicFeatures]:
         """Extract features and classify a 16 kHz mono waveform."""
         feats = cls.extract_features(y, sr)
         label, confidence = cls.classify_features(

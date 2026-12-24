@@ -57,9 +57,7 @@ async def test_list_all_empty(repo):
 async def test_list_all_with_jobs(repo, sample_job):
     """List should return all saved jobs."""
     await repo.save(sample_job)
-    job2 = DubbingJob(
-        config=DubbingJobConfig(target_language=SupportedLanguage.BENGALI)
-    )
+    job2 = DubbingJob(config=DubbingJobConfig(target_language=SupportedLanguage.BENGALI))
     await repo.save(job2)
     jobs = await repo.list_all()
     assert len(jobs) == 2
@@ -96,9 +94,7 @@ async def test_fallback_mode_on_redis_failure():
     """If Redis is unavailable, should use in-memory fallback."""
     repo = DubbingJobRepository()
     repo._using_fallback = True  # Simulating Redis failure
-    job = DubbingJob(
-        config=DubbingJobConfig(target_language=SupportedLanguage.TAMIL)
-    )
+    job = DubbingJob(config=DubbingJobConfig(target_language=SupportedLanguage.TAMIL))
     result = await repo.save(job)
     assert result is True
     retrieved = await repo.get(job.job_id)
@@ -249,13 +245,13 @@ async def test_repo_redis_tls_kwargs_and_error_redaction(monkeypatch):
     repo = DubbingJobRepository()
 
     mock_client = MagicMock()
-    mock_client.ping = AsyncMock(
-        side_effect=ConnectionError("error on rediss://:repo_secret_pw@redis.local:6380")
-    )
+    mock_client.ping = AsyncMock(side_effect=ConnectionError("error on rediss://:repo_secret_pw@redis.local:6380"))
     mock_client.close = AsyncMock()
 
-    with patch("redis.asyncio.from_url", return_value=mock_client) as mock_from_url, \
-         patch("vaaniflow.repository.job_repository.log.warning") as mock_warn:
+    with (
+        patch("redis.asyncio.from_url", return_value=mock_client) as mock_from_url,
+        patch("vaaniflow.repository.job_repository.log.warning") as mock_warn,
+    ):
         client = await repo._get_redis()
 
     assert client is None

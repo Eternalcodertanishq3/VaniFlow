@@ -1,0 +1,38 @@
+# Overlay for Profile 3 (Air-Gapped Offline Bundle — zero external egress).
+# Usage: docker compose -f docker/docker-compose.yml -f docker/docker-compose.offline.yml up --build
+services:
+  api:
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile.offline
+    environment:
+      - OFFLINE_MODE=true
+      - STRICT_PRIVACY_MODE=true
+      - ALLOW_UNAUTHENTICATED_CONSUMER_FALLBACK=false
+      - HF_HUB_OFFLINE=1
+      - TRANSFORMERS_OFFLINE=1
+      - HF_DATASETS_OFFLINE=1
+    networks:
+      - offline_internal
+
+  worker:
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile.offline
+    environment:
+      - OFFLINE_MODE=true
+      - STRICT_PRIVACY_MODE=true
+      - ALLOW_UNAUTHENTICATED_CONSUMER_FALLBACK=false
+      - HF_HUB_OFFLINE=1
+      - TRANSFORMERS_OFFLINE=1
+      - HF_DATASETS_OFFLINE=1
+    networks:
+      - offline_internal
+
+  redis:
+    networks:
+      - offline_internal
+
+networks:
+  offline_internal:
+    internal: true

@@ -78,9 +78,7 @@ class DemucsAmbientPreserver:
         self.fallback_to_spectral = fallback_to_spectral
         self._model_manager = model_manager
         self._offline_mode = offline_mode
-        self._spectral_fallback = SpectralSeparator(
-            enabled=enabled, ambient_gain_db=ambient_gain_db
-        )
+        self._spectral_fallback = SpectralSeparator(enabled=enabled, ambient_gain_db=ambient_gain_db)
         self._demucs_available = self._check_demucs()
         self._separator: Any = None
         self._load_lock = asyncio.Lock()
@@ -99,11 +97,7 @@ class DemucsAmbientPreserver:
         return has_demucs and has_torch and has_torchaudio
 
     def _resolve_offline(self) -> bool:
-        return (
-            bool(settings.offline_mode)
-            if self._offline_mode is None
-            else bool(self._offline_mode)
-        )
+        return bool(settings.offline_mode) if self._offline_mode is None else bool(self._offline_mode)
 
     @staticmethod
     def _build_htdemucs_from_dir(model_dir: Path) -> Any:
@@ -203,10 +197,7 @@ class DemucsAmbientPreserver:
                 reason=str(err),
             )
 
-        if local_dir is not None and (
-            (local_dir / "htdemucs.safetensors").is_file()
-            or any(local_dir.glob("*.th"))
-        ):
+        if local_dir is not None and ((local_dir / "htdemucs.safetensors").is_file() or any(local_dir.glob("*.th"))):
             model = self._build_htdemucs_from_dir(local_dir)
             self._separator = model
             log.info("htdemucs_loaded_local", model_dir=str(local_dir))
@@ -300,9 +291,7 @@ class DemucsAmbientPreserver:
         ffmpeg_path = shutil.which("ffmpeg")
         dur_s = await asyncio.to_thread(_read_wav_duration_sec, input_path)
         chunk_sec = float(
-            chunk_seconds
-            if chunk_seconds is not None
-            else getattr(settings, "demucs_chunk_seconds", 240.0)
+            chunk_seconds if chunk_seconds is not None else getattr(settings, "demucs_chunk_seconds", 240.0)
         )
 
         # Short audio or missing ffmpeg: run standard path directly
@@ -421,20 +410,14 @@ class DemucsAmbientPreserver:
             await _concat_wavs(vox_chunks, vocals_path)
             if any_ambient:
                 first_amb = next((ap_opt for ap_opt, _ in amb_entries if ap_opt is not None), None)
-                amb_sr = (
-                    await asyncio.to_thread(_read_wav_sample_rate, first_amb)
-                    if first_amb is not None
-                    else 44100
-                )
+                amb_sr = await asyncio.to_thread(_read_wav_sample_rate, first_amb) if first_amb is not None else 44100
                 amb_chunks: list[Path] = []
                 for idx, (ap_opt, slot_dur_s) in enumerate(amb_entries):
                     if ap_opt is not None:
                         amb_chunks.append(ap_opt)
                     elif slot_dur_s > 0.0:
                         sil_ap = td_path / f"amb_sil_{idx:04d}.wav"
-                        await asyncio.to_thread(
-                            _write_silence_wav, sil_ap, slot_dur_s * 1000.0, amb_sr
-                        )
+                        await asyncio.to_thread(_write_silence_wav, sil_ap, slot_dur_s * 1000.0, amb_sr)
                         amb_chunks.append(sil_ap)
                 await _concat_wavs(amb_chunks, ambient_path)
             else:
@@ -523,9 +506,7 @@ class DemucsAmbientPreserver:
                 weights[:, :, :fade_in] = torch.linspace(0.0, 1.0, fade_in, dtype=waveform.dtype)
             if end < total_samples and overlap_samples > 0:
                 fade_out = min(overlap_samples, clen)
-                weights[:, :, -fade_out:] *= torch.linspace(
-                    1.0, 0.0, fade_out, dtype=waveform.dtype
-                )
+                weights[:, :, -fade_out:] *= torch.linspace(1.0, 0.0, fade_out, dtype=waveform.dtype)
 
             accum[:, :, pos:end] += est * weights
             weight_sum[:, :, pos:end] += weights
@@ -555,17 +536,13 @@ class DemucsAmbientPreserver:
                         stereo = data[:, :2].T
                     if int(file_sr) != 44100:
                         g = math.gcd(int(file_sr), 44100)
-                        stereo = resample_poly(
-                            stereo, 44100 // g, int(file_sr) // g, axis=-1
-                        ).astype(np.float32)
+                        stereo = resample_poly(stereo, 44100 // g, int(file_sr) // g, axis=-1).astype(np.float32)
                     audio_stereo = stereo
             except Exception:
                 audio_stereo = None
 
         if audio_stereo is None:
-            audio_stereo, sr = _decode_audio_to_float32(
-                audio_bytes, target_sr=44100, target_channels=2
-            )
+            audio_stereo, sr = _decode_audio_to_float32(audio_bytes, target_sr=44100, target_channels=2)
 
         # waveform shape: (channels, samples)
         waveform = torch.from_numpy(np.ascontiguousarray(audio_stereo))

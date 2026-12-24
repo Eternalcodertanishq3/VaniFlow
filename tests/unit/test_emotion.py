@@ -74,8 +74,11 @@ def test_emotion_tts_params_complete():
 def test_classify_emotion_excited(preserver):
     """High energy + fast tempo + high pitch → excited."""
     result = preserver._classify_emotion(
-        pitch_mean=250, energy_rms=0.12,
-        tempo=180, spectral_centroid=3500, zcr=0.1,
+        pitch_mean=250,
+        energy_rms=0.12,
+        tempo=180,
+        spectral_centroid=3500,
+        zcr=0.1,
     )
     assert result == EmotionLabel.EXCITED
 
@@ -83,8 +86,11 @@ def test_classify_emotion_excited(preserver):
 def test_classify_emotion_sad(preserver):
     """Low pitch + slow tempo + low energy → sad."""
     result = preserver._classify_emotion(
-        pitch_mean=100, energy_rms=0.01,
-        tempo=70, spectral_centroid=1500, zcr=0.02,
+        pitch_mean=100,
+        energy_rms=0.01,
+        tempo=70,
+        spectral_centroid=1500,
+        zcr=0.02,
     )
     assert result == EmotionLabel.SAD
 
@@ -92,8 +98,11 @@ def test_classify_emotion_sad(preserver):
 def test_classify_emotion_neutral(preserver):
     """Mid-range features → neutral."""
     result = preserver._classify_emotion(
-        pitch_mean=170, energy_rms=0.05,
-        tempo=120, spectral_centroid=2000, zcr=0.05,
+        pitch_mean=170,
+        energy_rms=0.05,
+        tempo=120,
+        spectral_centroid=2000,
+        zcr=0.05,
     )
     assert result == EmotionLabel.NEUTRAL
 
@@ -205,8 +214,10 @@ async def test_neural_preserver_emits_warning_on_rule_based_fallback(neural_pres
     """NeuralEmotionPreserver emits WARNING telemetry when falling back to rule-based detection."""
     wav_bytes = _make_energetic_wav_bytes(duration_s=0.8)
 
-    with patch.object(neural_preserver, "_check_dependencies", return_value=False), \
-         patch("vaaniflow.emotion.neural_detector.log.warning") as mock_warn:
+    with (
+        patch.object(neural_preserver, "_check_dependencies", return_value=False),
+        patch("vaaniflow.emotion.neural_detector.log.warning") as mock_warn,
+    ):
         result = await neural_preserver.detect(wav_bytes, language="hi")
 
     assert isinstance(result, EmotionResult)
@@ -230,8 +241,10 @@ def test_decode_mono_16k_ffmpeg_enforces_nostdin_and_protocol_whitelist():
         res.stderr = b""
         return res
 
-    with patch("vaaniflow.emotion.detector.shutil.which", return_value="ffmpeg"), \
-         patch("vaaniflow.emotion.detector.subprocess.run", side_effect=fake_run):
+    with (
+        patch("vaaniflow.emotion.detector.shutil.which", return_value="ffmpeg"),
+        patch("vaaniflow.emotion.detector.subprocess.run", side_effect=fake_run),
+    ):
         decoded = _decode_mono_16k(b"ID3\x04\x00" + b"\x00" * 64, use_librosa=False)
 
     assert decoded is not None

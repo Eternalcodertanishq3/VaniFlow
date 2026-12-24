@@ -2,6 +2,7 @@
 Unit tests for SmartSegmentBoundaryOptimizer.
 Tests segment merging, gap constraint, word limit.
 """
+
 from unittest.mock import patch
 
 import pytest
@@ -26,11 +27,17 @@ def fragmented_transcription():
     return TranscriptionResult(
         segments=[
             AudioSegment(
-                index=0, start_ms=0, end_ms=1500, duration_ms=1500,
+                index=0,
+                start_ms=0,
+                end_ms=1500,
+                duration_ms=1500,
                 original_text="The quick brown fox",
             ),
             AudioSegment(
-                index=1, start_ms=1600, end_ms=3000, duration_ms=1400,
+                index=1,
+                start_ms=1600,
+                end_ms=3000,
+                duration_ms=1400,
                 original_text="jumped over the lazy dog.",
             ),
         ],
@@ -46,11 +53,17 @@ def complete_sentences_transcription():
     return TranscriptionResult(
         segments=[
             AudioSegment(
-                index=0, start_ms=0, end_ms=2000, duration_ms=2000,
+                index=0,
+                start_ms=0,
+                end_ms=2000,
+                duration_ms=2000,
                 original_text="Hello world.",
             ),
             AudioSegment(
-                index=1, start_ms=2500, end_ms=5000, duration_ms=2500,
+                index=1,
+                start_ms=2500,
+                end_ms=5000,
+                duration_ms=2500,
                 original_text="This is a test.",
             ),
         ],
@@ -66,11 +79,17 @@ def large_gap_transcription():
     return TranscriptionResult(
         segments=[
             AudioSegment(
-                index=0, start_ms=0, end_ms=1000, duration_ms=1000,
+                index=0,
+                start_ms=0,
+                end_ms=1000,
+                duration_ms=1000,
                 original_text="First part",
             ),
             AudioSegment(
-                index=1, start_ms=2500, end_ms=4000, duration_ms=1500,
+                index=1,
+                start_ms=2500,
+                end_ms=4000,
+                duration_ms=1500,
                 original_text="second part after long pause",
             ),
         ],
@@ -91,11 +110,17 @@ async def test_disabled_returns_unchanged(disabled_optimizer, fragmented_transcr
 async def test_single_segment_unchanged(optimizer):
     """Single segment should be returned unchanged."""
     transcription = TranscriptionResult(
-        segments=[AudioSegment(
-            index=0, start_ms=0, end_ms=2000, duration_ms=2000,
-            original_text="Hello world.",
-        )],
-        source_language="en", total_duration_ms=2000,
+        segments=[
+            AudioSegment(
+                index=0,
+                start_ms=0,
+                end_ms=2000,
+                duration_ms=2000,
+                original_text="Hello world.",
+            )
+        ],
+        source_language="en",
+        total_duration_ms=2000,
         provider_used=TranscriptionProvider.WHISPER,
     )
     result = await optimizer.optimize(transcription)
@@ -114,7 +139,7 @@ async def test_spacy_unavailable_returns_unchanged(fragmented_transcription):
     """If spaCy is not installed, return unchanged."""
     optimizer = SmartSegmentBoundaryOptimizer(enabled=True)
     optimizer._nlp = None
-    with patch.object(optimizer, '_get_nlp', return_value=None):
+    with patch.object(optimizer, "_get_nlp", return_value=None):
         result = await optimizer.optimize(fragmented_transcription)
         assert len(result.segments) == 2
 

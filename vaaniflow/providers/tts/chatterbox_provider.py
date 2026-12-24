@@ -108,9 +108,7 @@ class ChatterboxTTSProvider(BaseTTSProvider):
 
     async def synthesize(self, request: TTSSynthesisRequest) -> TTSSynthesisResponse:
         if not request.clone_consent_attested:
-            raise TTSError(
-                "Chatterbox voice cloning requires explicit clone_consent_attested=True"
-            )
+            raise TTSError("Chatterbox voice cloning requires explicit clone_consent_attested=True")
         lang = str(request.language).strip().lower()
         if not self.supports_language(lang):
             raise TTSError(f"Chatterbox does not support language '{lang}'")

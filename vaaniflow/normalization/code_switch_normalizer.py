@@ -86,9 +86,7 @@ COMMON_CODE_SWITCH_PHRASES: dict[str, str] = {
 }
 
 _SSML_CAPABLE_TTS_PROVIDERS: frozenset[str] = frozenset()
-_NATIVE_CODE_SWITCH_TTS_PROVIDERS: frozenset[str] = frozenset(
-    {"sarvam", "indic_parler", "indicf5", "chatterbox"}
-)
+_NATIVE_CODE_SWITCH_TTS_PROVIDERS: frozenset[str] = frozenset({"sarvam", "indic_parler", "indicf5", "chatterbox"})
 
 
 class CodeSwitchNormalizer:
@@ -200,12 +198,7 @@ class CodeSwitchNormalizer:
 
             # Skip tokens that are already inside or form an [EN:…] marker
             prefix = text[max(0, start - 4) : start]
-            is_en_tag_label = (
-                token == "EN"
-                and start > 0
-                and text[start - 1] == "["
-                and text[end : end + 1] == ":"
-            )
+            is_en_tag_label = token == "EN" and start > 0 and text[start - 1] == "[" and text[end : end + 1] == ":"
             if prefix.endswith("[EN:") or is_en_tag_label:
                 parts.append(token)
                 last_end = end

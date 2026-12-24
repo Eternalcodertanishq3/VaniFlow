@@ -237,28 +237,20 @@ class SpeakerDiarizer:
         if self._embed_session is not None or self._load_attempted:
             return self._embed_session
         self._load_attempted = True
-        is_offline = (
-            bool(settings.offline_mode)
-            if self._offline_mode is None
-            else bool(self._offline_mode)
-        )
+        is_offline = bool(settings.offline_mode) if self._offline_mode is None else bool(self._offline_mode)
         try:
             manager = self._model_manager or ModelManager(
                 manifest_path=settings.model_manifest_path,
                 models_dir=settings.models_dir,
                 offline_mode=is_offline,
             )
-            model_dir = manager.resolve_verified_path(
-                self.EMBEDDER_MODEL_ID, offline_mode=is_offline
-            )
+            model_dir = manager.resolve_verified_path(self.EMBEDDER_MODEL_ID, offline_mode=is_offline)
             onnx_path = model_dir / "onnx" / "model.onnx"
             if not onnx_path.exists():
                 return None
             import onnxruntime as ort
 
-            self._embed_session = ort.InferenceSession(
-                str(onnx_path), providers=["CPUExecutionProvider"]
-            )
+            self._embed_session = ort.InferenceSession(str(onnx_path), providers=["CPUExecutionProvider"])
             log.info("wespeaker_onnx_loaded", path=str(onnx_path))
         except Exception as err:
             log.debug("wespeaker_unavailable_using_acoustic_fallback", reason=str(err))
@@ -292,8 +284,7 @@ class SpeakerDiarizer:
         if samples.size < n_fft:
             samples = np.pad(samples, (0, n_fft - samples.size))
         frames = [
-            np.abs(np.fft.rfft(samples[i : i + n_fft] * win)) ** 2
-            for i in range(0, samples.size - n_fft + 1, hop)
+            np.abs(np.fft.rfft(samples[i : i + n_fft] * win)) ** 2 for i in range(0, samples.size - n_fft + 1, hop)
         ]
         power = np.stack(frames, axis=0)  # [T, F]
         freqs = np.fft.rfftfreq(n_fft, d=1.0 / float(sample_rate))
@@ -350,9 +341,7 @@ class SpeakerDiarizer:
         if samples.size == 0 or not speech_regions:
             return DiarizationResult(backend_used="empty")
 
-        active_registry = registry or SpeakerRegistry(
-            similarity_threshold=self.similarity_threshold
-        )
+        active_registry = registry or SpeakerRegistry(similarity_threshold=self.similarity_threshold)
         chunk_ms = self.chunk_seconds * 1000.0
 
         # Group detected speech regions into chunks for bounded memory & cross-chunk Re-ID testing
@@ -392,7 +381,7 @@ class SpeakerDiarizer:
                     mean_emb, f0_hz=med_f0, weight=max(0.5, total_dur / 1000.0)
                 )
 
-            for reg, lbl in zip(valid_regions, local_labels):
+            for reg, lbl in zip(valid_regions, local_labels, strict=True):
                 turns.append(
                     DiarizationTurn(
                         start_ms=reg.start_ms,

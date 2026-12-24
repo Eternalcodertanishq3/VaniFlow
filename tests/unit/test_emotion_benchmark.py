@@ -50,6 +50,7 @@ async def test_calibrated_prosodic_ser_benchmark_macro_f1():
         assert metrics.per_class[label.value]["f1"] >= 0.60
 
 
+@pytest.mark.slow_models
 @pytest.mark.asyncio
 async def test_neural_calibrated_ser_offline_benchmark_macro_f1():
     """NeuralEmotionPreserver (offline calibrated path) achieves macro-F1 >= 0.70 with zero network."""
@@ -60,6 +61,7 @@ async def test_neural_calibrated_ser_offline_benchmark_macro_f1():
         assert metrics.per_class[label.value]["f1"] >= 0.60
 
 
+@pytest.mark.slow_models
 @pytest.mark.asyncio
 async def test_validate_emotion_classifier_script_exits_zero(capsys):
     """scripts/validate_emotion_classifier.py runs cleanly and returns exit code 0."""

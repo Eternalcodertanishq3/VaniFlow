@@ -117,8 +117,8 @@ class AssemblyAIProvider(BaseTranscriptionProvider):
 
         except (RateLimitError, AuthenticationError, ProviderServerError, ProviderTimeoutError):
             raise
-        except asyncio.TimeoutError:
-            raise ProviderTimeoutError(self.provider_name, "Request timed out")
+        except asyncio.TimeoutError as e:
+            raise ProviderTimeoutError(self.provider_name, "Request timed out") from e
         except Exception as e:
             raise TranscriptionError(f"AssemblyAI transcription failed: {e}") from e
         finally:
@@ -148,12 +148,15 @@ class AssemblyAIProvider(BaseTranscriptionProvider):
         def _read_chunk(fh: Any) -> bytes:
             return fh.read(chunk_size)
 
-        with open(audio_path, "rb") as fh:
+        fh = await asyncio.to_thread(open, audio_path, "rb")
+        try:
             while True:
                 chunk = await asyncio.to_thread(_read_chunk, fh)
                 if not chunk:
                     break
                 yield chunk
+        finally:
+            await asyncio.to_thread(fh.close)
 
     async def _upload_file(self, session: aiohttp.ClientSession, audio_path: Path) -> str:
         """Upload audio file to AssemblyAI (off-loop read for <=1 MiB, async chunk stream above)."""

@@ -134,18 +134,45 @@ def _create_synthetic_mp4(mp4_path: Path, duration_s: float = 2.0) -> Path:
     return mp4_path
 
 
-def _create_synthetic_manifest_and_models(tmp_path: Path, model_specs: dict[str, dict[str, bytes]]) -> tuple[Path, Path]:
+def _create_synthetic_manifest_and_models(
+    tmp_path: Path, model_specs: dict[str, dict[str, bytes]]
+) -> tuple[Path, Path]:
     """Write a schema-valid manifest.json + matching model files for ModelManager."""
     models_dir = tmp_path / "models"
     models_dir.mkdir(parents=True, exist_ok=True)
     manifest_entries = []
 
     meta_map = {
-        "faster-whisper-large-v3-turbo": ("mobiuslabsgmbh/faster-whisper-large-v3-turbo", "0a363e9161cbc7ed1431c9597a8ceaf0c4f78fcf", "ctranslate2", "asr"),
-        "indic-conformer-600m": ("ai4bharat/indic-conformer-600m-multilingual", "2a77d305038dfc502fd9464e7d028b90381976cb", "onnx", "asr"),
-        "indictrans2-en-indic-1b": ("ai4bharat/indictrans2-en-indic-1B", "89cd0007fd7b9e0693a2fd4404d187e07dac79fd", "ctranslate2", "mt"),
-        "indictrans2-indic-en-1b": ("ai4bharat/indictrans2-indic-en-1B", "ac3daf0ecd37be3b6957764a9179ab2b07fa9d6a", "ctranslate2", "mt"),
-        "indic-parler-tts": ("ai4bharat/indic-parler-tts", "660bc53c64ae83150613264111708a0465211237", "safetensors", "tts"),
+        "faster-whisper-large-v3-turbo": (
+            "mobiuslabsgmbh/faster-whisper-large-v3-turbo",
+            "0a363e9161cbc7ed1431c9597a8ceaf0c4f78fcf",
+            "ctranslate2",
+            "asr",
+        ),
+        "indic-conformer-600m": (
+            "ai4bharat/indic-conformer-600m-multilingual",
+            "2a77d305038dfc502fd9464e7d028b90381976cb",
+            "onnx",
+            "asr",
+        ),
+        "indictrans2-en-indic-1b": (
+            "ai4bharat/indictrans2-en-indic-1B",
+            "89cd0007fd7b9e0693a2fd4404d187e07dac79fd",
+            "ctranslate2",
+            "mt",
+        ),
+        "indictrans2-indic-en-1b": (
+            "ai4bharat/indictrans2-indic-en-1B",
+            "ac3daf0ecd37be3b6957764a9179ab2b07fa9d6a",
+            "ctranslate2",
+            "mt",
+        ),
+        "indic-parler-tts": (
+            "ai4bharat/indic-parler-tts",
+            "660bc53c64ae83150613264111708a0465211237",
+            "safetensors",
+            "tts",
+        ),
     }
 
     for mid, files_dict in model_specs.items():
@@ -753,6 +780,7 @@ async def test_api_offline_jobs_defaults_rejections_and_health_endpoints(tmp_pat
     async with httpx.AsyncClient(transport=transport, base_url="http://localhost") as aclient:
         cold_load = asyncio.create_task(asyncio.to_thread(time.sleep, 0.15))
         try:
+
             async def ping():
                 t0 = time.perf_counter()
                 r = await aclient.get("/health/")
@@ -849,9 +877,7 @@ async def test_translate_back_translation_acquires_reverse_mt_lease_under_6gb_bu
     async def tracked_acquire(model_id, required_vram_gb, loader_fn, unloader_fn=None):
         async with orig_acquire(model_id, required_vram_gb, loader_fn, unloader_fn) as obj:
             acquired_sequence.append((model_id, required_vram_gb, lease_mgr.used_vram_gb))
-            assert lease_mgr.used_vram_gb <= 6.0, (
-                f"VRAM ceiling exceeded: {lease_mgr.used_vram_gb} GB on {model_id}"
-            )
+            assert lease_mgr.used_vram_gb <= 6.0, f"VRAM ceiling exceeded: {lease_mgr.used_vram_gb} GB on {model_id}"
             yield obj
 
     lease_mgr.acquire = tracked_acquire  # type: ignore[method-assign]

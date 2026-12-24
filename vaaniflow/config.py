@@ -70,9 +70,7 @@ class Settings(BaseSettings):
     back_translation_enabled: bool = Field(default=True, alias="BACK_TRANSLATION_ENABLED")
     back_translation_threshold: float = Field(default=0.30, alias="BACK_TRANSLATION_THRESHOLD")
     boundary_optimization_enabled: bool = Field(default=True, alias="BOUNDARY_OPTIMIZATION_ENABLED")
-    pronunciation_correction_enabled: bool = Field(
-        default=True, alias="PRONUNCIATION_CORRECTION_ENABLED"
-    )
+    pronunciation_correction_enabled: bool = Field(default=True, alias="PRONUNCIATION_CORRECTION_ENABLED")
     ambient_separation_enabled: bool = Field(default=True, alias="AMBIENT_SEPARATION_ENABLED")
     emotion_model_english: str = Field(
         default="ehcalabres/wav2vec2-lg-xlsr-en-speech-emotion-recognition",
@@ -89,9 +87,7 @@ class Settings(BaseSettings):
 
     # Phase 3: Showcase features
     lipsync_export_enabled: bool = Field(default=False, alias="LIPSYNC_EXPORT_ENABLED")
-    code_switch_normalization_enabled: bool = Field(
-        default=True, alias="CODE_SWITCH_NORMALIZATION_ENABLED"
-    )
+    code_switch_normalization_enabled: bool = Field(default=True, alias="CODE_SWITCH_NORMALIZATION_ENABLED")
     subtitle_generation_enabled: bool = Field(default=True, alias="SUBTITLE_GENERATION_ENABLED")
 
     # API Security & Auth
@@ -116,29 +112,21 @@ class Settings(BaseSettings):
         default=False, alias="ALLOW_UNAUTHENTICATED_CONSUMER_FALLBACK"
     )
     rate_limit_jobs_per_minute: int = Field(default=20, alias="RATE_LIMIT_JOBS_PER_MINUTE")
-    rate_limit_auth_failures_per_minute: int = Field(
-        default=20, alias="RATE_LIMIT_AUTH_FAILURES_PER_MINUTE"
-    )
+    rate_limit_auth_failures_per_minute: int = Field(default=20, alias="RATE_LIMIT_AUTH_FAILURES_PER_MINUTE")
     max_concurrent_jobs_per_tenant: int = Field(default=5, alias="MAX_CONCURRENT_JOBS_PER_TENANT")
     max_concurrent_jobs_global: int = Field(default=10, alias="MAX_CONCURRENT_JOBS_GLOBAL")
 
     # Upload limits & Phase 6 long-form streaming / concurrency
     max_upload_size_mb: int = Field(default=2048, alias="MAX_UPLOAD_SIZE_MB")
-    upload_chunk_timeout_seconds: float = Field(
-        default=30.0, gt=0.0, alias="UPLOAD_CHUNK_TIMEOUT_SECONDS"
-    )
+    upload_chunk_timeout_seconds: float = Field(default=30.0, gt=0.0, alias="UPLOAD_CHUNK_TIMEOUT_SECONDS")
     max_audio_bytes: int = Field(default=524_288_000, alias="MAX_AUDIO_BYTES")  # 500MB
     allowed_upload_formats: str = Field(
         default=".mp3,.mp4,.wav,.webm,.ogg,.m4a,.flac,.mkv",
         alias="ALLOWED_UPLOAD_FORMATS",
     )
-    max_provider_concurrency: int = Field(
-        default=6, ge=1, le=64, alias="MAX_PROVIDER_CONCURRENCY"
-    )
+    max_provider_concurrency: int = Field(default=6, ge=1, le=64, alias="MAX_PROVIDER_CONCURRENCY")
     demucs_chunk_seconds: float = Field(default=240.0, ge=10.0, alias="DEMUCS_CHUNK_SECONDS")
-    subtitle_max_chars_per_line: int = Field(
-        default=42, ge=16, le=80, alias="SUBTITLE_MAX_CHARS_PER_LINE"
-    )
+    subtitle_max_chars_per_line: int = Field(default=42, ge=16, le=80, alias="SUBTITLE_MAX_CHARS_PER_LINE")
     subtitle_max_lines: int = Field(default=2, ge=1, le=4, alias="SUBTITLE_MAX_LINES")
 
     # Sarvam Model Versions
@@ -158,20 +146,12 @@ class Settings(BaseSettings):
     # Phase 5: Multi-Speaker Diarization, Forced Alignment, Voice Cloning & Indic NLP
     diarization_enabled: bool = Field(default=True, alias="DIARIZATION_ENABLED")
     diarization_chunk_seconds: float = Field(default=300.0, gt=0.0, alias="DIARIZATION_CHUNK_SECONDS")
-    speaker_similarity_threshold: float = Field(
-        default=0.72, ge=0.0, le=1.0, alias="SPEAKER_SIMILARITY_THRESHOLD"
-    )
+    speaker_similarity_threshold: float = Field(default=0.72, ge=0.0, le=1.0, alias="SPEAKER_SIMILARITY_THRESHOLD")
     forced_alignment_enabled: bool = Field(default=True, alias="FORCED_ALIGNMENT_ENABLED")
     direct_semantic_qe_enabled: bool = Field(default=False, alias="DIRECT_SEMANTIC_QE_ENABLED")
-    sarvam_max_translation_concurrency: int = Field(
-        default=5, ge=1, le=20, alias="SARVAM_MAX_TRANSLATION_CONCURRENCY"
-    )
-    sarvam_odia_fallback_enabled: bool = Field(
-        default=True, alias="SARVAM_ODIA_FALLBACK_ENABLED"
-    )
-    sarvam_tts_temperature: float = Field(
-        default=0.6, ge=0.01, le=1.0, alias="SARVAM_TTS_TEMPERATURE"
-    )
+    sarvam_max_translation_concurrency: int = Field(default=5, ge=1, le=20, alias="SARVAM_MAX_TRANSLATION_CONCURRENCY")
+    sarvam_odia_fallback_enabled: bool = Field(default=True, alias="SARVAM_ODIA_FALLBACK_ENABLED")
+    sarvam_tts_temperature: float = Field(default=0.6, ge=0.01, le=1.0, alias="SARVAM_TTS_TEMPERATURE")
     allow_cpu_voice_cloning: bool = Field(default=False, alias="ALLOW_CPU_VOICE_CLONING")
 
     @field_validator("hardware_tier")
@@ -179,9 +159,7 @@ class Settings(BaseSettings):
     def validate_hardware_tier(cls, v: str) -> str:
         normalized = v.strip().lower()
         if normalized not in VALID_HARDWARE_TIERS:
-            raise ValueError(
-                f"Invalid hardware_tier '{v}'; must be one of {sorted(VALID_HARDWARE_TIERS)}"
-            )
+            raise ValueError(f"Invalid hardware_tier '{v}'; must be one of {sorted(VALID_HARDWARE_TIERS)}")
         return normalized
 
     model_config = {

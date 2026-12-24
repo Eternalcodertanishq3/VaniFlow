@@ -22,9 +22,7 @@ from vaaniflow.runtime.hardware_profile import HardwareProfiler
 
 log = structlog.get_logger(__name__)
 
-INDIC_F5_SUPPORTED_LANGUAGES = frozenset(
-    {"hi", "bn", "te", "mr", "ta", "gu", "kn", "ml", "pa", "or"}
-)
+INDIC_F5_SUPPORTED_LANGUAGES = frozenset({"hi", "bn", "te", "mr", "ta", "gu", "kn", "ml", "pa", "or"})
 
 
 def _float_pcm_to_wav(samples: np.ndarray, sample_rate: int = 24000) -> bytes:
@@ -110,9 +108,7 @@ class IndicF5TTSProvider(BaseTTSProvider):
 
     async def synthesize(self, request: TTSSynthesisRequest) -> TTSSynthesisResponse:
         if not request.clone_consent_attested:
-            raise TTSError(
-                "IndicF5 voice cloning requires explicit clone_consent_attested=True"
-            )
+            raise TTSError("IndicF5 voice cloning requires explicit clone_consent_attested=True")
         lang = str(request.language).strip().lower()
         if not self.supports_language(lang):
             raise TTSError(f"IndicF5 does not support language '{lang}'")

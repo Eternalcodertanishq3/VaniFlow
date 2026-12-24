@@ -186,9 +186,7 @@ def _load_waveform_16k_mono(audio_path: Path) -> tuple[np.ndarray, int]:
             except Exception as exc:
                 raise TranscriptionError(f"Failed to read WAV file {audio_path}: {exc}") from exc
         else:
-            raise TranscriptionError(
-                f"Cannot decode audio format '{audio_path.suffix}' without soundfile"
-            )
+            raise TranscriptionError(f"Cannot decode audio format '{audio_path.suffix}' without soundfile")
 
     if samples.ndim > 1:
         samples = samples.mean(axis=1).astype(np.float32)
@@ -229,9 +227,7 @@ def chunk_speech_by_energy(
         return [(0, total_samples)]
 
     n_frames = 1 + (total_samples - win_samples) // hop_samples
-    frames = np.lib.stride_tricks.sliding_window_view(waveform, win_samples)[::hop_samples][
-        :n_frames
-    ]
+    frames = np.lib.stride_tricks.sliding_window_view(waveform, win_samples)[::hop_samples][:n_frames]
     rms = np.sqrt(np.mean(frames.astype(np.float64) ** 2, axis=1))
 
     peak_rms = float(np.percentile(rms, 95)) if rms.size else 0.0
@@ -343,9 +339,7 @@ class IndicConformerProvider(BaseTranscriptionProvider):
 
     def _resolve_ort_providers(self) -> list[str]:
         profile = self._get_hardware_profile()
-        device = self._explicit_device or (
-            "cuda" if profile.gpu_backend == "cuda" else "cpu"
-        )
+        device = self._explicit_device or ("cuda" if profile.gpu_backend == "cuda" else "cpu")
         if device == "cuda":
             return ["CUDAExecutionProvider", "CPUExecutionProvider"]
         return ["CPUExecutionProvider"]
@@ -395,9 +389,7 @@ class IndicConformerProvider(BaseTranscriptionProvider):
         )
 
         try:
-            model_dir = mgr.resolve_verified_path(
-                INDIC_CONFORMER_MODEL_ID, offline_mode=offline_mode
-            )
+            model_dir = mgr.resolve_verified_path(INDIC_CONFORMER_MODEL_ID, offline_mode=offline_mode)
         except ConfigurationError as exc:
             raise TranscriptionError(
                 f"IndicConformer model '{INDIC_CONFORMER_MODEL_ID}' is unavailable or failed "
@@ -411,21 +403,13 @@ class IndicConformerProvider(BaseTranscriptionProvider):
         if not encoder_path.is_file():
             raise TranscriptionError(f"Missing IndicConformer encoder ONNX: {encoder_path}")
         if not ctc_path.is_file() and not joint_enc_path.is_file():
-            raise TranscriptionError(
-                f"Missing IndicConformer decoder ONNX ({ctc_path} or {joint_enc_path})"
-            )
+            raise TranscriptionError(f"Missing IndicConformer decoder ONNX ({ctc_path} or {joint_enc_path})")
 
         ort_providers = self._resolve_ort_providers()
         try:
             encoder = self._create_onnx_session(encoder_path, ort_providers)
-            ctc_decoder = (
-                self._create_onnx_session(ctc_path, ort_providers) if ctc_path.is_file() else None
-            )
-            joint_enc = (
-                self._create_onnx_session(joint_enc_path, ort_providers)
-                if joint_enc_path.is_file()
-                else None
-            )
+            ctc_decoder = self._create_onnx_session(ctc_path, ort_providers) if ctc_path.is_file() else None
+            joint_enc = self._create_onnx_session(joint_enc_path, ort_providers) if joint_enc_path.is_file() else None
         except Exception as exc:
             raise TranscriptionError(f"Failed to load IndicConformer ONNX session: {exc}") from exc
 
@@ -459,9 +443,7 @@ class IndicConformerProvider(BaseTranscriptionProvider):
             return self._sessions
 
     def supports_language(self, language_code: str) -> bool:
-        normalized = (
-            language_code.value if hasattr(language_code, "value") else str(language_code)
-        ).strip().lower()
+        normalized = (language_code.value if hasattr(language_code, "value") else str(language_code)).strip().lower()
         return normalized in INDIC_CONFORMER_SUPPORTED_LANGUAGES
 
     @staticmethod
@@ -512,9 +494,7 @@ class IndicConformerProvider(BaseTranscriptionProvider):
             if post_net is None:
                 post_path = sessions.model_dir / "assets" / f"joint_post_net_{lang}.onnx"
                 if post_path.is_file():
-                    post_net = self._create_onnx_session(
-                        post_path, self._resolve_ort_providers()
-                    )
+                    post_net = self._create_onnx_session(post_path, self._resolve_ort_providers())
                     sessions.joint_post_nets[lang] = post_net
 
             if post_net is not None:
@@ -626,8 +606,8 @@ class IndicConformerProvider(BaseTranscriptionProvider):
     async def transcribe(self, audio_path: Path, source_language: str) -> TranscriptionResult:
         """Transcribe Indic audio (including Odia 'or') locally via ONNX Runtime."""
         source_code = (
-            source_language.value if hasattr(source_language, "value") else str(source_language)
-        ).strip().lower()
+            (source_language.value if hasattr(source_language, "value") else str(source_language)).strip().lower()
+        )
 
         if not self.supports_language(source_code):
             raise TranscriptionError(
@@ -660,9 +640,7 @@ class IndicConformerProvider(BaseTranscriptionProvider):
                 )
 
             if total_duration_ms <= 0.0:
-                total_duration_ms = waveform_duration_ms or (
-                    segments[-1].end_ms if segments else 0.0
-                )
+                total_duration_ms = waveform_duration_ms or (segments[-1].end_ms if segments else 0.0)
 
             log.info(
                 "indic_conformer_transcription_done",

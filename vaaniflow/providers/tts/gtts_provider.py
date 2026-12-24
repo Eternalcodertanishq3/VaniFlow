@@ -50,9 +50,7 @@ class GTTSProvider(BaseTTSProvider):
             raise TTSError("gTTS consumer endpoint is blocked by STRICT_PRIVACY_MODE")
 
         try:
-            audio_bytes = await asyncio.to_thread(
-                self._synthesize_sync, request.text, request.language
-            )
+            audio_bytes = await asyncio.to_thread(self._synthesize_sync, request.text, request.language)
 
             return TTSSynthesisResponse(
                 audio_bytes=audio_bytes,
@@ -61,7 +59,7 @@ class GTTSProvider(BaseTTSProvider):
             )
 
         except Exception as e:
-            raise TTSError(f"gTTS synthesis failed: {e}")
+            raise TTSError(f"gTTS synthesis failed: {e}") from e
 
     def _synthesize_sync(self, text: str, language: str) -> bytes:
         """Synchronous gTTS synthesis — runs in thread pool."""

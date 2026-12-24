@@ -45,7 +45,7 @@ def compute_sha256(file_path: Path, chunk_size: int = 1024 * 1024) -> tuple[int,
 def compute_git_blob_sha1(file_path: Path, chunk_size: int = 1024 * 1024) -> tuple[int, str]:
     """Stream a file and return (byte_size, lowercase_git_blob_sha1)."""
     total_bytes = file_path.stat().st_size
-    digest = hashlib.sha1(f"blob {total_bytes}\0".encode("ascii"))
+    digest = hashlib.sha1(f"blob {total_bytes}\0".encode("ascii"), usedforsecurity=False)
     with file_path.open("rb") as fh:
         while True:
             chunk = fh.read(chunk_size)
@@ -127,24 +127,15 @@ def _convert_htdemucs_th_to_safetensors(th_path: Path, target_dir: Path) -> Path
         meta_payload = {
             "klass": "demucs.htdemucs.HTDemucs",
             "args": [float(a) if isinstance(a, fractions.Fraction) else a for a in args],
-            "kwargs": {
-                k: (float(v) if isinstance(v, fractions.Fraction) else v)
-                for k, v in kwargs.items()
-            },
+            "kwargs": {k: (float(v) if isinstance(v, fractions.Fraction) else v) for k, v in kwargs.items()},
         }
-        (target_dir / "htdemucs_config.json").write_text(
-            json.dumps(meta_payload, indent=2), encoding="utf-8"
-        )
+        (target_dir / "htdemucs_config.json").write_text(json.dumps(meta_payload, indent=2), encoding="utf-8")
     elif isinstance(package, dict):
         state = package
     else:
         raise ConfigurationError(f"Unsupported htdemucs checkpoint payload in {th_path.name}")
 
-    tensors = {
-        str(k): v.detach().cpu().contiguous()
-        for k, v in state.items()
-        if isinstance(v, torch.Tensor)
-    }
+    tensors = {str(k): v.detach().cpu().contiguous() for k, v in state.items() if isinstance(v, torch.Tensor)}
     if not tensors:
         raise ConfigurationError(f"No tensor weights found in {th_path.name}")
 
@@ -165,14 +156,10 @@ class ModelManager:
         cache_dir: str | Path | None = None,
         offline_mode: bool | None = None,
     ) -> None:
-        self.manifest_path = Path(
-            manifest_path if manifest_path is not None else settings.model_manifest_path
-        )
+        self.manifest_path = Path(manifest_path if manifest_path is not None else settings.model_manifest_path)
         self.models_dir = Path(models_dir if models_dir is not None else settings.models_dir)
         self._explicit_cache_dir = Path(cache_dir) if cache_dir is not None else None
-        self.offline_mode = (
-            offline_mode if offline_mode is not None else bool(settings.offline_mode)
-        )
+        self.offline_mode = offline_mode if offline_mode is not None else bool(settings.offline_mode)
         self._manifest_cache: ModelManifest | None = None
         self._verified_runtime_cache: dict[str, tuple[Path, dict[str, tuple[int, int]]]] = {}
 
@@ -457,21 +444,15 @@ class ModelManager:
                 if not entry.download_url:
                     raise ConfigurationError(f"Model {entry.id!r} missing download_url")
                 if len(entry.files) != 1:
-                    raise ConfigurationError(
-                        f"Direct model {entry.id!r} expected 1 file, got {len(entry.files)}"
-                    )
+                    raise ConfigurationError(f"Direct model {entry.id!r} expected 1 file, got {len(entry.files)}")
                 mf = entry.files[0]
                 dest_path = target_dir / mf.path
                 dest_path.parent.mkdir(parents=True, exist_ok=True)
-                fd, tmp_name = tempfile.mkstemp(
-                    prefix=f".{dest_path.name}.", suffix=".tmp", dir=str(dest_path.parent)
-                )
+                fd, tmp_name = tempfile.mkstemp(prefix=f".{dest_path.name}.", suffix=".tmp", dir=str(dest_path.parent))
                 tmp_path = Path(tmp_name)
                 try:
                     with os.fdopen(fd, "wb") as out_fh:
-                        with httpx.stream(
-                            "GET", entry.download_url, follow_redirects=True, timeout=180.0
-                        ) as resp:
+                        with httpx.stream("GET", entry.download_url, follow_redirects=True, timeout=180.0) as resp:
                             resp.raise_for_status()
                             for chunk in resp.iter_bytes(1024 * 1024):
                                 out_fh.write(chunk)
@@ -484,9 +465,7 @@ class ModelManager:
             if not report.passed:
                 shutil.rmtree(target_dir, ignore_errors=True)
                 err_msg = report.models[0].error if report.models else "Verification failed"
-                raise ConfigurationError(
-                    f"Pulled model {entry.id!r} failed SHA-256 verification: {err_msg}"
-                )
+                raise ConfigurationError(f"Pulled model {entry.id!r} failed SHA-256 verification: {err_msg}")
 
             if entry.id == "htdemucs" and entry.isolated_weights_only:
                 th_path = target_dir / entry.files[0].path
@@ -539,11 +518,7 @@ class ModelManager:
         lock_data = self._read_lock()
         lock_entry = lock_data.get("models", {}).get(model_id)
         if isinstance(lock_entry, dict) and lock_entry.get("revision") == entry.revision:
-            lock_files = {
-                item.get("path"): item
-                for item in lock_entry.get("files", [])
-                if isinstance(item, dict)
-            }
+            lock_files = {item.get("path"): item for item in lock_entry.get("files", []) if isinstance(item, dict)}
             lock_stat_map: dict[str, tuple[int, int]] = {}
             lock_ok = True
             for mf in entry.files:

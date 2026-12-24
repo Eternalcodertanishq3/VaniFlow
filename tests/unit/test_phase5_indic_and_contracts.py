@@ -87,16 +87,28 @@ async def test_boundary_optimizer_never_merges_across_speakers():
     tx = TranscriptionResult(
         segments=[
             AudioSegment(
-                index=0, start_ms=0, end_ms=1000, duration_ms=1000,
-                original_text="Hello I think", speaker_id="SPEAKER_00",
+                index=0,
+                start_ms=0,
+                end_ms=1000,
+                duration_ms=1000,
+                original_text="Hello I think",
+                speaker_id="SPEAKER_00",
             ),
             AudioSegment(
-                index=1, start_ms=1200, end_ms=2200, duration_ms=1000,
-                original_text="yes indeed", speaker_id="SPEAKER_01",
+                index=1,
+                start_ms=1200,
+                end_ms=2200,
+                duration_ms=1000,
+                original_text="yes indeed",
+                speaker_id="SPEAKER_01",
             ),
             AudioSegment(
-                index=2, start_ms=2300, end_ms=3000, duration_ms=700,
-                original_text="let us go", speaker_id="SPEAKER_01",
+                index=2,
+                start_ms=2300,
+                end_ms=3000,
+                duration_ms=700,
+                original_text="let us go",
+                speaker_id="SPEAKER_01",
             ),
         ],
         source_language="en",
@@ -196,9 +208,7 @@ async def test_sarvam_tts_bulbul_v3_and_v2_contracts(monkeypatch):
     mock_session.post.return_value = _mock_http_cm(200, {"audios": [b64]})
     provider._get_session = AsyncMock(return_value=mock_session)
 
-    await provider.synthesize(
-        TTSSynthesisRequest(text="ନମସ୍କାର", language="or", speaking_rate=1.1, loudness=2.4)
-    )
+    await provider.synthesize(TTSSynthesisRequest(text="ନମସ୍କାର", language="or", speaking_rate=1.1, loudness=2.4))
     _, kwargs = mock_session.post.call_args
     payload = kwargs["json"]
     assert payload["text"] == "ନମସ୍କାର"
@@ -272,9 +282,7 @@ async def test_sarvam_translation_chunking_odia_and_bounded_concurrency(monkeypa
     mock_session.post.reset_mock()
     long_text = ". ".join([f"Sentence number {i} for VaaniFlow" for i in range(60)]) + "."
     assert len(long_text) > 1000
-    translated = await provider.translate(
-        long_text, "en", "hi", glossary={"VaaniFlow": "वाणीफ़्लो"}
-    )
+    translated = await provider.translate(long_text, "en", "hi", glossary={"VaaniFlow": "वाणीफ़्लो"})
     assert mock_session.post.call_count >= 2
     assert all(len(c.kwargs["json"]["input"]) <= 900 for c in mock_session.post.call_args_list)
     assert "वाणीफ़्लो" in translated
@@ -321,9 +329,7 @@ async def test_elevenlabs_contract_and_mp3_duration():
     mock_session.post.return_value = _mock_http_cm(200, body_bytes=fake_mp3)
     provider._get_session = AsyncMock(return_value=mock_session)
 
-    res = await provider.synthesize(
-        TTSSynthesisRequest(text="Hello", language="hi", speaking_rate=1.8, stability=0.35)
-    )
+    res = await provider.synthesize(TTSSynthesisRequest(text="Hello", language="hi", speaking_rate=1.8, stability=0.35))
     _, kwargs = mock_session.post.call_args
     vs = kwargs["json"]["voice_settings"]
     assert "speaking_rate" not in vs
@@ -442,9 +448,7 @@ async def test_pipeline_multi_speaker_voice_casting_and_tag_stripping(tmp_path: 
 
     fake_mt = MagicMock()
     fake_mt.provider_name = "sarvam"
-    fake_mt.translate_batch = AsyncMock(
-        return_value=["ମୋର [EN:password] reset କର", "ନମସ୍କାର [EN:friend]"]
-    )
+    fake_mt.translate_batch = AsyncMock(return_value=["ମୋର [EN:password] reset କର", "ନମସ୍କାର [EN:friend]"])
     fake_mt.translate = AsyncMock(return_value="ok")
 
     fake_asr = MagicMock()
@@ -453,12 +457,20 @@ async def test_pipeline_multi_speaker_voice_casting_and_tag_stripping(tmp_path: 
         return_value=TranscriptionResult(
             segments=[
                 AudioSegment(
-                    index=0, start_ms=0, end_ms=500, duration_ms=500,
-                    original_text="reset my password", speaker_id="SPEAKER_00",
+                    index=0,
+                    start_ms=0,
+                    end_ms=500,
+                    duration_ms=500,
+                    original_text="reset my password",
+                    speaker_id="SPEAKER_00",
                 ),
                 AudioSegment(
-                    index=1, start_ms=1000, end_ms=1500, duration_ms=500,
-                    original_text="hello friend", speaker_id="SPEAKER_01",
+                    index=1,
+                    start_ms=1000,
+                    end_ms=1500,
+                    duration_ms=500,
+                    original_text="hello friend",
+                    speaker_id="SPEAKER_01",
                 ),
             ],
             source_language="en",
@@ -484,7 +496,9 @@ async def test_pipeline_multi_speaker_voice_casting_and_tag_stripping(tmp_path: 
     fake_qc = MagicMock()
     fake_qc.config = MagicMock(auto_retry_on_fail=False)
     fake_qc.validate_pipeline_output = AsyncMock(
-        return_value=MagicMock(segments=[], retry_segments=[], overall_status="pass", pass_count=2, warn_count=0, fail_count=0)
+        return_value=MagicMock(
+            segments=[], retry_segments=[], overall_status="pass", pass_count=2, warn_count=0, fail_count=0
+        )
     )
 
     from vaaniflow.emotion.detector import EmotionLabel, EmotionResult
@@ -510,12 +524,8 @@ async def test_pipeline_multi_speaker_voice_casting_and_tag_stripping(tmp_path: 
     )
     fake_bt = MagicMock()
     fake_bt.enabled = False
-    fake_bt.score = AsyncMock(
-        return_value=MagicMock(bleu_score=1.0, should_retry=False, passed=True)
-    )
-    fake_bt.score_direct = AsyncMock(
-        return_value=MagicMock(bleu_score=1.0, should_retry=False, passed=True)
-    )
+    fake_bt.score = AsyncMock(return_value=MagicMock(bleu_score=1.0, should_retry=False, passed=True))
+    fake_bt.score_direct = AsyncMock(return_value=MagicMock(bleu_score=1.0, should_retry=False, passed=True))
     fake_aligner = MagicMock()
     fake_aligner.align = AsyncMock(side_effect=lambda path, tx: tx)
     fake_subs = MagicMock()
@@ -576,9 +586,7 @@ def test_glossary_edge_cases_and_split_limit():
     )
 
     # 1. Backslash in target term must not trigger re.error in fuzzy replacement
-    out = restore_glossary_terms(
-        "path is VFGLOSS_0 here", {"__VFGLOSS_0__": r"C:\new\1\model"}
-    )
+    out = restore_glossary_terms("path is VFGLOSS_0 here", {"__VFGLOSS_0__": r"C:\new\1\model"})
     assert out == r"path is C:\new\1\model here"
 
     # 2. Space-mutated placeholder ("VFGLOSS 0") matches and restores
@@ -683,9 +691,7 @@ async def test_ref_extractor_trims_text_and_ranks_clean_audio(tmp_path: Path):
         speaker_id="SPEAKER_00",
     )
     extractor = ReferenceClipExtractor(min_duration_s=5.0, max_duration_s=10.0)
-    clips = await extractor.extract_all(
-        wav_path, [seg], [SpeakerProfile(speaker_id="SPEAKER_00")], tmp_path / "refs"
-    )
+    clips = await extractor.extract_all(wav_path, [seg], [SpeakerProfile(speaker_id="SPEAKER_00")], tmp_path / "refs")
     clip = clips["SPEAKER_00"]
     assert clip.duration_ms == pytest.approx(10000.0, abs=10.0)
     assert len(clip.reference_text.split()) == 10
@@ -694,9 +700,7 @@ async def test_ref_extractor_trims_text_and_ranks_clean_audio(tmp_path: Path):
     rng = np.random.default_rng(0)
     noisy = (rng.normal(0.0, 0.25, int(sr * 6.0))).astype(np.float32)
     clean_sil = np.zeros(int(sr * 1.0), dtype=np.float32)
-    clean_tone = (0.6 * np.sin(2.0 * np.pi * 220.0 * (np.arange(int(sr * 5.0)) / sr))).astype(
-        np.float32
-    )
+    clean_tone = (0.6 * np.sin(2.0 * np.pi * 220.0 * (np.arange(int(sr * 5.0)) / sr))).astype(np.float32)
     combo = np.concatenate([noisy, clean_sil, clean_tone])
     wav2 = tmp_path / "rank.wav"
     pcm2 = np.clip(combo * 32767.0, -32768.0, 32767.0).astype("<i2")
@@ -724,9 +728,7 @@ async def test_ref_extractor_trims_text_and_ranks_clean_audio(tmp_path: Path):
             speaker_id="SPEAKER_00",
         ),
     ]
-    clips2 = await extractor.extract_all(
-        wav2, segs2, [SpeakerProfile(speaker_id="SPEAKER_00")], tmp_path / "refs2"
-    )
+    clips2 = await extractor.extract_all(wav2, segs2, [SpeakerProfile(speaker_id="SPEAKER_00")], tmp_path / "refs2")
     assert clips2["SPEAKER_00"].reference_text == "clean clip"
 
 
@@ -777,18 +779,14 @@ def test_diarizer_and_aligner_resample_to_16khz():
             logits[0, 2:8, 1] = 5.0
             return MagicMock(logits=logits)
 
-    seg = AudioSegment(
-        index=0, start_ms=0.0, end_ms=1000.0, duration_ms=1000.0, original_text="hello world"
-    )
+    seg = AudioSegment(index=0, start_ms=0.0, end_ms=1000.0, duration_ms=1000.0, original_text="hello world")
     ForcedAligner._align_ctc(samples_48k, 48000, seg, _FakeModel(), _FakeProcessor())
     assert captured_sr == [16000]
     assert captured_len == [16000]
 
 
 @pytest.mark.asyncio
-async def test_speaker_patch_rejects_foreign_artifact_and_persists_ref_clip(
-    api_client, tmp_path: Path
-):
+async def test_speaker_patch_rejects_foreign_artifact_and_persists_ref_clip(api_client, tmp_path: Path):
     import wave
 
     import numpy as np
@@ -843,9 +841,7 @@ async def test_speaker_patch_rejects_foreign_artifact_and_persists_ref_clip(
         job_a.job_id,
         [SpeakerProfile(speaker_id="SPEAKER_00", target_voice_id="aditya")],
     )
-    foreign_art_id = await repo.register_artifact(
-        job_b.job_id, "speaker_reference", str(tmp_path / "foreign.wav")
-    )
+    foreign_art_id = await repo.register_artifact(job_b.job_id, "speaker_reference", str(tmp_path / "foreign.wav"))
 
     prev_repo = api_client.app.dependency_overrides.get(get_job_repo)
     prev_principal = api_client.app.dependency_overrides.get(get_current_principal)
@@ -967,12 +963,8 @@ async def test_speaker_patch_rejects_foreign_artifact_and_persists_ref_clip(
     )
     fake_bt = MagicMock()
     fake_bt.enabled = False
-    fake_bt.score = AsyncMock(
-        return_value=MagicMock(bleu_score=1.0, should_retry=False, passed=True)
-    )
-    fake_bt.score_direct = AsyncMock(
-        return_value=MagicMock(bleu_score=1.0, should_retry=False, passed=True)
-    )
+    fake_bt.score = AsyncMock(return_value=MagicMock(bleu_score=1.0, should_retry=False, passed=True))
+    fake_bt.score_direct = AsyncMock(return_value=MagicMock(bleu_score=1.0, should_retry=False, passed=True))
     fake_qc = MagicMock()
     fake_qc.config = MagicMock(auto_retry_on_fail=True)
     fake_qc.validate_pipeline_output = AsyncMock(
@@ -1011,9 +1003,7 @@ async def test_speaker_patch_rejects_foreign_artifact_and_persists_ref_clip(
     fake_lipsync = MagicMock()
     fake_lipsync.export = AsyncMock(return_value=None)
     fake_diarizer = MagicMock()
-    fake_diarizer.diarize = AsyncMock(
-        return_value=MagicMock(turns=[], speakers=[], backend_used="mock")
-    )
+    fake_diarizer.diarize = AsyncMock(return_value=MagicMock(turns=[], speakers=[], backend_used="mock"))
 
     clone_job = DubbingJob(
         job_id=job_a.job_id,
@@ -1125,18 +1115,12 @@ def test_glossary_fuzzy_restore_does_not_collide_multi_digit_indices():
         "__VFGLOSS_1__": "ALPHA",
         "__VFGLOSS_10__": "OMEGA",
     }
-    assert (
-        restore_glossary_terms("Use VFGLOSS_1 and VFGLOSS_10 today", replacements)
-        == "Use ALPHA and OMEGA today"
-    )
+    assert restore_glossary_terms("Use VFGLOSS_1 and VFGLOSS_10 today", replacements) == "Use ALPHA and OMEGA today"
     assert (
         restore_glossary_terms("Use VFGLOSS 10 only", {"__VFGLOSS_1__": "ALPHA", "__VFGLOSS_10__": "OMEGA"})
         == "Use OMEGA only ALPHA"
     )
-    assert (
-        restore_glossary_terms("Use vfgloss_1__ and __VFGLOSS 10_", replacements)
-        == "Use ALPHA and OMEGA"
-    )
+    assert restore_glossary_terms("Use vfgloss_1__ and __VFGLOSS 10_", replacements) == "Use ALPHA and OMEGA"
 
 
 @pytest.mark.asyncio
@@ -1235,9 +1219,7 @@ async def test_google_translate_batch_length_mismatch_and_gtx_glossary(monkeypat
     mock_resp = MagicMock()
     mock_resp.status = 200
     mock_resp.raise_for_status = MagicMock()
-    mock_resp.json = AsyncMock(
-        return_value={"data": {"translations": [{"translatedText": "Only one"}]}}
-    )
+    mock_resp.json = AsyncMock(return_value={"data": {"translations": [{"translatedText": "Only one"}]}})
     mock_cm = MagicMock()
     mock_cm.__aenter__ = AsyncMock(return_value=mock_resp)
     mock_cm.__aexit__ = AsyncMock(return_value=None)
@@ -1265,9 +1247,7 @@ async def test_google_translate_batch_length_mismatch_and_gtx_glossary(monkeypat
 
     provider._translate_free_gtx = _fake_gtx  # type: ignore[method-assign]
     single = await provider.translate("Use VaaniFlow", "en", "hi", glossary={"VaaniFlow": "वाणीफ्लो"})
-    batch = await provider.translate_batch(
-        ["Open VaaniFlow"], "en", "hi", glossary={"VaaniFlow": "वाणीफ्लो"}
-    )
+    batch = await provider.translate_batch(["Open VaaniFlow"], "en", "hi", glossary={"VaaniFlow": "वाणीफ्लो"})
     assert all("VFGLOSS_0" in inp for inp in seen_gtx_inputs)
     assert "वाणीफ्लो" in single and "VFGLOSS" not in single
     assert "वाणीफ्लो" in batch[0] and "VFGLOSS" not in batch[0]
@@ -1364,11 +1344,7 @@ async def test_pipeline_respects_explicitly_cleared_speaker_voice_override(tmp_p
     fake_asr.provider_name = "whisper"
     fake_asr.transcribe = AsyncMock(
         return_value=TranscriptionResult(
-            segments=[
-                AudioSegment(
-                    index=0, start_ms=0.0, end_ms=1500.0, duration_ms=1500.0, original_text="Hello"
-                )
-            ],
+            segments=[AudioSegment(index=0, start_ms=0.0, end_ms=1500.0, duration_ms=1500.0, original_text="Hello")],
             source_language="en",
             total_duration_ms=1500.0,
             provider_used=TranscriptionProvider.WHISPER,
@@ -1405,12 +1381,8 @@ async def test_pipeline_respects_explicitly_cleared_speaker_voice_override(tmp_p
     )
     fake_bt = MagicMock()
     fake_bt.enabled = False
-    fake_bt.score = AsyncMock(
-        return_value=MagicMock(bleu_score=1.0, should_retry=False, passed=True)
-    )
-    fake_bt.score_direct = AsyncMock(
-        return_value=MagicMock(bleu_score=1.0, should_retry=False, passed=True)
-    )
+    fake_bt.score = AsyncMock(return_value=MagicMock(bleu_score=1.0, should_retry=False, passed=True))
+    fake_bt.score_direct = AsyncMock(return_value=MagicMock(bleu_score=1.0, should_retry=False, passed=True))
     fake_aligner = MagicMock()
     fake_aligner.enabled = False
     fake_aligner.align = AsyncMock(side_effect=lambda _, tr: tr)
@@ -1477,5 +1449,3 @@ async def test_pipeline_respects_explicitly_cleared_speaker_voice_override(tmp_p
 
     assert captured_voices == ["aditya"]
     await db.close()
-
-

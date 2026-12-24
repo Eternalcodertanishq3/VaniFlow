@@ -203,16 +203,12 @@ class IndicTrans2Provider(BaseTranslationProvider):
         )
 
     def supports_language(self, language_code: str) -> bool:
-        normalized = (
-            language_code.value if hasattr(language_code, "value") else str(language_code)
-        ).strip().lower()
+        normalized = (language_code.value if hasattr(language_code, "value") else str(language_code)).strip().lower()
         return normalized in INDICTRANS2_SUPPORTED_LANGUAGES
 
     def _resolve_device_and_compute_type(self) -> tuple[str, str]:
         profile = self._get_hardware_profile()
-        device = self._explicit_device or (
-            "cuda" if profile.gpu_backend == "cuda" else "cpu"
-        )
+        device = self._explicit_device or ("cuda" if profile.gpu_backend == "cuda" else "cpu")
         if self._explicit_compute_type is not None:
             compute_type = self._explicit_compute_type
         elif device == "cuda" and profile.tier == HardwareTier.TIER3:
@@ -281,10 +277,9 @@ class IndicTrans2Provider(BaseTranslationProvider):
 
         device, compute_type = self._resolve_device_and_compute_type()
         has_ct2 = (model_dir / "model.bin").is_file()
-        has_safetensors = (
-            (model_dir / "model.safetensors").is_file()
-            or (model_dir / "model.safetensors.index.json").is_file()
-        )
+        has_safetensors = (model_dir / "model.safetensors").is_file() or (
+            model_dir / "model.safetensors.index.json"
+        ).is_file()
 
         if has_ct2:
             backend: Literal["ctranslate2", "safetensors"] = "ctranslate2"
@@ -294,8 +289,7 @@ class IndicTrans2Provider(BaseTranslationProvider):
             backend = "ctranslate2"
         else:
             raise TranslationError(
-                f"IndicTrans2 directory {model_dir} contains neither model.bin (CTranslate2) "
-                "nor model.safetensors"
+                f"IndicTrans2 directory {model_dir} contains neither model.bin (CTranslate2) nor model.safetensors"
             )
 
         try:
@@ -340,9 +334,7 @@ class IndicTrans2Provider(BaseTranslationProvider):
         except TranslationError:
             raise
         except Exception as exc:
-            raise TranslationError(
-                f"Failed to load IndicTrans2 '{model_id}' ({backend}): {exc}"
-            ) from exc
+            raise TranslationError(f"Failed to load IndicTrans2 '{model_id}' ({backend}): {exc}") from exc
 
         log.info(
             "indictrans2_model_loaded",
@@ -423,10 +415,7 @@ class IndicTrans2Provider(BaseTranslationProvider):
             return_tensors="pt",
         )
         if engine.device == "cuda" and isinstance(encoded, dict):
-            encoded = {
-                k: v.to("cuda") if hasattr(v, "to") else v
-                for k, v in encoded.items()
-            }
+            encoded = {k: v.to("cuda") if hasattr(v, "to") else v for k, v in encoded.items()}
 
         try:
             import torch
@@ -534,9 +523,7 @@ class IndicTrans2Provider(BaseTranslationProvider):
 
         if src_lang == "en" or tgt_lang == "en":
             model_id = self._resolve_model_id_for_direction(src_lang, tgt_lang)
-            translated_payload = await self._translate_direct_batch(
-                payload, src_lang, tgt_lang, model_id
-            )
+            translated_payload = await self._translate_direct_batch(payload, src_lang, tgt_lang, model_id)
         else:
             # Indic <-> Indic: direct 1B on Tier 2/3 when present; 2-hop pivot via English on Tier 1 or fallback
             use_direct_1b = profile.indictrans2_variant != "200m"
@@ -558,15 +545,11 @@ class IndicTrans2Provider(BaseTranslationProvider):
             if not use_direct_1b:
                 indic_en_id = self._resolve_model_id_for_direction(src_lang, "en")
                 en_indic_id = self._resolve_model_id_for_direction("en", tgt_lang)
-                english_mid = await self._translate_direct_batch(
-                    payload, src_lang, "en", indic_en_id
-                )
-                translated_payload = await self._translate_direct_batch(
-                    english_mid, "en", tgt_lang, en_indic_id
-                )
+                english_mid = await self._translate_direct_batch(payload, src_lang, "en", indic_en_id)
+                translated_payload = await self._translate_direct_batch(english_mid, "en", tgt_lang, en_indic_id)
 
         output = list(texts)
-        for idx, translated_text, pair in zip(non_empty_indices, translated_payload, locked_pairs):
+        for idx, translated_text, pair in zip(non_empty_indices, translated_payload, locked_pairs, strict=True):
             output[idx] = restore_glossary_terms(translated_text, pair[1])
         return output
 

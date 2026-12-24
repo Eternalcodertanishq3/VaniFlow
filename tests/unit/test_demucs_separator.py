@@ -92,9 +92,7 @@ def test_offline_manifest_safetensors_htdemucs_load_without_torch_hub(tmp_path: 
     mock_mm.models_dir = tmp_path
     mock_mm.resolve_verified_path.return_value = model_dir
 
-    preserver = DemucsAmbientPreserver(
-        enabled=True, model_manager=mock_mm, offline_mode=True
-    )
+    preserver = DemucsAmbientPreserver(enabled=True, model_manager=mock_mm, offline_mode=True)
 
     with patch("demucs.pretrained.get_model", side_effect=AssertionError("No hub calls offline")):
         loaded = preserver._load_separator_sync()
@@ -110,12 +108,12 @@ def test_offline_missing_htdemucs_raises_without_hub_call(tmp_path: Path):
     mock_mm.models_dir = tmp_path
     mock_mm.resolve_verified_path.side_effect = FileNotFoundError("missing")
 
-    preserver = DemucsAmbientPreserver(
-        enabled=True, model_manager=mock_mm, offline_mode=True
-    )
+    preserver = DemucsAmbientPreserver(enabled=True, model_manager=mock_mm, offline_mode=True)
 
-    with patch("demucs.pretrained.get_model", side_effect=AssertionError("No hub calls offline")), \
-         pytest.raises(AudioProcessingError, match="OFFLINE_MODE=true"):
+    with (
+        patch("demucs.pretrained.get_model", side_effect=AssertionError("No hub calls offline")),
+        pytest.raises(AudioProcessingError, match="OFFLINE_MODE=true"),
+    ):
         preserver._load_separator_sync()
 
 
@@ -191,8 +189,10 @@ def test_corrupted_th_checksum_is_never_bypassed(tmp_path: Path):
     mm = ModelManager(manifest_path=manifest_path, models_dir=models_dir, offline_mode=True)
     preserver = DemucsAmbientPreserver(enabled=True, model_manager=mm, offline_mode=True)
 
-    with patch("demucs.pretrained.get_model", side_effect=AssertionError("No hub calls")), \
-         pytest.raises(ConfigurationError, match="SHA-256"):
+    with (
+        patch("demucs.pretrained.get_model", side_effect=AssertionError("No hub calls")),
+        pytest.raises(ConfigurationError, match="SHA-256"),
+    ):
         preserver._load_separator_sync()
 
 
@@ -220,8 +220,10 @@ def test_offline_unverified_safetensors_without_th_is_blocked(tmp_path: Path):
 
     preserver = DemucsAmbientPreserver(enabled=True, model_manager=mock_mm, offline_mode=True)
 
-    with patch("demucs.pretrained.get_model", side_effect=AssertionError("No hub calls offline")), \
-         pytest.raises(AudioProcessingError, match="OFFLINE_MODE=true"):
+    with (
+        patch("demucs.pretrained.get_model", side_effect=AssertionError("No hub calls offline")),
+        pytest.raises(AudioProcessingError, match="OFFLINE_MODE=true"),
+    ):
         preserver._load_separator_sync()
 
 

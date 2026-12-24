@@ -115,10 +115,7 @@ def _split_long_cue_into_subcues(
     if current:
         wrapped_lines.append(current)
 
-    chunks: list[str] = [
-        "\n".join(wrapped_lines[i : i + max_lines])
-        for i in range(0, len(wrapped_lines), max_lines)
-    ]
+    chunks: list[str] = ["\n".join(wrapped_lines[i : i + max_lines]) for i in range(0, len(wrapped_lines), max_lines)]
 
     if len(chunks) == 1:
         return [(start_ms, end_ms, chunks[0])]
@@ -268,9 +265,7 @@ class SubtitleGenerator:
         segment_timings: list[dict[str, float]] | None = None,
     ) -> Path | None:
         """Asynchronously generate SRT subtitle file without blocking the event loop."""
-        return await asyncio.to_thread(
-            self.generate_srt, segments, job_id, use_translated, segment_timings
-        )
+        return await asyncio.to_thread(self.generate_srt, segments, job_id, use_translated, segment_timings)
 
     async def generate_vtt_async(
         self,
@@ -280,9 +275,7 @@ class SubtitleGenerator:
         segment_timings: list[dict[str, float]] | None = None,
     ) -> Path | None:
         """Asynchronously generate WebVTT subtitle file without blocking the event loop."""
-        return await asyncio.to_thread(
-            self.generate_vtt, segments, job_id, use_translated, segment_timings
-        )
+        return await asyncio.to_thread(self.generate_vtt, segments, job_id, use_translated, segment_timings)
 
     async def burn_subtitles(
         self,

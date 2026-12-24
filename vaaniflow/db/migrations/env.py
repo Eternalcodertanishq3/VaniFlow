@@ -64,6 +64,7 @@ def run_migrations_online() -> None:
     )
 
     if url.startswith("sqlite"):
+
         @event.listens_for(connectable, "connect")
         def _set_sqlite_pragma(dbapi_conn, _connection_record):
             cur = dbapi_conn.cursor()

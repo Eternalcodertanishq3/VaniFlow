@@ -144,11 +144,7 @@ class DubbingJobRepository:
     async def list_by_owner(self, owner_id: str, tenant_id: str) -> list[DubbingJob]:
         """List jobs belonging to a specific owner and tenant."""
         all_jobs = await self.list_all()
-        return [
-            job
-            for job in all_jobs
-            if job.owner_id == owner_id and job.tenant_id == tenant_id
-        ]
+        return [job for job in all_jobs if job.owner_id == owner_id and job.tenant_id == tenant_id]
 
     async def count_active_jobs(self, tenant_id: str | None = None) -> int:
         """Count currently active (in-flight) jobs, optionally scoped to a tenant."""
@@ -156,8 +152,7 @@ class DubbingJobRepository:
         return sum(
             1
             for job in all_jobs
-            if job.status in ACTIVE_JOB_STATUSES
-            and (tenant_id is None or job.tenant_id == tenant_id)
+            if job.status in ACTIVE_JOB_STATUSES and (tenant_id is None or job.tenant_id == tenant_id)
         )
 
     async def delete(self, job_id: str) -> bool:

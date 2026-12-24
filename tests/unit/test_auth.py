@@ -116,9 +116,7 @@ class TestAPIKeyAuth:
         monkeypatch.setattr(settings, "api_keys", "")
         client = TestClient(create_test_app())
 
-        with patch(
-            "api.middleware.auth_middleware.hmac.compare_digest", return_value=True
-        ) as mock_cmp:
+        with patch("api.middleware.auth_middleware.hmac.compare_digest", return_value=True) as mock_cmp:
             resp = client.get("/api/test", headers={"X-API-Key": "test-secret-key"})
             assert resp.status_code == 200
             assert mock_cmp.called

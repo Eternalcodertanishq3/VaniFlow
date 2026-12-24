@@ -223,12 +223,8 @@ async def test_artifact_gc_purges_expired_artifacts_and_orphan_temps(tmp_path):
         outside_file.write_bytes(b"keep")
 
         past = datetime.now(timezone.utc) - timedelta(hours=2)
-        await repo.register_artifact(
-            job_id="gc-job", kind="audio", storage_path=str(expired_file), expires_at=past
-        )
-        await repo.register_artifact(
-            job_id="gc-job", kind="audio", storage_path=str(outside_file), expires_at=past
-        )
+        await repo.register_artifact(job_id="gc-job", kind="audio", storage_path=str(expired_file), expires_at=past)
+        await repo.register_artifact(job_id="gc-job", kind="audio", storage_path=str(outside_file), expires_at=past)
 
         # Create an old orphan temp file
         orphan = store.artifact_dir("gc-job") / "x.wav.tmp.123.deadbeef"
@@ -255,9 +251,7 @@ async def test_dubbing_job_config_ignored_fields_are_wired(tmp_path):
     assembly = AsyncMock()
     assembly.transcribe = AsyncMock(
         return_value=TranscriptionResult(
-            segments=[
-                AudioSegment(index=0, start_ms=0, end_ms=500, duration_ms=500, original_text="hi")
-            ],
+            segments=[AudioSegment(index=0, start_ms=0, end_ms=500, duration_ms=500, original_text="hi")],
             source_language="en",
             total_duration_ms=500,
             provider_used=TranscriptionProvider.ASSEMBLY,
@@ -325,9 +319,11 @@ async def test_dubbing_job_config_ignored_fields_are_wired(tmp_path):
     seg = AudioSegment(
         index=0, start_ms=0, end_ms=500, duration_ms=500, original_text="a", audio_bytes=_make_wav_bytes(1000)
     )
-    with patch("vaaniflow.audio.stitcher._resolve_ffmpeg", return_value="ffmpeg"), \
-         patch.object(stitcher, "_get_duration", return_value=1.0), \
-         patch("vaaniflow.audio.stitcher.run_subprocess_cancellable", side_effect=fake_run):
+    with (
+        patch("vaaniflow.audio.stitcher._resolve_ffmpeg", return_value="ffmpeg"),
+        patch.object(stitcher, "_get_duration", return_value=1.0),
+        patch("vaaniflow.audio.stitcher.run_subprocess_cancellable", side_effect=fake_run),
+    ):
         await stitcher.stitch([seg], total_duration_ms=500.0, job_id="notime", preserve_timing=False)
     assert captured_cmds
     assert all("atempo" not in " ".join(cmd) for cmd in captured_cmds)
@@ -362,9 +358,7 @@ async def test_stats_and_readiness_persist_across_app_restart(tmp_path):
 
     db = DatabaseManager(db_url)
     repo = SQLJobRepository(db)
-    await repo.record_cost_event(
-        job_id=None, tenant_id="local", provider="sarvam", operation="translation", units=5
-    )
+    await repo.record_cost_event(job_id=None, tenant_id="local", provider="sarvam", operation="translation", units=5)
     await repo.record_cost_event(
         job_id=None, tenant_id="local", provider="pipeline", operation="job_completed", units=2
     )
@@ -493,12 +487,7 @@ async def test_stale_worker_cannot_overwrite_or_purge_new_workers_job(tmp_path):
         await repo.recover_stale_leases()
         claimed_b = await repo.claim_next_job("worker-B", lease_seconds=60)
         assert claimed_b is not None and claimed_b.worker_id == "worker-B"
-        assert (
-            await repo.mark_completed_if_not_cancelled(
-                jid, str(out_b), 100.0, expected_worker_id="worker-B"
-            )
-            is True
-        )
+        assert await repo.mark_completed_if_not_cancelled(jid, str(out_b), 100.0, expected_worker_id="worker-B") is True
 
         release_a.set()
         await asyncio.wait_for(task_a, timeout=4.0)
@@ -564,9 +553,7 @@ async def test_worker_heartbeat_loss_interrupts_without_user_cancelling(tmp_path
         # Simulate another worker owning the row
         async with db.session() as session:
             async with session.begin():
-                await session.execute(
-                    update(JobRow).where(JobRow.job_id == jid).values(worker_id="worker-B")
-                )
+                await session.execute(update(JobRow).where(JobRow.job_id == jid).values(worker_id="worker-B"))
 
         await asyncio.wait_for(task_a, timeout=4.0)
         final = await repo.get(jid)
@@ -634,9 +621,7 @@ async def test_pipeline_resumes_from_completed_transcribe_and_translate_checkpoi
         sarvam_tts = AsyncMock()
         sarvam_tts.provider_name = "sarvam"
         sarvam_tts.synthesize_with_logging = AsyncMock(
-            return_value=TTSSynthesisResponse(
-                audio_bytes=_make_wav_bytes(1000), duration_ms=1000.0, provider="sarvam"
-            )
+            return_value=TTSSynthesisResponse(audio_bytes=_make_wav_bytes(1000), duration_ms=1000.0, provider="sarvam")
         )
         extractor = AsyncMock()
         extractor.extract = AsyncMock(return_value=in_path)

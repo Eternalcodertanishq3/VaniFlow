@@ -202,9 +202,7 @@ async def create_dubbing_job(
                 raise ValueError("speaker_voice_map must be a JSON object of string->string")
             parsed_speaker_voice_map = raw_map
         except Exception as exc:
-            raise HTTPException(
-                status_code=422, detail=f"Invalid speaker_voice_map JSON: {exc}"
-            ) from exc
+            raise HTTPException(status_code=422, detail=f"Invalid speaker_voice_map JSON: {exc}") from exc
 
     parsed_glossary: dict[str, str] = {}
     if glossary:
@@ -216,9 +214,7 @@ async def create_dubbing_job(
                 raise ValueError("glossary must be a JSON object of string->string")
             parsed_glossary = raw_gloss
         except Exception as exc:
-            raise HTTPException(
-                status_code=422, detail=f"Invalid glossary JSON: {exc}"
-            ) from exc
+            raise HTTPException(status_code=422, detail=f"Invalid glossary JSON: {exc}") from exc
 
     # Stream upload directly to job-scoped disk workspace (zero full-file RAM buffering)
     staging_dir = artifact_store.workspaces_dir / "_incoming"
@@ -249,10 +245,7 @@ async def create_dubbing_job(
         if chosen_translation_provider is None:
             if app_settings.offline_mode:
                 chosen_translation_provider = TranslationProvider.INDICTRANS2
-            elif (
-                chosen_tts_provider == TTSProvider.SARVAM
-                or not app_settings.google_translate_api_key
-            ):
+            elif chosen_tts_provider == TTSProvider.SARVAM or not app_settings.google_translate_api_key:
                 chosen_translation_provider = TranslationProvider.SARVAM
             else:
                 chosen_translation_provider = TranslationProvider.GOOGLE
@@ -289,9 +282,7 @@ async def create_dubbing_job(
             tenant_id=principal.tenant_id,
         )
 
-        input_path = await asyncio.to_thread(
-            artifact_store.commit_input_file, job.job_id, tmp_upload_path, suffix
-        )
+        input_path = await asyncio.to_thread(artifact_store.commit_input_file, job.job_id, tmp_upload_path, suffix)
     except BaseException:
         tmp_upload_path.unlink(missing_ok=True)
         raise
@@ -553,9 +544,7 @@ async def resynthesize_job_segment(
     if chosen_provider == TTSProvider.GTTS and (
         app_settings.strict_privacy_mode or not app_settings.allow_unauthenticated_consumer_fallback
     ):
-        raise HTTPException(
-            status_code=400, detail="gTTS consumer endpoint is blocked by STRICT_PRIVACY_MODE"
-        )
+        raise HTTPException(status_code=400, detail="gTTS consumer endpoint is blocked by STRICT_PRIVACY_MODE")
     if app_settings.offline_mode and chosen_provider in {
         TTSProvider.SARVAM,
         TTSProvider.ELEVENLABS,
@@ -586,13 +575,8 @@ async def resynthesize_job_segment(
         if speaker:
             if not voice_id and speaker.target_voice_id:
                 voice_id = speaker.target_voice_id
-            if (
-                chosen_provider in CLONING_TTS_PROVIDERS
-                and speaker.clone_reference_artifact_id
-            ):
-                ref_art = await job_repo.get_artifact(
-                    job_id_str, speaker.clone_reference_artifact_id
-                )
+            if chosen_provider in CLONING_TTS_PROVIDERS and speaker.clone_reference_artifact_id:
+                ref_art = await job_repo.get_artifact(job_id_str, speaker.clone_reference_artifact_id)
                 if ref_art is not None:
                     candidate_ref = Path(ref_art["storage_path"]).resolve()
                     if candidate_ref.is_file() and (
@@ -616,9 +600,7 @@ async def resynthesize_job_segment(
 
     tts_engine = pipeline.tts_providers.get(chosen_provider)
     if tts_engine is None:
-        raise HTTPException(
-            status_code=400, detail=f"TTS provider '{chosen_provider.value}' is not available"
-        )
+        raise HTTPException(status_code=400, detail=f"TTS provider '{chosen_provider.value}' is not available")
 
     try:
         synth_response = await tts_engine.synthesize(
@@ -927,10 +909,7 @@ async def download_result(
     output_root = Path(app_settings.output_dir).resolve()
     artifacts_root = artifact_store.artifacts_dir.resolve()
     resolved_output = Path(job.output_path).resolve()
-    if not (
-        resolved_output.is_relative_to(output_root)
-        or resolved_output.is_relative_to(artifacts_root)
-    ):
+    if not (resolved_output.is_relative_to(output_root) or resolved_output.is_relative_to(artifacts_root)):
         raise HTTPException(status_code=403, detail="Access denied")
     if not resolved_output.exists() or not resolved_output.is_file():
         raise HTTPException(status_code=404, detail="Output file not found")
@@ -985,10 +964,7 @@ async def download_subtitles(
     artifacts = await job_repo.get_artifacts(job_id_str, kind=format)
     if artifacts:
         candidate = Path(artifacts[-1]["storage_path"]).resolve()
-        if not (
-            candidate.is_relative_to(output_root)
-            or candidate.is_relative_to(artifacts_root)
-        ):
+        if not (candidate.is_relative_to(output_root) or candidate.is_relative_to(artifacts_root)):
             raise HTTPException(status_code=403, detail="Access denied")
         if candidate.exists() and candidate.is_file():
             subtitle_path = candidate

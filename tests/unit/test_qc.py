@@ -2,6 +2,7 @@
 Unit tests for the Quality Control pipeline.
 Tests segment validation: silence ratio, length ratio, min bytes.
 """
+
 import io
 import math
 import struct
@@ -29,7 +30,10 @@ def qc_controller():
 @pytest.fixture
 def good_segment():
     return AudioSegment(
-        index=0, start_ms=0, end_ms=2000, duration_ms=2000,
+        index=0,
+        start_ms=0,
+        end_ms=2000,
+        duration_ms=2000,
         original_text="Hello world",
         audio_bytes=b"x" * 500,
     )
@@ -38,7 +42,10 @@ def good_segment():
 @pytest.fixture
 def tiny_segment():
     return AudioSegment(
-        index=1, start_ms=0, end_ms=2000, duration_ms=2000,
+        index=1,
+        start_ms=0,
+        end_ms=2000,
+        duration_ms=2000,
         original_text="Hi",
         audio_bytes=b"x" * 10,  # Too small
     )
@@ -47,7 +54,10 @@ def tiny_segment():
 @pytest.fixture
 def empty_segment():
     return AudioSegment(
-        index=2, start_ms=0, end_ms=2000, duration_ms=2000,
+        index=2,
+        start_ms=0,
+        end_ms=2000,
+        duration_ms=2000,
         original_text="Empty",
         audio_bytes=None,
     )
@@ -74,8 +84,10 @@ async def test_qc_empty_audio_fails(qc_controller, empty_segment):
 @pytest.mark.asyncio
 async def test_qc_good_audio_passes(qc_controller, good_segment):
     """Good audio with reasonable size should pass (mocking pydub)."""
-    with patch("vaaniflow.qc.pipeline.QualityController._compute_silence_ratio", return_value=0.1), \
-         patch("vaaniflow.qc.pipeline.QualityController._estimate_duration_ms", return_value=2000.0):
+    with (
+        patch("vaaniflow.qc.pipeline.QualityController._compute_silence_ratio", return_value=0.1),
+        patch("vaaniflow.qc.pipeline.QualityController._estimate_duration_ms", return_value=2000.0),
+    ):
         result = await qc_controller.validate_pipeline_output([good_segment])
         assert result.overall_status == QCStatus.PASS
         assert result.pass_count == 1
@@ -94,8 +106,10 @@ async def test_qc_high_silence_ratio_fails(qc_controller, good_segment):
 @pytest.mark.asyncio
 async def test_qc_long_tts_warns(qc_controller, good_segment):
     """TTS >3x original length should WARN."""
-    with patch("vaaniflow.qc.pipeline.QualityController._compute_silence_ratio", return_value=0.1), \
-         patch("vaaniflow.qc.pipeline.QualityController._estimate_duration_ms", return_value=8000.0):
+    with (
+        patch("vaaniflow.qc.pipeline.QualityController._compute_silence_ratio", return_value=0.1),
+        patch("vaaniflow.qc.pipeline.QualityController._estimate_duration_ms", return_value=8000.0),
+    ):
         result = await qc_controller.validate_pipeline_output([good_segment])
         assert result.overall_status == QCStatus.WARN
         assert result.warn_count == 1
@@ -104,8 +118,10 @@ async def test_qc_long_tts_warns(qc_controller, good_segment):
 @pytest.mark.asyncio
 async def test_qc_multiple_segments_mixed(qc_controller, good_segment, tiny_segment):
     """Mix of good and bad segments: overall FAIL if any fails."""
-    with patch("vaaniflow.qc.pipeline.QualityController._compute_silence_ratio", return_value=0.1), \
-         patch("vaaniflow.qc.pipeline.QualityController._estimate_duration_ms", return_value=2000.0):
+    with (
+        patch("vaaniflow.qc.pipeline.QualityController._compute_silence_ratio", return_value=0.1),
+        patch("vaaniflow.qc.pipeline.QualityController._estimate_duration_ms", return_value=2000.0),
+    ):
         result = await qc_controller.validate_pipeline_output([good_segment, tiny_segment])
         assert result.overall_status == QCStatus.FAIL
         assert result.pass_count == 1

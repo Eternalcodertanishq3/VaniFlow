@@ -104,11 +104,7 @@ class NeuralEmotionPreserver:
         self._rule_based = EmotionPreserver(enabled=enabled)
 
     def _is_offline(self) -> bool:
-        return (
-            bool(settings.offline_mode)
-            if self._offline_mode is None
-            else bool(self._offline_mode)
-        )
+        return bool(settings.offline_mode) if self._offline_mode is None else bool(self._offline_mode)
 
     def _get_model_id_for_language(self, language: str) -> str:
         """Return the configured model ID for a given language code."""
@@ -118,10 +114,7 @@ class NeuralEmotionPreserver:
 
     def _check_dependencies(self) -> bool:
         """Check if transformers and torch are installed."""
-        return (
-            importlib.util.find_spec("transformers") is not None
-            and importlib.util.find_spec("torch") is not None
-        )
+        return importlib.util.find_spec("transformers") is not None and importlib.util.find_spec("torch") is not None
 
     def _resolve_device(self) -> int:
         """Resolve device parameter to HuggingFace pipeline index: 0 for GPU, -1 for CPU."""
@@ -309,9 +302,7 @@ class NeuralEmotionPreserver:
             return self._rule_based._neutral_result()
 
         try:
-            return await asyncio.to_thread(
-                self._detect_english_sync, audio_bytes, classifier
-            )
+            return await asyncio.to_thread(self._detect_english_sync, audio_bytes, classifier)
         except Exception as e:
             log.warning("neural_emotion_english_detection_failed", error=str(e), language=language)
             if self.fallback_to_rule_based:
@@ -355,9 +346,7 @@ class NeuralEmotionPreserver:
             return self._rule_based._neutral_result()
 
         try:
-            return await asyncio.to_thread(
-                self._detect_indic_sync, audio_bytes, model, language
-            )
+            return await asyncio.to_thread(self._detect_indic_sync, audio_bytes, model, language)
         except Exception as e:
             log.warning(
                 "neural_emotion_indic_detection_failed",
@@ -471,9 +460,7 @@ class NeuralEmotionPreserver:
             tts_stability=stability,
         )
 
-    def _detect_indic_sync(
-        self, audio_bytes: bytes, model: Any, language: str
-    ) -> EmotionResult:
+    def _detect_indic_sync(self, audio_bytes: bytes, model: Any, language: str) -> EmotionResult:
         """
         Synchronous Indian language emotion detection combining calibrated prosodic
         features with optional neural embedding dynamics (zero librosa dependency).

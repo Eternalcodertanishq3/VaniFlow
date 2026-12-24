@@ -41,9 +41,7 @@ def _validate_archive_member(member: tarfile.TarInfo, staging_root: Path) -> Pat
     try:
         target.relative_to(root_resolved)
     except ValueError as exc:
-        raise ConfigurationError(
-            f"Bundle entry escapes destination root: {member.name!r}"
-        ) from exc
+        raise ConfigurationError(f"Bundle entry escapes destination root: {member.name!r}") from exc
     return target
 
 
@@ -60,9 +58,7 @@ def export_bundle(
     out_path.parent.mkdir(parents=True, exist_ok=True)
 
     # Write manifest snapshot alongside models_dir for verification
-    tmp_manifest_fd, tmp_manifest_name = tempfile.mkstemp(
-        prefix=".manifest_", suffix=".json", dir=str(out_path.parent)
-    )
+    tmp_manifest_fd, tmp_manifest_name = tempfile.mkstemp(prefix=".manifest_", suffix=".json", dir=str(out_path.parent))
     os.close(tmp_manifest_fd)
     tmp_manifest = Path(tmp_manifest_name)
     tmp_bundle = out_path.with_name(f".{out_path.name}.tmp")
@@ -73,9 +69,7 @@ def export_bundle(
 
         manager = ModelManager(manifest_path=tmp_manifest, models_dir=models_dir)
         entries = (
-            [manifest.get_model(mid) for mid in model_ids]
-            if model_ids is not None
-            else manifest.models_for_tier(tier)
+            [manifest.get_model(mid) for mid in model_ids] if model_ids is not None else manifest.models_for_tier(tier)
         )
         if not entries:
             raise ConfigurationError(f"No models in manifest match tier={tier!r}")
@@ -84,9 +78,7 @@ def export_bundle(
         report = manager.verify(model_ids=target_ids, require_present=True)
         if not report.passed:
             failed = ", ".join(report.failed_model_ids) or "unknown"
-            raise ConfigurationError(
-                f"Cannot export unverified or missing models ({failed}) for tier={tier!r}"
-            )
+            raise ConfigurationError(f"Cannot export unverified or missing models ({failed}) for tier={tier!r}")
 
         cctx = zstd.ZstdCompressor(level=3)
         with tmp_bundle.open("wb") as raw_out:
@@ -149,9 +141,7 @@ def import_bundle(
                             dest.parent.mkdir(parents=True, exist_ok=True)
                             src_stream = tar.extractfile(member)
                             if src_stream is None:
-                                raise ConfigurationError(
-                                    f"Failed to read archive member: {member.name!r}"
-                                )
+                                raise ConfigurationError(f"Failed to read archive member: {member.name!r}")
                             with src_stream, dest.open("wb") as out_fh:
                                 shutil.copyfileobj(src_stream, out_fh)
 
@@ -164,9 +154,7 @@ def import_bundle(
             raise ConfigurationError("Bundle does not contain manifest.json and no manifest_path given")
 
         # Identify extracted model directories (top-level subdirs in staging_dir)
-        extracted_ids = [
-            p.name for p in staging_dir.iterdir() if p.is_dir() and not p.name.startswith(".")
-        ]
+        extracted_ids = [p.name for p in staging_dir.iterdir() if p.is_dir() and not p.name.startswith(".")]
         if not extracted_ids:
             raise ConfigurationError("Bundle contained no model directories")
 
@@ -178,9 +166,7 @@ def import_bundle(
         report = staged_manager.verify(model_ids=extracted_ids, require_present=True)
         if not report.passed:
             failed = ", ".join(report.failed_model_ids) or "unknown"
-            raise ConfigurationError(
-                f"Imported bundle failed SHA-256 verification for model(s): {failed}"
-            )
+            raise ConfigurationError(f"Imported bundle failed SHA-256 verification for model(s): {failed}")
 
         # Promote verified model directories into models_dir
         for model_id in extracted_ids:

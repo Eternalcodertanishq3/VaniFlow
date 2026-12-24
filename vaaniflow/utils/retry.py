@@ -84,9 +84,7 @@ def no_retry_on_auth_error(func):
         try:
             return await func(*args, **kwargs)
         except AuthenticationError as e:
-            log.error(
-                "auth_error_no_retry", provider=e.provider, error=str(e), action="fail_immediately"
-            )
+            log.error("auth_error_no_retry", provider=e.provider, error=str(e), action="fail_immediately")
             raise  # Do not retry, propagate up immediately
 
     return wrapper

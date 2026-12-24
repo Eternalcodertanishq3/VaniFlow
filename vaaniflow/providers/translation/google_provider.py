@@ -75,16 +75,8 @@ class GoogleTranslationProvider(BaseTranslationProvider):
         **kwargs: Any,
     ) -> str:
         """Translate text using official Google Translate API."""
-        source = (
-            source_language.value
-            if isinstance(source_language, Enum)
-            else str(source_language)
-        )
-        target = (
-            target_language.value
-            if isinstance(target_language, Enum)
-            else str(target_language)
-        )
+        source = source_language.value if isinstance(source_language, Enum) else str(source_language)
+        target = target_language.value if isinstance(target_language, Enum) else str(target_language)
 
         if not text or not text.strip():
             return text
@@ -132,9 +124,7 @@ class GoogleTranslationProvider(BaseTranslationProvider):
                 if not translations:
                     raise TranslationError("No translation returned from Google API")
 
-                translated_text = restore_glossary_terms(
-                    translations[0]["translatedText"], replacements
-                )
+                translated_text = restore_glossary_terms(translations[0]["translatedText"], replacements)
                 log.debug(
                     "google_translate_success",
                     source_lang=source,
@@ -144,11 +134,11 @@ class GoogleTranslationProvider(BaseTranslationProvider):
                 )
                 return translated_text
 
-        except asyncio.TimeoutError:
+        except asyncio.TimeoutError as e:
             raise ProviderTimeoutError(
                 self.provider_name,
                 f"Request timed out after {settings.provider_timeout_seconds}s",
-            )
+            ) from e
 
     @no_retry_on_auth_error
     @retry_on_rate_limit(max_attempts=3)
@@ -166,16 +156,8 @@ class GoogleTranslationProvider(BaseTranslationProvider):
         """
         Google Translate batch API — chunks requests at GOOGLE_BATCH_LIMIT (128).
         """
-        source = (
-            source_language.value
-            if isinstance(source_language, Enum)
-            else str(source_language)
-        )
-        target = (
-            target_language.value
-            if isinstance(target_language, Enum)
-            else str(target_language)
-        )
+        source = source_language.value if isinstance(source_language, Enum) else str(source_language)
+        target = target_language.value if isinstance(target_language, Enum) else str(target_language)
 
         if source == target:
             return texts
@@ -199,10 +181,7 @@ class GoogleTranslationProvider(BaseTranslationProvider):
                     return await self._translate_free_gtx(lt, source, target)
 
             gtx_results = await asyncio.gather(*(_bounded_gtx(lt) for lt in locked_texts))
-            return [
-                restore_glossary_terms(res, pair[1])
-                for res, pair in zip(gtx_results, locked_pairs)
-            ]
+            return [restore_glossary_terms(res, pair[1]) for res, pair in zip(gtx_results, locked_pairs, strict=True)]
 
         headers = {"X-Goog-Api-Key": self.api_key}
         results: list[str] = []
@@ -236,16 +215,13 @@ class GoogleTranslationProvider(BaseTranslationProvider):
                 raise TranslationError(
                     f"Google Translate batch returned {len(results)} items for {len(locked_pairs)} inputs"
                 )
-            return [
-                restore_glossary_terms(res, pair[1])
-                for res, pair in zip(results, locked_pairs)
-            ]
+            return [restore_glossary_terms(res, pair[1]) for res, pair in zip(results, locked_pairs, strict=True)]
 
-        except asyncio.TimeoutError:
+        except asyncio.TimeoutError as e:
             raise ProviderTimeoutError(
                 self.provider_name,
                 f"Batch request timed out after {settings.provider_timeout_seconds}s",
-            )
+            ) from e
 
     async def _translate_free_gtx(self, text: str, source: str, target: str) -> str:
         """Free Google Translate endpoint — zero API keys required."""

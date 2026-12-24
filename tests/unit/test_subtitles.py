@@ -17,19 +17,34 @@ from vaaniflow.subtitles.generator import (
 @pytest.fixture
 def segments():
     return [
-        AudioSegment(index=0, start_ms=0, end_ms=2500, duration_ms=2500,
-                     original_text="Hello world", translated_text="नमस्ते दुनिया"),
-        AudioSegment(index=1, start_ms=2600, end_ms=5000, duration_ms=2400,
-                     original_text="How are you", translated_text="आप कैसे हैं"),
+        AudioSegment(
+            index=0,
+            start_ms=0,
+            end_ms=2500,
+            duration_ms=2500,
+            original_text="Hello world",
+            translated_text="नमस्ते दुनिया",
+        ),
+        AudioSegment(
+            index=1,
+            start_ms=2600,
+            end_ms=5000,
+            duration_ms=2400,
+            original_text="How are you",
+            translated_text="आप कैसे हैं",
+        ),
     ]
+
 
 def test_srt_timestamp_format():
     assert _format_srt_timestamp(0) == "00:00:00,000"
     assert _format_srt_timestamp(1500) == "00:00:01,500"
     assert _format_srt_timestamp(65000) == "00:01:05,000"
 
+
 def test_vtt_timestamp_format():
     assert _format_vtt_timestamp(1500) == "00:00:01.500"
+
 
 def test_generate_srt(segments, tmp_path):
     gen = SubtitleGenerator(enabled=True, output_dir=str(tmp_path))
@@ -39,6 +54,7 @@ def test_generate_srt(segments, tmp_path):
     assert "नमस्ते दुनिया" in content
     assert "00:00:00,000 --> 00:00:02,500" in content
 
+
 def test_generate_vtt(segments, tmp_path):
     gen = SubtitleGenerator(enabled=True, output_dir=str(tmp_path))
     path = gen.generate_vtt(segments, job_id="test-job")
@@ -46,10 +62,12 @@ def test_generate_vtt(segments, tmp_path):
     assert content.startswith("WEBVTT")
     assert "आप कैसे हैं" in content
 
+
 def test_disabled_returns_none(segments, tmp_path):
     gen = SubtitleGenerator(enabled=False, output_dir=str(tmp_path))
     assert gen.generate_srt(segments, "x") is None
     assert gen.generate_vtt(segments, "x") is None
+
 
 def test_use_original_text(segments, tmp_path):
     gen = SubtitleGenerator(enabled=True, output_dir=str(tmp_path))
@@ -81,8 +99,10 @@ async def test_burn_subtitles_mocked_command_sanitization(tmp_path):
         return (0, b"", b"")
 
     gen = SubtitleGenerator(enabled=True, output_dir=str(tmp_path))
-    with patch("shutil.which", return_value="ffmpeg"), \
-         patch("vaaniflow.subtitles.generator.run_subprocess_cancellable", side_effect=fake_run):
+    with (
+        patch("shutil.which", return_value="ffmpeg"),
+        patch("vaaniflow.subtitles.generator.run_subprocess_cancellable", side_effect=fake_run),
+    ):
         await gen.burn_subtitles(vid, srt, out)
 
     cmd = captured["cmd"]

@@ -151,13 +151,13 @@ async def test_redis_tls_kwargs_and_error_redaction(monkeypatch):
     cache = TranslationCache()
 
     mock_client = MagicMock()
-    mock_client.ping = AsyncMock(
-        side_effect=ConnectionError("failed rediss://vaaniflow:mysecretpw@redis.local:6380/0")
-    )
+    mock_client.ping = AsyncMock(side_effect=ConnectionError("failed rediss://vaaniflow:mysecretpw@redis.local:6380/0"))
     mock_client.close = AsyncMock()
 
-    with patch("redis.asyncio.from_url", return_value=mock_client) as mock_from_url, \
-         patch("vaaniflow.cache.redis_cache.log.warning") as mock_warn:
+    with (
+        patch("redis.asyncio.from_url", return_value=mock_client) as mock_from_url,
+        patch("vaaniflow.cache.redis_cache.log.warning") as mock_warn,
+    ):
         res = await cache._get_redis()
 
     assert res is None

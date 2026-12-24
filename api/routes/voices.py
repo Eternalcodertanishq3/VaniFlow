@@ -17,10 +17,7 @@ from vaaniflow.providers.tts.sarvam_provider import (
 router = APIRouter()
 
 VOICES_CATALOG = {
-    TTSProvider.SARVAM: [
-        {**voice, "model": "bulbul:v3"}
-        for voice in SARVAM_V3_SPEAKERS
-    ],
+    TTSProvider.SARVAM: [{**voice, "model": "bulbul:v3"} for voice in SARVAM_V3_SPEAKERS],
     TTSProvider.ELEVENLABS: [
         {
             "id": "pNInz6obpgDQGcFmaJgB",
@@ -261,9 +258,7 @@ async def list_voices(
         result = {}
         for prov, prov_voices in VOICES_CATALOG.items():
             if gender:
-                result[prov.value] = [
-                    v for v in prov_voices if v["gender"].lower() == gender.lower()
-                ]
+                result[prov.value] = [v for v in prov_voices if v["gender"].lower() == gender.lower()]
             else:
                 result[prov.value] = prov_voices
         return {"voices": result, "deprecated_aliases": LEGACY_VOICE_ALIASES}

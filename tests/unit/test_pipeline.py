@@ -2,6 +2,7 @@
 Unit tests for the dubbing pipeline.
 Tests full pipeline flow with mocked providers.
 """
+
 import io
 import math
 import struct
@@ -74,8 +75,11 @@ def mock_transcription_result():
     return TranscriptionResult(
         segments=[
             AudioSegment(
-                index=0, start_ms=0, end_ms=2000,
-                duration_ms=2000, original_text="Hello world",
+                index=0,
+                start_ms=0,
+                end_ms=2000,
+                duration_ms=2000,
+                original_text="Hello world",
             ),
         ],
         source_language="en",
@@ -96,40 +100,54 @@ async def test_pipeline_status_transitions(dubbing_job, mock_qc_controller):
         job.status = status
         job.progress_pct = progress
 
-    with patch("vaaniflow.pipeline.VaaniFlowPipeline._update_status", side_effect=track_status), \
-         patch("vaaniflow.pipeline.VaaniFlowPipeline._transcribe") as mock_transcribe, \
-         patch("vaaniflow.pipeline.VaaniFlowPipeline._translate") as mock_translate, \
-         patch("vaaniflow.pipeline.VaaniFlowPipeline._synthesize") as mock_synthesize, \
-         patch("vaaniflow.audio.extractor.AudioExtractor.extract") as mock_extract, \
-         patch("vaaniflow.audio.stitcher.AudioStitcher.stitch") as mock_stitch:
-
+    with (
+        patch("vaaniflow.pipeline.VaaniFlowPipeline._update_status", side_effect=track_status),
+        patch("vaaniflow.pipeline.VaaniFlowPipeline._transcribe") as mock_transcribe,
+        patch("vaaniflow.pipeline.VaaniFlowPipeline._translate") as mock_translate,
+        patch("vaaniflow.pipeline.VaaniFlowPipeline._synthesize") as mock_synthesize,
+        patch("vaaniflow.audio.extractor.AudioExtractor.extract") as mock_extract,
+        patch("vaaniflow.audio.stitcher.AudioStitcher.stitch") as mock_stitch,
+    ):
         mock_extract.return_value = Path("/tmp/test.wav")
         mock_transcribe.return_value = TranscriptionResult(
             segments=[AudioSegment(index=0, start_ms=0, end_ms=1000, duration_ms=1000, original_text="test")],
-            source_language="en", total_duration_ms=1000, provider_used=TranscriptionProvider.WHISPER,
+            source_language="en",
+            total_duration_ms=1000,
+            provider_used=TranscriptionProvider.WHISPER,
         )
         mock_translate.return_value = TranslationResult(
-            segments=[AudioSegment(index=0, start_ms=0, end_ms=1000, duration_ms=1000, original_text="test", translated_text="परीक्षा")],
-            source_language=SupportedLanguage.ENGLISH, target_language=SupportedLanguage.HINDI,
+            segments=[
+                AudioSegment(
+                    index=0, start_ms=0, end_ms=1000, duration_ms=1000, original_text="test", translated_text="परीक्षा"
+                )
+            ],
+            source_language=SupportedLanguage.ENGLISH,
+            target_language=SupportedLanguage.HINDI,
             provider_used=TranslationProvider.GOOGLE,
         )
         mock_synthesize.return_value = TTSResult(
-            segments=[AudioSegment(index=0, start_ms=0, end_ms=1000, duration_ms=1000, original_text="test", audio_bytes=b"audio")],
-            provider_used=TTSProvider.GTTS, total_audio_bytes=5,
+            segments=[
+                AudioSegment(
+                    index=0, start_ms=0, end_ms=1000, duration_ms=1000, original_text="test", audio_bytes=b"audio"
+                )
+            ],
+            provider_used=TTSProvider.GTTS,
+            total_audio_bytes=5,
         )
         mock_stitch.return_value = Path("/tmp/output.wav")
 
         from vaaniflow.pipeline import VaaniFlowPipeline
+
         pipeline = VaaniFlowPipeline()
         await pipeline.run(dubbing_job, Path("/tmp/input.mp4"))
 
     expected_statuses = [
-        JobStatus.TRANSCRIBING,   # stage 1
-        JobStatus.TRANSCRIBING,   # stage 2
-        JobStatus.TRANSLATING,    # stage 3
-        JobStatus.SYNTHESIZING,   # stage 4
-        JobStatus.STITCHING,      # stage 5
-        JobStatus.COMPLETED,      # done
+        JobStatus.TRANSCRIBING,  # stage 1
+        JobStatus.TRANSCRIBING,  # stage 2
+        JobStatus.TRANSLATING,  # stage 3
+        JobStatus.SYNTHESIZING,  # stage 4
+        JobStatus.STITCHING,  # stage 5
+        JobStatus.COMPLETED,  # done
     ]
     assert statuses_seen == expected_statuses
 
@@ -141,6 +159,7 @@ async def test_pipeline_sets_failed_on_error(dubbing_job):
         mock_extract.side_effect = Exception("ffmpeg not found")
 
         from vaaniflow.pipeline import VaaniFlowPipeline
+
         pipeline = VaaniFlowPipeline()
 
         with pytest.raises(PipelineError):
@@ -191,9 +210,7 @@ def test_strenum_serialization_plain_values():
 
 
 @pytest.mark.asyncio
-async def test_auto_source_language_propagates_detected_lang_to_cache_bt_and_lipsync(
-    monkeypatch, mock_qc_controller
-):
+async def test_auto_source_language_propagates_detected_lang_to_cache_bt_and_lipsync(monkeypatch, mock_qc_controller):
     """source_language=AUTO with Whisper detecting 'en' passes 'en' to cache, back-translation, and lipsync."""
     from vaaniflow.pipeline import VaaniFlowPipeline
     from vaaniflow.quality.back_translation import BackTranslationScore
@@ -229,38 +246,36 @@ async def test_auto_source_language_propagates_detected_lang_to_cache_bt_and_lip
     )
 
     pipeline = VaaniFlowPipeline()
-    with patch.object(pipeline.extractor, "extract", return_value=Path("/tmp/extracted.wav")), \
-         patch.object(pipeline.transcription_provider, "transcribe", return_value=transcription), \
-         patch.object(pipeline.cache, "get", return_value=None) as mock_cache_get, \
-         patch.object(pipeline.cache, "set", return_value=True), \
-         patch.object(
-             pipeline.translation_providers[TranslationProvider.GOOGLE],
-             "translate_batch",
-             return_value=["नमस्ते दुनिया"],
-         ), \
-         patch.object(
-             pipeline.back_translation_scorer,
-             "score",
-             return_value=BackTranslationScore(
-                 original_text="Hello world",
-                 translated_text="नमस्ते दुनिया",
-                 back_translated_text="Hello world",
-                 bleu_score=1.0,
-                 passed=True,
-                 should_retry=False,
-             ),
-         ) as mock_bt_score, \
-         patch.object(
-             pipeline.tts_providers[TTSProvider.SARVAM],
-             "synthesize_with_logging",
-             return_value=TTSSynthesisResponse(
-                 audio_bytes=_make_wav_bytes(), duration_ms=1000.0, provider="sarvam"
-             ),
-         ), \
-         patch.object(pipeline.stitcher, "stitch", return_value=Path("/tmp/output.wav")), \
-         patch.object(
-             pipeline.lipsync_exporter, "export", return_value=None
-         ) as mock_lipsync_export:
+    with (
+        patch.object(pipeline.extractor, "extract", return_value=Path("/tmp/extracted.wav")),
+        patch.object(pipeline.transcription_provider, "transcribe", return_value=transcription),
+        patch.object(pipeline.cache, "get", return_value=None) as mock_cache_get,
+        patch.object(pipeline.cache, "set", return_value=True),
+        patch.object(
+            pipeline.translation_providers[TranslationProvider.GOOGLE],
+            "translate_batch",
+            return_value=["नमस्ते दुनिया"],
+        ),
+        patch.object(
+            pipeline.back_translation_scorer,
+            "score",
+            return_value=BackTranslationScore(
+                original_text="Hello world",
+                translated_text="नमस्ते दुनिया",
+                back_translated_text="Hello world",
+                bleu_score=1.0,
+                passed=True,
+                should_retry=False,
+            ),
+        ) as mock_bt_score,
+        patch.object(
+            pipeline.tts_providers[TTSProvider.SARVAM],
+            "synthesize_with_logging",
+            return_value=TTSSynthesisResponse(audio_bytes=_make_wav_bytes(), duration_ms=1000.0, provider="sarvam"),
+        ),
+        patch.object(pipeline.stitcher, "stitch", return_value=Path("/tmp/output.wav")),
+        patch.object(pipeline.lipsync_exporter, "export", return_value=None) as mock_lipsync_export,
+    ):
         await pipeline.run(job, Path("/tmp/input.mp4"))
 
     cache_key = mock_cache_get.call_args.args[0]
@@ -285,19 +300,17 @@ async def test_failure_preserves_active_stage_in_pipeline_error(dubbing_job):
 
     pipeline = VaaniFlowPipeline()
     transcription = TranscriptionResult(
-        segments=[
-            AudioSegment(
-                index=0, start_ms=0, end_ms=1000, duration_ms=1000, original_text="Hello"
-            )
-        ],
+        segments=[AudioSegment(index=0, start_ms=0, end_ms=1000, duration_ms=1000, original_text="Hello")],
         source_language="en",
         total_duration_ms=1000,
         provider_used=TranscriptionProvider.WHISPER,
     )
 
-    with patch.object(pipeline.extractor, "extract", return_value=Path("/tmp/extracted.wav")), \
-         patch.object(pipeline, "_transcribe", return_value=transcription), \
-         patch.object(pipeline, "_translate", side_effect=RuntimeError("boom")):
+    with (
+        patch.object(pipeline.extractor, "extract", return_value=Path("/tmp/extracted.wav")),
+        patch.object(pipeline, "_transcribe", return_value=transcription),
+        patch.object(pipeline, "_translate", side_effect=RuntimeError("boom")),
+    ):
         with pytest.raises(PipelineError) as exc_info:
             await pipeline.run(dubbing_job, Path("/tmp/input.mp4"))
 
@@ -339,11 +352,7 @@ async def test_emotion_routed_by_effective_source_language_and_stability_forward
         )
     )
     transcription = TranscriptionResult(
-        segments=[
-            AudioSegment(
-                index=0, start_ms=0, end_ms=1000, duration_ms=1000, original_text="Hello"
-            )
-        ],
+        segments=[AudioSegment(index=0, start_ms=0, end_ms=1000, duration_ms=1000, original_text="Hello")],
         source_language=detected_src,
         total_duration_ms=1000,
         provider_used=TranscriptionProvider.WHISPER,
@@ -360,20 +369,18 @@ async def test_emotion_routed_by_effective_source_language_and_stability_forward
     )
 
     pipeline = VaaniFlowPipeline()
-    with patch.object(pipeline.extractor, "extract", return_value=Path("/tmp/extracted.wav")), \
-         patch.object(pipeline.transcription_provider, "transcribe", return_value=transcription), \
-         patch.object(pipeline.cache, "get", return_value="translated"), \
-         patch.object(
-             pipeline.emotion_preserver, "detect", return_value=excited_emotion
-         ) as mock_detect, \
-         patch.object(
-             pipeline.tts_providers[TTSProvider.SARVAM],
-             "synthesize_with_logging",
-             return_value=TTSSynthesisResponse(
-                 audio_bytes=_make_wav_bytes(), duration_ms=1000.0, provider="sarvam"
-             ),
-         ) as mock_synth, \
-         patch.object(pipeline.stitcher, "stitch", return_value=Path("/tmp/output.wav")):
+    with (
+        patch.object(pipeline.extractor, "extract", return_value=Path("/tmp/extracted.wav")),
+        patch.object(pipeline.transcription_provider, "transcribe", return_value=transcription),
+        patch.object(pipeline.cache, "get", return_value="translated"),
+        patch.object(pipeline.emotion_preserver, "detect", return_value=excited_emotion) as mock_detect,
+        patch.object(
+            pipeline.tts_providers[TTSProvider.SARVAM],
+            "synthesize_with_logging",
+            return_value=TTSSynthesisResponse(audio_bytes=_make_wav_bytes(), duration_ms=1000.0, provider="sarvam"),
+        ) as mock_synth,
+        patch.object(pipeline.stitcher, "stitch", return_value=Path("/tmp/output.wav")),
+    ):
         await pipeline.run(job, Path("/tmp/input.mp4"))
 
     assert mock_detect.call_args.kwargs["language"] == expected_emotion_lang
@@ -404,11 +411,7 @@ async def test_bounded_qc_retry_succeeds_on_valid_retry(monkeypatch):
         )
     )
     transcription = TranscriptionResult(
-        segments=[
-            AudioSegment(
-                index=0, start_ms=0, end_ms=1000, duration_ms=1000, original_text="Hello"
-            )
-        ],
+        segments=[AudioSegment(index=0, start_ms=0, end_ms=1000, duration_ms=1000, original_text="Hello")],
         source_language="en",
         total_duration_ms=1000,
         provider_used=TranscriptionProvider.WHISPER,
@@ -417,18 +420,20 @@ async def test_bounded_qc_retry_succeeds_on_valid_retry(monkeypatch):
     valid_wav = _make_wav_bytes(duration_s=1.0, freq=440.0, amplitude=0.5)
 
     pipeline = VaaniFlowPipeline()
-    with patch.object(pipeline.extractor, "extract", return_value=Path("/tmp/extracted.wav")), \
-         patch.object(pipeline.transcription_provider, "transcribe", return_value=transcription), \
-         patch.object(pipeline.cache, "get", return_value="नमस्ते"), \
-         patch.object(
-             pipeline.tts_providers[TTSProvider.SARVAM],
-             "synthesize_with_logging",
-             side_effect=[
-                 TTSSynthesisResponse(audio_bytes=silent_wav, duration_ms=2000.0, provider="sarvam"),
-                 TTSSynthesisResponse(audio_bytes=valid_wav, duration_ms=1000.0, provider="sarvam"),
-             ],
-         ) as mock_synth, \
-         patch.object(pipeline.stitcher, "stitch", return_value=Path("/tmp/output.wav")):
+    with (
+        patch.object(pipeline.extractor, "extract", return_value=Path("/tmp/extracted.wav")),
+        patch.object(pipeline.transcription_provider, "transcribe", return_value=transcription),
+        patch.object(pipeline.cache, "get", return_value="नमस्ते"),
+        patch.object(
+            pipeline.tts_providers[TTSProvider.SARVAM],
+            "synthesize_with_logging",
+            side_effect=[
+                TTSSynthesisResponse(audio_bytes=silent_wav, duration_ms=2000.0, provider="sarvam"),
+                TTSSynthesisResponse(audio_bytes=valid_wav, duration_ms=1000.0, provider="sarvam"),
+            ],
+        ) as mock_synth,
+        patch.object(pipeline.stitcher, "stitch", return_value=Path("/tmp/output.wav")),
+    ):
         await pipeline.run(job, Path("/tmp/input.mp4"))
 
     assert job.status == JobStatus.COMPLETED
@@ -457,11 +462,7 @@ async def test_bounded_qc_retry_fails_when_retry_still_silent(monkeypatch):
         )
     )
     transcription = TranscriptionResult(
-        segments=[
-            AudioSegment(
-                index=0, start_ms=0, end_ms=1000, duration_ms=1000, original_text="Hello"
-            )
-        ],
+        segments=[AudioSegment(index=0, start_ms=0, end_ms=1000, duration_ms=1000, original_text="Hello")],
         source_language="en",
         total_duration_ms=1000,
         provider_used=TranscriptionProvider.WHISPER,
@@ -469,16 +470,16 @@ async def test_bounded_qc_retry_fails_when_retry_still_silent(monkeypatch):
     silent_wav = _make_wav_bytes(duration_s=2.0, amplitude=0.0)
 
     pipeline = VaaniFlowPipeline()
-    with patch.object(pipeline.extractor, "extract", return_value=Path("/tmp/extracted.wav")), \
-         patch.object(pipeline.transcription_provider, "transcribe", return_value=transcription), \
-         patch.object(pipeline.cache, "get", return_value="नमस्ते"), \
-         patch.object(
-             pipeline.tts_providers[TTSProvider.SARVAM],
-             "synthesize_with_logging",
-             return_value=TTSSynthesisResponse(
-                 audio_bytes=silent_wav, duration_ms=2000.0, provider="sarvam"
-             ),
-         ) as mock_synth:
+    with (
+        patch.object(pipeline.extractor, "extract", return_value=Path("/tmp/extracted.wav")),
+        patch.object(pipeline.transcription_provider, "transcribe", return_value=transcription),
+        patch.object(pipeline.cache, "get", return_value="नमस्ते"),
+        patch.object(
+            pipeline.tts_providers[TTSProvider.SARVAM],
+            "synthesize_with_logging",
+            return_value=TTSSynthesisResponse(audio_bytes=silent_wav, duration_ms=2000.0, provider="sarvam"),
+        ) as mock_synth,
+    ):
         with pytest.raises(PipelineError):
             await pipeline.run(job, Path("/tmp/input.mp4"))
 
@@ -507,29 +508,27 @@ async def test_authentication_error_propagates_without_gtts_fallback(monkeypatch
         )
     )
     transcription = TranscriptionResult(
-        segments=[
-            AudioSegment(
-                index=0, start_ms=0, end_ms=1000, duration_ms=1000, original_text="Hello"
-            )
-        ],
+        segments=[AudioSegment(index=0, start_ms=0, end_ms=1000, duration_ms=1000, original_text="Hello")],
         source_language="en",
         total_duration_ms=1000,
         provider_used=TranscriptionProvider.WHISPER,
     )
 
     pipeline = VaaniFlowPipeline()
-    with patch.object(pipeline.extractor, "extract", return_value=Path("/tmp/extracted.wav")), \
-         patch.object(pipeline.transcription_provider, "transcribe", return_value=transcription), \
-         patch.object(pipeline.cache, "get", return_value="नमस्ते"), \
-         patch.object(
-             pipeline.tts_providers[TTSProvider.SARVAM],
-             "synthesize_with_logging",
-             side_effect=AuthenticationError("sarvam", "Invalid key"),
-         ), \
-         patch.object(
-             pipeline.tts_providers[TTSProvider.GTTS],
-             "synthesize_with_logging",
-         ) as mock_gtts:
+    with (
+        patch.object(pipeline.extractor, "extract", return_value=Path("/tmp/extracted.wav")),
+        patch.object(pipeline.transcription_provider, "transcribe", return_value=transcription),
+        patch.object(pipeline.cache, "get", return_value="नमस्ते"),
+        patch.object(
+            pipeline.tts_providers[TTSProvider.SARVAM],
+            "synthesize_with_logging",
+            side_effect=AuthenticationError("sarvam", "Invalid key"),
+        ),
+        patch.object(
+            pipeline.tts_providers[TTSProvider.GTTS],
+            "synthesize_with_logging",
+        ) as mock_gtts,
+    ):
         with pytest.raises(PipelineError) as exc_info:
             await pipeline.run(job, Path("/tmp/input.mp4"))
 
@@ -539,9 +538,7 @@ async def test_authentication_error_propagates_without_gtts_fallback(monkeypatch
 
 
 @pytest.mark.asyncio
-async def test_pipeline_cleans_up_temp_wavs_on_completion_and_failure(
-    tmp_path, monkeypatch, mock_qc_controller
-):
+async def test_pipeline_cleans_up_temp_wavs_on_completion_and_failure(tmp_path, monkeypatch, mock_qc_controller):
     """Real AudioExtractor leaves 0 orphaned temp .wav files on both completion and failure."""
     from vaaniflow.pipeline import VaaniFlowPipeline
 
@@ -568,26 +565,22 @@ async def test_pipeline_cleans_up_temp_wavs_on_completion_and_failure(
         )
     )
     transcription = TranscriptionResult(
-        segments=[
-            AudioSegment(
-                index=0, start_ms=0, end_ms=1000, duration_ms=1000, original_text="Hello"
-            )
-        ],
+        segments=[AudioSegment(index=0, start_ms=0, end_ms=1000, duration_ms=1000, original_text="Hello")],
         source_language="en",
         total_duration_ms=1000,
         provider_used=TranscriptionProvider.WHISPER,
     )
     pipeline = VaaniFlowPipeline()
-    with patch.object(pipeline.transcription_provider, "transcribe", return_value=transcription), \
-         patch.object(pipeline.cache, "get", return_value="नमस्ते"), \
-         patch.object(
-             pipeline.tts_providers[TTSProvider.SARVAM],
-             "synthesize_with_logging",
-             return_value=TTSSynthesisResponse(
-                 audio_bytes=_make_wav_bytes(), duration_ms=1000.0, provider="sarvam"
-             ),
-         ), \
-         patch.object(pipeline.stitcher, "stitch", return_value=tmp_path / "out.wav"):
+    with (
+        patch.object(pipeline.transcription_provider, "transcribe", return_value=transcription),
+        patch.object(pipeline.cache, "get", return_value="नमस्ते"),
+        patch.object(
+            pipeline.tts_providers[TTSProvider.SARVAM],
+            "synthesize_with_logging",
+            return_value=TTSSynthesisResponse(audio_bytes=_make_wav_bytes(), duration_ms=1000.0, provider="sarvam"),
+        ),
+        patch.object(pipeline.stitcher, "stitch", return_value=tmp_path / "out.wav"),
+    ):
         await pipeline.run(job_ok, input_wav)
 
     assert not list(temp_root.glob(f"vaaniflow_{job_ok.job_id}_*"))
@@ -602,9 +595,7 @@ async def test_pipeline_cleans_up_temp_wavs_on_completion_and_failure(
             translation_provider=TranslationProvider.GOOGLE,
         )
     )
-    with patch.object(
-        pipeline.transcription_provider, "transcribe", side_effect=RuntimeError("transcribe boom")
-    ):
+    with patch.object(pipeline.transcription_provider, "transcribe", side_effect=RuntimeError("transcribe boom")):
         with pytest.raises(PipelineError):
             await pipeline.run(job_fail, input_wav)
 
@@ -691,27 +682,27 @@ async def test_strict_privacy_mode_blocks_gtts_fallback_on_primary_failure(monke
         )
     )
     transcription = TranscriptionResult(
-        segments=[
-            AudioSegment(index=0, start_ms=0, end_ms=1000, duration_ms=1000, original_text="Hello")
-        ],
+        segments=[AudioSegment(index=0, start_ms=0, end_ms=1000, duration_ms=1000, original_text="Hello")],
         source_language="en",
         total_duration_ms=1000,
         provider_used=TranscriptionProvider.WHISPER,
     )
 
     pipeline = VaaniFlowPipeline()
-    with patch.object(pipeline.extractor, "extract", return_value=Path("/tmp/extracted.wav")), \
-         patch.object(pipeline.transcription_provider, "transcribe", return_value=transcription), \
-         patch.object(pipeline.cache, "get", return_value="नमस्ते"), \
-         patch.object(
-             pipeline.tts_providers[TTSProvider.SARVAM],
-             "synthesize_with_logging",
-             side_effect=TTSError("sarvam temporary error"),
-         ), \
-         patch.object(
-             pipeline.tts_providers[TTSProvider.GTTS],
-             "synthesize_with_logging",
-         ) as mock_gtts:
+    with (
+        patch.object(pipeline.extractor, "extract", return_value=Path("/tmp/extracted.wav")),
+        patch.object(pipeline.transcription_provider, "transcribe", return_value=transcription),
+        patch.object(pipeline.cache, "get", return_value="नमस्ते"),
+        patch.object(
+            pipeline.tts_providers[TTSProvider.SARVAM],
+            "synthesize_with_logging",
+            side_effect=TTSError("sarvam temporary error"),
+        ),
+        patch.object(
+            pipeline.tts_providers[TTSProvider.GTTS],
+            "synthesize_with_logging",
+        ) as mock_gtts,
+    ):
         with pytest.raises(PipelineError) as exc_info:
             await pipeline.run(job, Path("/tmp/input.mp4"))
 
@@ -723,23 +714,29 @@ async def test_strict_privacy_mode_blocks_gtts_fallback_on_primary_failure(monke
     monkeypatch.setattr(settings, "strict_privacy_mode", False)
     monkeypatch.setattr(settings, "allow_unauthenticated_consumer_fallback", True)
     job2 = DubbingJob(config=job.config)
-    with patch.object(pipeline.extractor, "extract", return_value=Path("/tmp/extracted.wav")), \
-         patch.object(pipeline.transcription_provider, "transcribe", return_value=transcription), \
-         patch.object(pipeline.cache, "get", return_value="नमस्ते"), \
-         patch.object(
-             pipeline.tts_providers[TTSProvider.SARVAM],
-             "synthesize_with_logging",
-             side_effect=TTSError("sarvam temporary error"),
-         ), \
-         patch.object(
-             pipeline.tts_providers[TTSProvider.GTTS],
-             "synthesize_with_logging",
-             return_value=TTSSynthesisResponse(
-                 audio_bytes=_make_wav_bytes(), duration_ms=1000.0, provider="gtts"
-             ),
-         ) as mock_gtts_optin, \
-         patch.object(pipeline.stitcher, "stitch", return_value=Path("/tmp/out.wav")), \
-         patch.object(pipeline.qc_controller, "validate_pipeline_output", return_value=MagicMock(segments=[], retry_segments=[], overall_status=QCStatus.PASS, pass_count=1, warn_count=0, fail_count=0)):
+    with (
+        patch.object(pipeline.extractor, "extract", return_value=Path("/tmp/extracted.wav")),
+        patch.object(pipeline.transcription_provider, "transcribe", return_value=transcription),
+        patch.object(pipeline.cache, "get", return_value="नमस्ते"),
+        patch.object(
+            pipeline.tts_providers[TTSProvider.SARVAM],
+            "synthesize_with_logging",
+            side_effect=TTSError("sarvam temporary error"),
+        ),
+        patch.object(
+            pipeline.tts_providers[TTSProvider.GTTS],
+            "synthesize_with_logging",
+            return_value=TTSSynthesisResponse(audio_bytes=_make_wav_bytes(), duration_ms=1000.0, provider="gtts"),
+        ) as mock_gtts_optin,
+        patch.object(pipeline.stitcher, "stitch", return_value=Path("/tmp/out.wav")),
+        patch.object(
+            pipeline.qc_controller,
+            "validate_pipeline_output",
+            return_value=MagicMock(
+                segments=[], retry_segments=[], overall_status=QCStatus.PASS, pass_count=1, warn_count=0, fail_count=0
+            ),
+        ),
+    ):
         await pipeline.run(job2, Path("/tmp/input.mp4"))
     mock_gtts_optin.assert_awaited_once()
 
@@ -784,9 +781,7 @@ async def test_pipeline_sanitizes_job_error_message_and_scopes_cache_by_tenant(m
     assert "C:\\Users" not in secret_job.error_message
 
     transcription = TranscriptionResult(
-        segments=[
-            AudioSegment(index=0, start_ms=0, end_ms=1000, duration_ms=1000, original_text="Confidential")
-        ],
+        segments=[AudioSegment(index=0, start_ms=0, end_ms=1000, duration_ms=1000, original_text="Confidential")],
         source_language="en",
         total_duration_ms=1000,
         provider_used=TranscriptionProvider.WHISPER,

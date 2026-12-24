@@ -100,9 +100,7 @@ async def test_indicf5_consent_language_and_gpu_gates(tmp_path: Path):
 
     # With consent + mocked GPU model, generates 24kHz WAV
     provider._hardware_profile = MagicMock(gpu_backend="cuda")
-    provider._model = lambda text, ref_audio_path, ref_text: np.sin(
-        np.linspace(0, 100, 24000, dtype=np.float32)
-    )
+    provider._model = lambda text, ref_audio_path, ref_text: np.sin(np.linspace(0, 100, 24000, dtype=np.float32))
     resp = await provider.synthesize(
         TTSSynthesisRequest(
             text="नमस्ते दुनिया",

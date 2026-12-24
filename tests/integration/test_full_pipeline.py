@@ -2,6 +2,7 @@
 End-to-end integration test for the full dubbing pipeline.
 All external services are mocked.
 """
+
 import io
 import math
 import struct
@@ -67,12 +68,18 @@ async def test_full_pipeline_with_mocked_providers():
 
     mock_segments = [
         AudioSegment(
-            index=0, start_ms=0, end_ms=2000,
-            duration_ms=2000, original_text="Hello world",
+            index=0,
+            start_ms=0,
+            end_ms=2000,
+            duration_ms=2000,
+            original_text="Hello world",
         ),
         AudioSegment(
-            index=1, start_ms=2500, end_ms=5000,
-            duration_ms=2500, original_text="This is a test",
+            index=1,
+            start_ms=2500,
+            end_ms=5000,
+            duration_ms=2500,
+            original_text="This is a test",
         ),
     ]
 
@@ -89,15 +96,16 @@ async def test_full_pipeline_with_mocked_providers():
     autospec_google.translate.return_value = "Hello world"
     autospec_google.translate_batch.return_value = ["नमस्ते दुनिया", "यह एक परीक्षा है"]
 
-    with patch("vaaniflow.audio.extractor.AudioExtractor.extract") as mock_extract, \
-         patch("vaaniflow.providers.transcription.whisper_provider.WhisperProvider.transcribe") as mock_transcribe, \
-         patch("vaaniflow.providers.tts.sarvam_provider.SarvamTTSProvider.synthesize_with_logging") as mock_synth_log, \
-         patch("vaaniflow.audio.stitcher.AudioStitcher.stitch") as mock_stitch, \
-         patch("vaaniflow.cache.redis_cache.TranslationCache.get") as mock_cache_get, \
-         patch("vaaniflow.cache.redis_cache.TranslationCache.set") as mock_cache_set, \
-         patch("vaaniflow.quality.back_translation.BackTranslationQualityScorer._ensure_nltk"), \
-         patch("vaaniflow.quality.embedding_scorer.EmbeddingQualityScorer._get_model", return_value=None):
-
+    with (
+        patch("vaaniflow.audio.extractor.AudioExtractor.extract") as mock_extract,
+        patch("vaaniflow.providers.transcription.whisper_provider.WhisperProvider.transcribe") as mock_transcribe,
+        patch("vaaniflow.providers.tts.sarvam_provider.SarvamTTSProvider.synthesize_with_logging") as mock_synth_log,
+        patch("vaaniflow.audio.stitcher.AudioStitcher.stitch") as mock_stitch,
+        patch("vaaniflow.cache.redis_cache.TranslationCache.get") as mock_cache_get,
+        patch("vaaniflow.cache.redis_cache.TranslationCache.set") as mock_cache_set,
+        patch("vaaniflow.quality.back_translation.BackTranslationQualityScorer._ensure_nltk"),
+        patch("vaaniflow.quality.embedding_scorer.EmbeddingQualityScorer._get_model", return_value=None),
+    ):
         # Configure mocks
         mock_extract.return_value = Path("/tmp/extracted.wav")
         mock_transcribe.return_value = mock_transcription
@@ -154,15 +162,18 @@ async def test_pipeline_uses_cache_hits():
         provider_used=TranscriptionProvider.WHISPER,
     )
 
-    with patch("vaaniflow.audio.extractor.AudioExtractor.extract") as mock_extract, \
-         patch("vaaniflow.providers.transcription.whisper_provider.WhisperProvider.transcribe") as mock_transcribe, \
-         patch("vaaniflow.providers.translation.google_provider.GoogleTranslationProvider.translate") as mock_translate, \
-         patch("vaaniflow.providers.translation.google_provider.GoogleTranslationProvider.translate_batch") as mock_translate_batch, \
-         patch("vaaniflow.providers.tts.sarvam_provider.SarvamTTSProvider.synthesize_with_logging") as mock_synth, \
-         patch("vaaniflow.audio.stitcher.AudioStitcher.stitch") as mock_stitch, \
-         patch("vaaniflow.cache.redis_cache.TranslationCache.get") as mock_cache_get, \
-         patch("vaaniflow.cache.redis_cache.TranslationCache.set") as mock_cache_set:
-
+    with (
+        patch("vaaniflow.audio.extractor.AudioExtractor.extract") as mock_extract,
+        patch("vaaniflow.providers.transcription.whisper_provider.WhisperProvider.transcribe") as mock_transcribe,
+        patch("vaaniflow.providers.translation.google_provider.GoogleTranslationProvider.translate") as mock_translate,
+        patch(
+            "vaaniflow.providers.translation.google_provider.GoogleTranslationProvider.translate_batch"
+        ) as mock_translate_batch,
+        patch("vaaniflow.providers.tts.sarvam_provider.SarvamTTSProvider.synthesize_with_logging") as mock_synth,
+        patch("vaaniflow.audio.stitcher.AudioStitcher.stitch") as mock_stitch,
+        patch("vaaniflow.cache.redis_cache.TranslationCache.get") as mock_cache_get,
+        patch("vaaniflow.cache.redis_cache.TranslationCache.set") as mock_cache_set,
+    ):
         mock_extract.return_value = Path("/tmp/extracted.wav")
         mock_transcribe.return_value = mock_transcription
         # Cache HIT — translate_batch should NOT be called
@@ -223,10 +234,12 @@ async def test_pipeline_translate_with_autospec_google_provider():
     pipeline.translation_providers[TranslationProvider.SARVAM] = autospec_sarvam
     pipeline.translation_providers[TranslationProvider.GOOGLE] = autospec_google
 
-    with patch("vaaniflow.cache.redis_cache.TranslationCache.get", return_value=None), \
-         patch("vaaniflow.cache.redis_cache.TranslationCache.set", return_value=True), \
-         patch("vaaniflow.quality.back_translation.BackTranslationQualityScorer._ensure_nltk"), \
-         patch("vaaniflow.quality.embedding_scorer.EmbeddingQualityScorer._get_model", return_value=None):
+    with (
+        patch("vaaniflow.cache.redis_cache.TranslationCache.get", return_value=None),
+        patch("vaaniflow.cache.redis_cache.TranslationCache.set", return_value=True),
+        patch("vaaniflow.quality.back_translation.BackTranslationQualityScorer._ensure_nltk"),
+        patch("vaaniflow.quality.embedding_scorer.EmbeddingQualityScorer._get_model", return_value=None),
+    ):
         result = await pipeline._translate(transcription, config)
 
     assert result.segments[0].translated_text == "नमस्ते मेरे दोस्त"
@@ -253,9 +266,7 @@ async def test_zero_consumer_egress_under_default_strict_privacy_mode(monkeypatc
     pipeline.translation_providers[TranslationProvider.GOOGLE].api_key = ""
 
     mock_transcription = TranscriptionResult(
-        segments=[
-            AudioSegment(index=0, start_ms=0, end_ms=1000, duration_ms=1000, original_text="Secret speech")
-        ],
+        segments=[AudioSegment(index=0, start_ms=0, end_ms=1000, duration_ms=1000, original_text="Secret speech")],
         source_language="en",
         total_duration_ms=1000,
         provider_used=TranscriptionProvider.WHISPER,
@@ -275,11 +286,19 @@ async def test_zero_consumer_egress_under_default_strict_privacy_mode(monkeypatc
             translation_provider=TranslationProvider.GOOGLE,
         )
     )
-    with patch.object(pipeline.extractor, "extract", return_value=Path("/tmp/extracted.wav")), \
-         patch.object(pipeline.transcription_provider, "transcribe", return_value=mock_transcription), \
-         patch.object(pipeline.cache, "get", return_value=None), \
-         patch.object(pipeline.translation_providers[TranslationProvider.GOOGLE], "_get_session", side_effect=spy_session), \
-         patch.object(pipeline.translation_providers[TranslationProvider.SARVAM], "translate_batch", side_effect=AuthenticationError("sarvam", "no key")):
+    with (
+        patch.object(pipeline.extractor, "extract", return_value=Path("/tmp/extracted.wav")),
+        patch.object(pipeline.transcription_provider, "transcribe", return_value=mock_transcription),
+        patch.object(pipeline.cache, "get", return_value=None),
+        patch.object(
+            pipeline.translation_providers[TranslationProvider.GOOGLE], "_get_session", side_effect=spy_session
+        ),
+        patch.object(
+            pipeline.translation_providers[TranslationProvider.SARVAM],
+            "translate_batch",
+            side_effect=AuthenticationError("sarvam", "no key"),
+        ),
+    ):
         with pytest.raises(PipelineError):
             await pipeline.run(job_gtx, Path("/tmp/input.mp4"))
 
@@ -293,10 +312,12 @@ async def test_zero_consumer_egress_under_default_strict_privacy_mode(monkeypatc
             translation_provider=TranslationProvider.SARVAM,
         )
     )
-    with patch.object(pipeline.extractor, "extract", return_value=Path("/tmp/extracted.wav")), \
-         patch.object(pipeline.transcription_provider, "transcribe", return_value=mock_transcription), \
-         patch.object(pipeline.cache, "get", return_value="गोपनीय"), \
-         patch.object(pipeline.tts_providers[TTSProvider.GTTS], "_synthesize_sync") as mock_gtts_sync:
+    with (
+        patch.object(pipeline.extractor, "extract", return_value=Path("/tmp/extracted.wav")),
+        patch.object(pipeline.transcription_provider, "transcribe", return_value=mock_transcription),
+        patch.object(pipeline.cache, "get", return_value="गोपनीय"),
+        patch.object(pipeline.tts_providers[TTSProvider.GTTS], "_synthesize_sync") as mock_gtts_sync,
+    ):
         with pytest.raises(PipelineError):
             await pipeline.run(job_gtts, Path("/tmp/input.mp4"))
 

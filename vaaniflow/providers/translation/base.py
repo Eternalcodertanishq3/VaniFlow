@@ -95,12 +95,8 @@ class BaseTranslationProvider(ABC):
         **kwargs: Any,
     ) -> str:
         """Wrapper that adds structured logging to every translation call."""
-        source_code = (
-            source_language.value if isinstance(source_language, Enum) else str(source_language)
-        )
-        target_code = (
-            target_language.value if isinstance(target_language, Enum) else str(target_language)
-        )
+        source_code = source_language.value if isinstance(source_language, Enum) else str(source_language)
+        target_code = target_language.value if isinstance(target_language, Enum) else str(target_language)
         log.info(
             "translation_started",
             provider=self.provider_name,

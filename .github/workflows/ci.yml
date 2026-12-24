@@ -6,36 +6,228 @@ on:
   pull_request:
     branches: [ main, master ]
 
-jobs:
-  test:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
+permissions:
+  contents: read
 
-      - name: Set up Python
-        uses: actions/setup-python@v5
+jobs:
+  lint-type-test:
+    name: Python ${{ matrix.python-version }} (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            python-version: "3.11"
+            run-coverage: true
+          - os: ubuntu-latest
+            python-version: "3.12"
+            run-coverage: false
+          - os: windows-latest
+            python-version: "3.11"
+            run-coverage: false
+
+    env:
+      PYTHONDONTWRITEBYTECODE: "1"
+      HF_HUB_OFFLINE: "1"
+      TRANSFORMERS_OFFLINE: "1"
+      VAANIFLOW_DISABLE_DOTENV: "1"
+      REDIS_URL: "redis://127.0.0.1:6399"
+
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+
+      - name: Set up Python ${{ matrix.python-version }}
+        uses: actions/setup-python@42375524e23c412d93fb67b49958b491fce71c38 # v5.4.0
         with:
-          python-version: "3.11"
+          python-version: ${{ matrix.python-version }}
           cache: "pip"
 
-      - name: Install system dependencies (ffmpeg)
+      - name: Install system dependencies (FFmpeg) on Linux
+        if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y ffmpeg
+          sudo apt-get install -y --no-install-recommends ffmpeg libsndfile1
 
-      - name: Install Python dependencies
+      - name: Install FFmpeg on Windows
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          if (-not (Get-Command ffmpeg -ErrorAction SilentlyContinue)) {
+            choco install ffmpeg --no-progress -y
+          }
+
+      - name: Install Python core + dev dependencies
         run: |
           python -m pip install --upgrade pip
-          pip install -r requirements.txt ruff mypy
+          pip install -e ".[core,dev]"
 
-      - name: Run Ruff Lint Check
+      - name: Verify uv.lock parity (Linux Python 3.11)
+        if: runner.os == 'Linux' && matrix.python-version == '3.11'
+        run: |
+          python -m pip install uv
+          uv lock --check
+
+      - name: Run Ruff lint check (vaaniflow, api, tests)
         run: |
           ruff check vaaniflow/ api/ tests/
 
-      - name: Run Mypy Type Check
+      - name: Run Ruff format check (vaaniflow, api, tests)
+        run: |
+          ruff format --check vaaniflow/ api/ tests/
+
+      - name: Run Mypy strict type check
         run: |
           mypy --check-untyped-defs --ignore-missing-imports vaaniflow/ api/
 
-      - name: Run Pytest Test Suite
+      - name: Run fast unit + integration tests with coverage gate
+        if: matrix.run-coverage
         run: |
-          pytest tests/ -v
+          pytest tests/unit tests/integration -m "not slow_models" --cov=vaaniflow --cov=api --cov-report=term-missing --cov-fail-under=80
+
+      - name: Run fast unit smoke tests
+        if: "!matrix.run-coverage"
+        run: |
+          pytest tests/unit -m "not slow_models" -q
+
+  frontend-build:
+    name: Frontend Typecheck & Build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+
+      - uses: actions/setup-node@1d0ff469b7ec7b3cb9d8673fde0c81c44821de2a # v4.2.0
+        with:
+          node-version: "22"
+          cache: "npm"
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Install & build React workstation SPA
+        working-directory: frontend
+        run: |
+          npm ci --no-audit --no-fund
+          npm run typecheck
+          npm run build
+
+  security-and-sbom:
+    name: Supply-Chain Security & SBOM (SCA / SAST / Secrets)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-python@42375524e23c412d93fb67b49958b491fce71c38 # v5.4.0
+        with:
+          python-version: "3.11"
+
+      - name: Install security scanners
+        run: |
+          python -m pip install --upgrade pip
+          pip install "pip-audit>=2.7.0" "bandit>=1.7.9" "cyclonedx-bom>=4.5.0"
+
+      - name: Run pip-audit against hashed core lockfile
+        run: |
+          pip-audit --strict --disable-pip --requirement requirements-core.lock --format cyclonedx-json --output pip-audit-core.cdx.json
+
+      - name: Run Bandit SAST
+        run: |
+          bandit -r vaaniflow api -ll -ii --exclude tests
+
+      - name: Run Gitleaks secret scan
+        uses: gitleaks/gitleaks-action@ff98106e4c7b2bc287b24eaf42907196329070c7 # v2.3.9
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Generate CycloneDX 1.5 SBOM
+        run: |
+          cyclonedx-py requirements requirements-core.lock --of JSON --schema-version 1.5 -o sbom.cdx.json
+
+      - name: Generate SPDX 2.3 SBOM (cdxgen)
+        uses: actions/setup-node@1d0ff469b7ec7b3cb9d8673fde0c81c44821de2a # v4.2.0
+        with:
+          node-version: "22"
+
+      - name: Export SPDX 2.3 SBOM
+        run: |
+          npx --yes @cyclonedx/cdxgen@10.11.0 -t python --spec-version 1.5 -o sbom-cdxgen.json .
+          npx --yes @cyclonedx/cdxgen@10.11.0 -t python --format spdx -o sbom.spdx.json .
+
+      - name: Upload SBOM artifacts
+        uses: actions/upload-artifact@65c4c4a1ddee5b72f698fdd19549f0f0fb45cf08 # v4.6.0
+        with:
+          name: vaaniflow-sbom
+          path: |
+            sbom.cdx.json
+            sbom.spdx.json
+            sbom-cdxgen.json
+            pip-audit-core.cdx.json
+
+  docker-profiles:
+    name: Docker Core & Offline Build + Trivy Scan
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        profile:
+          - name: core
+            dockerfile: docker/Dockerfile.core
+          - name: offline
+            dockerfile: docker/Dockerfile.offline
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+
+      - uses: docker/setup-buildx-action@b5ca514318bd6ebac0fb2aedd5d36ec1b5c232a2 # v3.10.0
+
+      - name: Build ${{ matrix.profile.name }} image
+        uses: docker/build-push-action@471d1dc4e07e5cdedd4c2171150001c434f0b7a4 # v6.15.0
+        with:
+          context: .
+          file: ${{ matrix.profile.dockerfile }}
+          load: true
+          push: false
+          tags: vaaniflow:${{ matrix.profile.name }}-ci
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Smoke check container contains no secrets or .git
+        run: |
+          docker run --rm --entrypoint sh vaaniflow:${{ matrix.profile.name }}-ci -c '
+            test ! -e /app/.env && test ! -d /app/.git && test ! -d /app/AUDIT_REPORT &&
+            ffmpeg -version | head -n1 &&
+            python -c "import vaaniflow, api.main; print(\"ok\", vaaniflow.__version__)"
+          '
+
+      - name: Scan image with Trivy
+        uses: aquasecurity/trivy-action@57a97c7e7821a5776cebc9bb87c984fa69cba8f1 # 0.35.0
+        with:
+          image-ref: vaaniflow:${{ matrix.profile.name }}-ci
+          severity: CRITICAL,HIGH
+          ignore-unfixed: true
+          exit-code: "1"
+
+  tauri-rust-check:
+    name: Tauri Desktop Rust Check (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+
+      - name: Install Linux WebKitGTK / Tauri deps
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libwebkit2gtk-4.1-dev \
+            libappindicator3-dev \
+            librsvg2-dev \
+            patchelf
+
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+
+      - name: Verify Tauri Rust sidecar & watchdog unit tests
+        working-directory: desktop-tauri/src-tauri
+        run: cargo test --lib

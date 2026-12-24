@@ -106,7 +106,7 @@ class AudioNormalizer:
         except (AudioProcessingError, JobCancelledError):
             raise
         except Exception as e:
-            raise AudioProcessingError(f"Volume normalization failed ({type(e).__name__}): {e}")
+            raise AudioProcessingError(f"Volume normalization failed ({type(e).__name__}): {e}") from e
 
     @staticmethod
     async def convert_sample_rate(
@@ -172,4 +172,4 @@ class AudioNormalizer:
         except (AudioProcessingError, JobCancelledError):
             raise
         except Exception as e:
-            raise AudioProcessingError(f"Sample rate conversion failed ({type(e).__name__}): {e}")
+            raise AudioProcessingError(f"Sample rate conversion failed ({type(e).__name__}): {e}") from e

@@ -1,6 +1,7 @@
 """
 Unit tests for AudioNormalizer.
 """
+
 from pathlib import Path
 from unittest.mock import AsyncMock, patch
 
@@ -11,7 +12,6 @@ from vaaniflow.exceptions import AudioProcessingError
 
 
 class TestAudioNormalizer:
-
     @pytest.mark.asyncio
     async def test_normalize_nonexistent_file(self):
         with pytest.raises(AudioProcessingError):

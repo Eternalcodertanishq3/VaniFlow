@@ -42,9 +42,7 @@ from vaaniflow.providers.tts.piper_provider import (
 )
 from vaaniflow.qc.pipeline import QualityController
 
-BANNED_GPL_MODULES = frozenset(
-    {"kokoro_onnx", "espeakng_loader", "phonemizer", "piper_phonemize", "kokoro"}
-)
+BANNED_GPL_MODULES = frozenset({"kokoro_onnx", "espeakng_loader", "phonemizer", "piper_phonemize", "kokoro"})
 
 
 def _file_meta(rel_path: str, data: bytes) -> dict:
@@ -394,9 +392,7 @@ class TestKokoroTTSProvider:
                 new=AsyncMock(return_value=(0, "nəməsteː".encode("utf-8"), b"")),
             ) as mock_subproc,
         ):
-            resp = await provider.synthesize(
-                TTSSynthesisRequest(text="नमस्ते", language="hi", voice_id="hf_alpha")
-            )
+            resp = await provider.synthesize(TTSSynthesisRequest(text="नमस्ते", language="hi", voice_id="hf_alpha"))
             mock_subproc.assert_awaited_once()
             cmd_used = mock_subproc.call_args.args[0]
             assert "--ipa=3" in cmd_used
@@ -437,9 +433,20 @@ def _setup_piper_disk(
         "audio": {"sample_rate": 22050},
         "inference": {"noise_scale": 0.667, "length_scale": 1.0, "noise_w": 0.8},
         "phoneme_id_map": {
-            "_": [0], "^": [1], "$": [2], " ": [3],
-            "h": [10], "ə": [11], "l": [12], "o": [13], "ʊ": [14],
-            "e": [15], "a": [16], "r": [17], "d": [18], "w": [19],
+            "_": [0],
+            "^": [1],
+            "$": [2],
+            " ": [3],
+            "h": [10],
+            "ə": [11],
+            "l": [12],
+            "o": [13],
+            "ʊ": [14],
+            "e": [15],
+            "a": [16],
+            "r": [17],
+            "d": [18],
+            "w": [19],
         },
     }
     if extra_meta:
@@ -519,15 +526,11 @@ class TestPiperTTSProvider:
     async def test_rejects_nc_and_unallowlisted_voices(self, rejected_voice: str):
         provider = PiperTTSProvider()
         with pytest.raises(TTSError, match="non-commercial or unverified license"):
-            await provider.synthesize(
-                TTSSynthesisRequest(text="Hello", language="en", voice_id=rejected_voice)
-            )
+            await provider.synthesize(TTSSynthesisRequest(text="Hello", language="en", voice_id=rejected_voice))
 
     @pytest.mark.asyncio
     async def test_rejects_nc_metadata_inside_onnx_json(self, tmp_path):
-        models_dir, manifest_path = _setup_piper_disk(
-            tmp_path, extra_meta={"license": "CC-BY-NC-4.0"}
-        )
+        models_dir, manifest_path = _setup_piper_disk(tmp_path, extra_meta={"license": "CC-BY-NC-4.0"})
         cfg = Settings(offline_mode=True, models_dir=str(models_dir))
         mgr = ModelManager(manifest_path=manifest_path, models_dir=models_dir, offline_mode=True)
         provider = PiperTTSProvider(
@@ -536,9 +539,7 @@ class TestPiperTTSProvider:
             session_factory=lambda _p: _FakePiperSession(),
         )
         with pytest.raises(TTSError, match="non-commercial or unverified license"):
-            await provider.synthesize(
-                TTSSynthesisRequest(text="Hello", language="en", voice_id="en_US-bryce-medium")
-            )
+            await provider.synthesize(TTSSynthesisRequest(text="Hello", language="en", voice_id="en_US-bryce-medium"))
 
     @pytest.mark.asyncio
     async def test_piper_synthesis_isolated_espeak_and_fallback_offline(self, tmp_path):
