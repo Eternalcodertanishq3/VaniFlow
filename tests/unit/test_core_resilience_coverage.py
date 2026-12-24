@@ -330,9 +330,8 @@ async def test_translation_cache_redis_connected_and_error_recovery():
                 raise RuntimeError("boom close")
 
     fake_ok = _FakeRedis()
-    fake_mod = SimpleNamespace(from_url=lambda *a, **kw: fake_ok)
     cache = TranslationCache()
-    with patch.dict("sys.modules", {"redis.asyncio": fake_mod}):
+    with patch("redis.asyncio.from_url", return_value=fake_ok):
         assert await cache._get_redis() is fake_ok
         assert await cache._get_redis() is fake_ok  # reuse branch
         assert await cache.set("en:hi:abc", "नमस्ते", ttl=30) is True
@@ -400,9 +399,8 @@ async def test_job_repository_redis_connected_and_error_recovery():
 
     repo = DubbingJobRepository()
     fake_ok = _FakeRedis()
-    fake_mod = SimpleNamespace(from_url=lambda *a, **kw: fake_ok)
     job = DubbingJob(config=DubbingJobConfig(target_language=SupportedLanguage.HINDI))
-    with patch.dict("sys.modules", {"redis.asyncio": fake_mod}):
+    with patch("redis.asyncio.from_url", return_value=fake_ok):
         assert await repo._get_redis() is fake_ok
         assert await repo._get_redis() is fake_ok  # reuse branch
         assert await repo.list_all() == []
