@@ -471,7 +471,7 @@ def test_verify_checks_hf_hub_cache_and_resolve_verified_path_fast_path(tmp_path
 
 
 def test_pull_blocked_offline_and_converts_htdemucs_safetensors(tmp_path):
-    import torch
+    torch = pytest.importorskip("torch")
 
     buf = io.BytesIO()
     torch.save({"encoder.weight": torch.ones(2, 2)}, buf)

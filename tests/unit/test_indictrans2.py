@@ -266,6 +266,7 @@ async def test_indictrans2_safetensors_backend_enforces_local_files_only(tmp_pat
         app_settings=cfg,
     )
 
+    pytest.importorskip("transformers")
     with (
         patch(
             "transformers.AutoModelForSeq2SeqLM.from_pretrained",

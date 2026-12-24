@@ -94,7 +94,10 @@ async def test_full_pipeline_with_mocked_providers():
     autospec_google = create_autospec(GoogleTranslationProvider, instance=True, spec_set=True)
     autospec_google.provider_name = "google"
     autospec_google.translate.return_value = "Hello world"
-    autospec_google.translate_batch.return_value = ["नमस्ते दुनिया", "यह एक परीक्षा है"]
+    sample_translations = ["नमस्ते दुनिया", "यह एक परीक्षा है"]
+    autospec_google.translate_batch.side_effect = lambda texts, *args, **kwargs: [
+        sample_translations[i] if i < len(sample_translations) else f"t{i}" for i in range(len(texts))
+    ]
 
     with (
         patch("vaaniflow.audio.extractor.AudioExtractor.extract") as mock_extract,

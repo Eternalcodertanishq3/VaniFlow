@@ -760,6 +760,7 @@ def test_diarizer_and_aligner_resample_to_16khz():
     assert captured_shapes[0][1] < 120
 
     # Aligner CTC path must pass sampling_rate=16000 and resampled audio
+    torch = pytest.importorskip("torch")
     captured_sr: list[int] = []
     captured_len: list[int] = []
 
@@ -773,8 +774,6 @@ def test_diarizer_and_aligner_resample_to_16khz():
 
     class _FakeModel:
         def __call__(self, **kwargs):
-            import torch
-
             logits = torch.zeros((1, 10, 4), dtype=torch.float32)
             logits[0, 2:8, 1] = 5.0
             return MagicMock(logits=logits)
