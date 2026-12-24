@@ -1,25 +1,35 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
+  fetchModelPullStatus,
   fetchModelsStatus,
   fetchReadiness,
   formatBytes,
   startModelPull,
 } from "../api/client";
-import type { ModelsStatusResponse, ReadinessResponse } from "../types/api";
+import type { ModelsStatusResponse, PullTaskRecord, ReadinessResponse } from "../types/api";
 
 interface ModelsViewProps {
   apiKey: string;
+  isAdmin: boolean;
   onAuthError: (msg: string) => void;
 }
 
-export function ModelsView({ apiKey, onAuthError }: ModelsViewProps) {
+export function ModelsView({ apiKey, isAdmin, onAuthError }: ModelsViewProps) {
   const [modelsStatus, setModelsStatus] = useState<ModelsStatusResponse | null>(null);
   const [readiness, setReadiness] = useState<ReadinessResponse | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
   const [pullingId, setPullingId] = useState<string | null>(null);
+  const [activePull, setActivePull] = useState<PullTaskRecord | null>(null);
+  const pollTimerRef = useRef<number | null>(null);
 
   const [modelsLoading, setModelsLoading] = useState(false);
+
+  useEffect(() => {
+    return () => {
+      if (pollTimerRef.current !== null) window.clearInterval(pollTimerRef.current);
+    };
+  }, []);
 
   const load = useCallback(async () => {
     if (!apiKey.trim()) return;
@@ -62,8 +72,32 @@ export function ModelsView({ apiKey, onAuthError }: ModelsViewProps) {
         apiKey,
         modelId ? { model_ids: [modelId] } : { tier: modelsStatus?.hardware.tier }
       );
+      setActivePull(record);
       setMessage(`Queued model pull (${record.pull_id.slice(0, 8)}): ${record.status}.`);
-      window.setTimeout(() => void load(), 1500);
+      if (pollTimerRef.current !== null) window.clearInterval(pollTimerRef.current);
+      pollTimerRef.current = window.setInterval(() => {
+        fetchModelPullStatus(apiKey, record.pull_id)
+          .then((latest) => {
+            setActivePull(latest);
+            if (latest.status === "completed") {
+              if (pollTimerRef.current !== null) window.clearInterval(pollTimerRef.current);
+              pollTimerRef.current = null;
+              setMessage(`Model pull ${latest.pull_id.slice(0, 8)} completed (${latest.pulled_count} pack(s)).`);
+              void load();
+            } else if (latest.status === "failed") {
+              if (pollTimerRef.current !== null) window.clearInterval(pollTimerRef.current);
+              pollTimerRef.current = null;
+              setError(`Model pull failed: ${latest.error ?? "unknown error"}`);
+              void load();
+            } else {
+              setMessage(`Model pull ${latest.pull_id.slice(0, 8)}: ${latest.status}...`);
+            }
+          })
+          .catch(() => {
+            if (pollTimerRef.current !== null) window.clearInterval(pollTimerRef.current);
+            pollTimerRef.current = null;
+          });
+      }, 2000);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Model pull failed.");
     } finally {
@@ -102,7 +136,14 @@ export function ModelsView({ apiKey, onAuthError }: ModelsViewProps) {
           <button
             type="button"
             className="btn btn-teal btn-sm"
-            disabled={Boolean(modelsStatus?.offline_mode || pullingId)}
+            disabled={Boolean(modelsStatus?.offline_mode || !isAdmin || pullingId)}
+            title={
+              modelsStatus?.offline_mode
+                ? "Disabled while OFFLINE_MODE=true"
+                : !isAdmin
+                  ? "Admin privileges required to pull models"
+                  : "Pull recommended pack for detected tier"
+            }
             onClick={() => void handlePull()}
           >
             Pull tier pack
@@ -227,7 +268,7 @@ export function ModelsView({ apiKey, onAuthError }: ModelsViewProps) {
                   <button
                     type="button"
                     className="btn btn-secondary btn-sm"
-                    disabled={Boolean(modelsStatus?.offline_mode || pullingId)}
+                    disabled={Boolean(modelsStatus?.offline_mode || !isAdmin || pullingId)}
                     onClick={() => void handlePull(m.id)}
                   >
                     {pullingId === m.id ? "Queuing..." : "Pull model"}
@@ -238,6 +279,51 @@ export function ModelsView({ apiKey, onAuthError }: ModelsViewProps) {
           ))}
         </div>
       </section>
+
+      {(activePull || (modelsStatus?.recent_pulls && modelsStatus.recent_pulls.length > 0)) ? (
+        <section className="panel" style={{ marginTop: 22 }}>
+          <h2 className="panel-title" style={{ marginBottom: 12 }}>Recent model pull tasks</h2>
+          <div className="table-wrap">
+            <table className="data-table">
+              <thead>
+                <tr>
+                  <th>Task</th>
+                  <th>Target</th>
+                  <th>Status</th>
+                  <th>Packs</th>
+                  <th>Note</th>
+                </tr>
+              </thead>
+              <tbody>
+                {[
+                  ...(activePull ? [activePull] : []),
+                  ...((modelsStatus?.recent_pulls ?? []).filter((r) => r.pull_id !== activePull?.pull_id)),
+                ].map((r) => (
+                  <tr key={r.pull_id}>
+                    <td className="timecode">{r.pull_id.slice(0, 8)}</td>
+                    <td>{r.model_ids?.length ? r.model_ids.join(", ") : r.tier}</td>
+                    <td>
+                      <span
+                        className={
+                          r.status === "completed"
+                            ? "qc-badge qc-badge--pass"
+                            : r.status === "failed"
+                              ? "qc-badge qc-badge--warn"
+                              : "speaker-tag"
+                        }
+                      >
+                        {r.status}
+                      </span>
+                    </td>
+                    <td className="timecode">{r.pulled_count}</td>
+                    <td style={{ fontSize: 12.5, color: "var(--ink-muted)" }}>{r.error || "—"}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </section>
+      ) : null}
     </div>
   );
 }

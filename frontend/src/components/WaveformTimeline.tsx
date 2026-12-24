@@ -2,12 +2,22 @@ import { useEffect, useRef, useState } from "react";
 import { formatTimecode } from "../api/client";
 import type { SegmentItem } from "../types/api";
 
+const MAX_DECODE_BYTES = 40 * 1024 * 1024; // Avoid OOM decoding multi-hundred-MB videos in RAM
+
 const SPEAKER_COLORS = [
   "rgba(45, 43, 107, 0.22)",
   "rgba(122, 53, 102, 0.22)",
   "rgba(196, 90, 40, 0.22)",
   "rgba(26, 107, 98, 0.22)",
   "rgba(212, 150, 59, 0.28)",
+];
+
+const SPEAKER_COLORS_ACTIVE = [
+  "rgba(45, 43, 107, 0.36)",
+  "rgba(122, 53, 102, 0.36)",
+  "rgba(196, 90, 40, 0.36)",
+  "rgba(26, 107, 98, 0.36)",
+  "rgba(212, 150, 59, 0.44)",
 ];
 
 const SPEAKER_STROKES = ["#2D2B6B", "#7A3566", "#C45A28", "#1A6B62", "#9A6719"];
@@ -38,18 +48,48 @@ export function WaveformTimeline({
 }: WaveformTimelineProps) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const [peaks, setPeaks] = useState<number[]>([]);
+  const [resizeTick, setResizeTick] = useState(0);
+  const [contourFallback, setContourFallback] = useState(false);
+
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    if (!canvas || typeof ResizeObserver === "undefined") return;
+    const ro = new ResizeObserver(() => setResizeTick((t) => t + 1));
+    ro.observe(canvas);
+    return () => ro.disconnect();
+  }, []);
 
   useEffect(() => {
     if (!mediaBlob) {
       setPeaks([]);
+      setContourFallback(false);
       return;
     }
     let cancelled = false;
+    const fallbackBars = () => {
+      const bars = Array.from({ length: 140 }, (_, i) => {
+        const x = i / 140;
+        return 0.16 + 0.45 * Math.abs(Math.sin(x * 19.3) * Math.cos(x * 7.1));
+      });
+      if (!cancelled) {
+        setContourFallback(true);
+        setPeaks(bars);
+      }
+    };
+    if (mediaBlob.size > MAX_DECODE_BYTES) {
+      fallbackBars();
+      return () => {
+        cancelled = true;
+      };
+    }
     const decode = async () => {
       try {
         const buf = await mediaBlob.arrayBuffer();
         const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
-        if (!AudioCtx) return;
+        if (!AudioCtx) {
+          fallbackBars();
+          return;
+        }
         const ctx = new AudioCtx();
         try {
           const decoded = await ctx.decodeAudioData(buf);
@@ -67,19 +107,15 @@ export function WaveformTimeline({
             }
             computed.push(max);
           }
-          if (!cancelled) setPeaks(computed);
+          if (!cancelled) {
+            setContourFallback(false);
+            setPeaks(computed);
+          }
         } finally {
           void ctx.close();
         }
       } catch {
-        // Fallback: generate subtle deterministic contour if browser cannot decode container
-        if (!cancelled) {
-          const bars = Array.from({ length: 140 }, (_, i) => {
-            const x = i / 140;
-            return 0.16 + 0.45 * Math.abs(Math.sin(x * 19.3) * Math.cos(x * 7.1));
-          });
-          setPeaks(bars);
-        }
+        fallbackBars();
       }
     };
     void decode();
@@ -126,7 +162,7 @@ export function WaveformTimeline({
       const x2 = (seg.end_ms / effectiveDuration) * w;
       const segW = Math.max(3, x2 - x1);
 
-      ctx.fillStyle = seg.idx === activeSegmentIdx ? SPEAKER_COLORS[ci].replace("0.22", "0.36") : SPEAKER_COLORS[ci];
+      ctx.fillStyle = seg.idx === activeSegmentIdx ? SPEAKER_COLORS_ACTIVE[ci] : SPEAKER_COLORS[ci];
       ctx.fillRect(x1, 0, segW, h);
 
       ctx.fillStyle = SPEAKER_STROKES[ci];
@@ -165,7 +201,7 @@ export function WaveformTimeline({
     ctx.beginPath();
     ctx.arc(progressX, 6, 4.5, 0, Math.PI * 2);
     ctx.fill();
-  }, [peaks, segments, currentTimeMs, effectiveDuration, activeSegmentIdx]);
+  }, [peaks, segments, currentTimeMs, effectiveDuration, activeSegmentIdx, resizeTick]);
 
   const handleCanvasClick = (e: React.MouseEvent<HTMLCanvasElement>) => {
     const canvas = canvasRef.current;
@@ -178,6 +214,32 @@ export function WaveformTimeline({
     if (hit) onSelectSegment(hit.idx);
   };
 
+  const handleCanvasKeyDown = (e: React.KeyboardEvent<HTMLCanvasElement>) => {
+    const step = e.shiftKey ? 10000 : 2000;
+    let nextMs: number | null = null;
+    if (e.key === "ArrowRight") nextMs = Math.min(effectiveDuration, currentTimeMs + step);
+    else if (e.key === "ArrowLeft") nextMs = Math.max(0, currentTimeMs - step);
+    else if (e.key === "Home") nextMs = 0;
+    else if (e.key === "End") nextMs = effectiveDuration;
+    if (nextMs !== null) {
+      e.preventDefault();
+      onSeek(nextMs);
+      const hit = segments.find((s) => nextMs! >= s.start_ms && nextMs! <= s.end_ms);
+      if (hit) onSelectSegment(hit.idx);
+    }
+  };
+
+  const uniqueSpeakers: Array<{ id: string; color: string }> = [];
+  const seen = new Map<string, number>();
+  for (const seg of segments) {
+    const spk = seg.speaker_id || "SPEAKER_00";
+    if (!seen.has(spk)) {
+      const idx = seen.size % SPEAKER_STROKES.length;
+      seen.set(spk, idx);
+      uniqueSpeakers.push({ id: spk, color: SPEAKER_STROKES[idx] });
+    }
+  }
+
   return (
     <div className="timeline-shell">
       <div className="panel-header" style={{ marginBottom: 10 }}>
@@ -185,7 +247,12 @@ export function WaveformTimeline({
           <h3 className="panel-title" style={{ fontSize: 15.5 }}>
             Multi-track acoustic timeline
           </h3>
-          <p className="panel-desc">Click waveform to seek across dubbed audio and speaker turns</p>
+          <p className="panel-desc">
+            Click or use Left/Right arrow keys to seek across audio and speaker turns
+            {contourFallback && mediaBlob && mediaBlob.size > MAX_DECODE_BYTES
+              ? " (contour preview for large file)"
+              : ""}
+          </p>
         </div>
         <span className="timecode">
           {formatTimecode(currentTimeMs)} / {formatTimecode(effectiveDuration)}
@@ -195,10 +262,27 @@ export function WaveformTimeline({
       <canvas
         ref={canvasRef}
         className="waveform-canvas"
+        tabIndex={0}
         onClick={handleCanvasClick}
-        role="img"
+        onKeyDown={handleCanvasKeyDown}
+        role="slider"
         aria-label="Audio waveform and speaker turn timeline"
+        aria-valuemin={0}
+        aria-valuemax={Math.round(effectiveDuration / 1000)}
+        aria-valuenow={Math.round(currentTimeMs / 1000)}
+        aria-valuetext={formatTimecode(currentTimeMs)}
       />
+
+      {uniqueSpeakers.length > 0 ? (
+        <div className="speaker-legend" aria-label="Speaker track colors">
+          {uniqueSpeakers.map((sp) => (
+            <span key={sp.id} className="speaker-legend-item">
+              <span className="speaker-legend-swatch" style={{ background: sp.color }} aria-hidden="true" />
+              <span>{sp.id}</span>
+            </span>
+          ))}
+        </div>
+      ) : null}
     </div>
   );
 }

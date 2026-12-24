@@ -49,8 +49,14 @@ export function App() {
 
   useLayoutEffect(() => {
     measureThumb();
+    const rail = railRef.current;
+    const ro = typeof ResizeObserver !== "undefined" ? new ResizeObserver(measureThumb) : null;
+    if (rail && ro) ro.observe(rail);
     window.addEventListener("resize", measureThumb);
-    return () => window.removeEventListener("resize", measureThumb);
+    return () => {
+      ro?.disconnect();
+      window.removeEventListener("resize", measureThumb);
+    };
   }, [measureThumb]);
 
   const loadConfig = useCallback(async (key: string) => {
@@ -206,13 +212,18 @@ export function App() {
             <WorkbenchView
               apiKey={apiKey}
               selectedJobId={selectedJobId}
+              maxCharsPerLine={config?.subtitle_max_chars_per_line ?? 42}
               onSelectJob={setSelectedJobId}
               onAuthError={handleAuthError}
             />
           ) : null}
 
           {view === "models" ? (
-            <ModelsView apiKey={apiKey} onAuthError={handleAuthError} />
+            <ModelsView
+              apiKey={apiKey}
+              isAdmin={Boolean(config?.is_admin)}
+              onAuthError={handleAuthError}
+            />
           ) : null}
 
           {view === "history" ? (

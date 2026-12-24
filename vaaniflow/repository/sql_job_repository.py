@@ -179,13 +179,16 @@ class SQLJobRepository:
         limit: int = 200,
         offset: int = 0,
         status: JobStatus | None = None,
+        active_only: bool = False,
     ) -> list[DubbingJob]:
         await self.db.ensure_initialized()
         stmt = select(JobRow).where(
             JobRow.owner_id == owner_id,
             JobRow.tenant_id == tenant_id,
         )
-        if status is not None:
+        if active_only:
+            stmt = stmt.where(JobRow.status.in_(ACTIVE_DB_JOB_STATUSES))
+        elif status is not None:
             stmt = stmt.where(JobRow.status == status.value)
         stmt = stmt.order_by(JobRow.created_at.desc()).offset(max(0, offset)).limit(max(1, min(limit, 500)))
         async with self.db.session() as session:

@@ -9,10 +9,14 @@ interface HistoryViewProps {
   onAuthError: (msg: string) => void;
 }
 
-const FILTER_STATUSES: Array<{ value: JobStatus | ""; label: string }> = [
+const PAGE_SIZE = 20;
+
+type FilterKey = "" | "queued" | "active" | "completed" | "failed" | "cancelled";
+
+const FILTER_STATUSES: Array<{ value: FilterKey; label: string }> = [
   { value: "", label: "All" },
   { value: "queued", label: "Queued" },
-  { value: "transcribing", label: "Running" },
+  { value: "active", label: "Running" },
   { value: "completed", label: "Completed" },
   { value: "failed", label: "Failed" },
   { value: "cancelled", label: "Cancelled" },
@@ -26,14 +30,20 @@ export function HistoryView({
 }: HistoryViewProps) {
   const [jobs, setJobs] = useState<JobResponse[]>([]);
   const [stats, setStats] = useState<StatsResponse | null>(null);
-  const [statusFilter, setStatusFilter] = useState<JobStatus | "">("");
+  const [statusFilter, setStatusFilter] = useState<FilterKey>("");
+  const [pageIndex, setPageIndex] = useState(0);
   const [error, setError] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     if (!apiKey.trim()) return;
     try {
       const [list, snap] = await Promise.all([
-        fetchJobs(apiKey, { limit: 100, status: statusFilter }),
+        fetchJobs(apiKey, {
+          limit: PAGE_SIZE,
+          offset: pageIndex * PAGE_SIZE,
+          active_only: statusFilter === "active",
+          status: statusFilter && statusFilter !== "active" ? (statusFilter as JobStatus) : "",
+        }),
         fetchStats(apiKey),
       ]);
       setJobs(list);
@@ -45,7 +55,7 @@ export function HistoryView({
       }
       setError(err instanceof Error ? err.message : "Could not load history.");
     }
-  }, [apiKey, statusFilter, onAuthError]);
+  }, [apiKey, statusFilter, pageIndex, onAuthError]);
 
   useEffect(() => {
     void load();
@@ -164,8 +174,12 @@ export function HistoryView({
               <button
                 key={opt.label}
                 type="button"
+                aria-pressed={statusFilter === opt.value}
                 className={`stem-pill${statusFilter === opt.value ? " is-active" : ""}`}
-                onClick={() => setStatusFilter(opt.value)}
+                onClick={() => {
+                  setStatusFilter(opt.value);
+                  setPageIndex(0);
+                }}
               >
                 {opt.label}
               </button>
@@ -207,7 +221,14 @@ export function HistoryView({
                       </td>
                       <td>{job.tts_provider ?? "—"}</td>
                       <td>
-                        <span className={badgeClass}>{job.status}</span>
+                        <span className={badgeClass} title={job.error || job.current_stage || undefined}>
+                          {job.status}
+                        </span>
+                        {job.current_stage && job.current_stage !== job.status ? (
+                          <div style={{ fontSize: 11.5, color: "var(--ink-muted)", marginTop: 2 }}>
+                            {job.current_stage}
+                          </div>
+                        ) : null}
                       </td>
                       <td className="timecode">{Math.round(job.progress_pct)}%</td>
                       <td>
@@ -223,9 +244,10 @@ export function HistoryView({
                             <button
                               type="button"
                               className="btn btn-danger btn-sm"
+                              disabled={job.status === "cancelling"}
                               onClick={() => void handleCancel(job.job_id)}
                             >
-                              Cancel
+                              {job.status === "cancelling" ? "Cancelling..." : "Cancel"}
                             </button>
                           ) : null}
                         </div>
@@ -237,6 +259,28 @@ export function HistoryView({
             </table>
           </div>
         )}
+
+        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginTop: 14, gap: 10 }}>
+          <span className="timecode">Page {pageIndex + 1}</span>
+          <div style={{ display: "flex", gap: 8 }}>
+            <button
+              type="button"
+              className="btn btn-secondary btn-sm"
+              disabled={pageIndex === 0}
+              onClick={() => setPageIndex((p) => Math.max(0, p - 1))}
+            >
+              Previous
+            </button>
+            <button
+              type="button"
+              className="btn btn-secondary btn-sm"
+              disabled={jobs.length < PAGE_SIZE}
+              onClick={() => setPageIndex((p) => p + 1)}
+            >
+              Next
+            </button>
+          </div>
+        </div>
       </section>
     </div>
   );

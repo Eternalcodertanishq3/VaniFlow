@@ -30,9 +30,11 @@ export function AcousticGateway({
     const ctx = canvas.getContext("2d");
     if (!ctx) return;
 
-    const prefersReduced =
-      typeof window !== "undefined" &&
-      window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+    const motionQuery =
+      typeof window !== "undefined" && typeof window.matchMedia === "function"
+        ? window.matchMedia("(prefers-reduced-motion: reduce)")
+        : null;
+    let prefersReduced = Boolean(motionQuery?.matches);
 
     let rafId = 0;
     let phase = 0;
@@ -112,11 +114,19 @@ export function AcousticGateway({
       }
     };
 
+    const handleMotionChange = (evt: MediaQueryListEvent) => {
+      prefersReduced = evt.matches;
+      cancelAnimationFrame(rafId);
+      drawFrame();
+    };
+    motionQuery?.addEventListener?.("change", handleMotionChange);
+
     drawFrame();
 
     return () => {
       cancelAnimationFrame(rafId);
       observer?.disconnect();
+      motionQuery?.removeEventListener?.("change", handleMotionChange);
     };
   }, []);
 

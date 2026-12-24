@@ -226,11 +226,57 @@ async def test_segments_edit_resynth_subtitles_artifacts_and_bola(tmp_path: Path
         assert srt_dl.status_code == 200
         assert "नमस्कार मित्रों" in srt_dl.text
 
-        # Pagination + status filter on GET /jobs/
+        # Pagination + status filter + active_only filter on GET /jobs/
+        active_job = DubbingJob(
+            owner_id="local_admin",
+            tenant_id="local",
+            status=JobStatus.TRANSLATING,
+            progress_pct=45.0,
+            current_stage="translating",
+            config=DubbingJobConfig(
+                source_language=SupportedLanguage.ENGLISH,
+                target_language=SupportedLanguage.TAMIL,
+                tts_provider=TTSProvider.SARVAM,
+            ),
+        )
+        await repo.save(active_job)
+        active_list = client.get("/jobs/?active_only=true", headers=admin_h)
+        assert active_list.status_code == 200
+        active_ids = {j["job_id"] for j in active_list.json()}
+        assert active_job.job_id in active_ids
+        assert job.job_id not in active_ids
+
         listed = client.get("/jobs/?limit=10&offset=0&status=completed", headers=admin_h)
         assert listed.status_code == 200
         assert any(j["job_id"] == job.job_id for j in listed.json())
         assert listed.json()[0]["target_language"] == "hi"
+
+        # Non-finite float rejected on segment timing patch
+        bad_float = client.patch(
+            f"/jobs/{job.job_id}/segments/0",
+            headers={**admin_h, "Content-Type": "application/json"},
+            content='{"start_ms": NaN}',
+        )
+        assert bad_float.status_code == 422
+
+        # Invalid pull_id rejected with 422
+        assert client.get("/models/pull/not-a-uuid", headers=admin_h).status_code == 422
+
+        # Non-ID3 MP3 header (\xff\xf3) stored with .mp3 extension
+        fake_tts.synthesize.return_value = TTSSynthesisResponse(
+            audio_bytes=b"\xff\xf3\x84\xc4" + b"\x00" * 128,
+            duration_ms=100.0,
+            provider="sarvam",
+        )
+        mp3_resynth = client.post(
+            f"/jobs/{job.job_id}/segments/0/resynthesize",
+            headers=admin_h,
+            json={"text": "नमस्कार मित्रों"},
+        )
+        assert mp3_resynth.status_code == 200
+        mp3_dl = client.get(mp3_resynth.json()["download_url"], headers=admin_h)
+        assert mp3_dl.status_code == 200
+        assert mp3_dl.headers["content-type"].startswith("audio/mpeg")
 
         # SSE stream emits progress + done events for terminal job
         with client.stream("GET", f"/jobs/{job.job_id}/events", headers=admin_h) as stream:

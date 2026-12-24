@@ -12,7 +12,7 @@ from typing import Any
 
 import structlog
 from fastapi import APIRouter, Depends, HTTPException, Request
-from pydantic import BaseModel, Field
+from pydantic import UUID4, BaseModel, Field
 
 from api.dependencies import (
     get_current_principal,
@@ -304,20 +304,29 @@ async def pull_models(
                 task_record["error"] = redact_sensitive_text(str(exc))[:300]
                 task_record["completed_at"] = datetime.now(timezone.utc).isoformat()
 
-    asyncio.create_task(_run_pull())
+    task = asyncio.create_task(_run_pull())
+    active_tasks: set[asyncio.Task[None]] | None = getattr(
+        request.app.state, "model_pull_tasks", None
+    )
+    if not isinstance(active_tasks, set):
+        active_tasks = set()
+        request.app.state.model_pull_tasks = active_tasks
+    active_tasks.add(task)
+    task.add_done_callback(active_tasks.discard)
     return task_record
 
 
 @router.get("/models/pull/{pull_id}")
 async def get_model_pull_status(
-    pull_id: str,
+    pull_id: UUID4,
     request: Request,
     principal: AuthPrincipal = Depends(get_current_principal),
 ):
     """Fetch progress/result for an asynchronous model pull task."""
+    pull_id_str = str(pull_id)
     registry = _get_pull_registry(request)
     with _pull_lock:
-        record = registry.get(pull_id)
+        record = registry.get(pull_id_str)
         if record is None:
             raise HTTPException(status_code=404, detail="Model pull task not found")
         return dict(record)

@@ -17,6 +17,19 @@ body {
   text-rendering: optimizeLegibility;
 }
 
+/* Screen-reader only utility */
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
 /* Skip Link for Keyboard Accessibility */
 .skip-link {
   position: fixed;
@@ -730,6 +743,8 @@ video.media-player {
 }
 
 .btn-primary {
+  position: relative;
+  overflow: hidden;
   width: 100%;
   min-height: 48px;
   background: var(--grad-btn-primary);
@@ -737,6 +752,25 @@ video.media-player {
   color: #ffffff;
   border-radius: 14px;
   box-shadow: 0 10px 24px -10px rgba(45, 43, 107, 0.55);
+}
+
+.btn-primary::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(
+    110deg,
+    transparent 20%,
+    rgba(255, 248, 232, 0.22) 50%,
+    transparent 80%
+  );
+  transform: translateX(-110%);
+  transition: transform 0.68s var(--ease-silk);
+  pointer-events: none;
+}
+
+.btn-primary:hover:not(:disabled)::after {
+  transform: translateX(110%);
 }
 
 .btn-primary:hover:not(:disabled) {
@@ -990,6 +1024,45 @@ video.media-player {
   border-radius: var(--radius-md);
   background: var(--bg-subtle);
   cursor: pointer;
+}
+
+.speaker-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 10px;
+}
+
+.speaker-legend-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11.5px;
+  color: var(--ink-secondary);
+  background: var(--bg-subtle);
+  padding: 3px 9px;
+  border-radius: var(--radius-arch);
+}
+
+.speaker-legend-swatch {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+
+.cue-time-inputs {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.cue-time-input {
+  width: 78px;
+  min-height: 36px;
+  padding: 4px 8px;
+  font-family: var(--font-mono);
+  font-size: 12px;
 }
 
 /* Segments Table / Cards */
@@ -1266,17 +1339,32 @@ video.media-player {
   .nav-rail {
     width: 100%;
     justify-content: space-between;
+    overflow-x: auto;
+    max-width: 100%;
   }
 
   .nav-tab {
-    padding: 7px 9px;
-    font-size: 11.5px;
+    padding: 7px 8px;
+    font-size: 11px;
     min-height: 34px;
-    flex: 1 1 auto;
+    flex: 1 1 0;
     text-align: center;
+    white-space: normal;
+    line-height: 1.15;
   }
 
   .panel {
     padding: 18px;
+  }
+}
+
+@media (max-width: 400px) {
+  .header-actions {
+    flex-wrap: wrap;
+  }
+
+  .nav-tab {
+    padding: 6px 5px;
+    font-size: 10.5px;
   }
 }

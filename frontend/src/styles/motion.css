@@ -230,6 +230,13 @@
 
 .accordion-inner {
   overflow: hidden;
+  visibility: hidden;
+  transition: visibility 0s linear 0.44s;
+}
+
+.accordion-shell.is-open .accordion-inner {
+  visibility: visible;
+  transition: visibility 0s linear 0s;
 }
 
 /* Respect Reduced Motion strictly (WCAG 2.2 SC 2.3.3) */
@@ -241,6 +248,9 @@
   .brand-wave-bar,
   .script-morph-active,
   .pipeline-beam,
+  .pipeline-beam-fill,
+  .stage-node.is-active .stage-node-dot::after,
+  .modal-card,
   .status-ping,
   .spinner-ring,
   .view-aperture,
@@ -248,6 +258,11 @@
   .hero-stagger-2,
   .hero-stagger-3 {
     animation: none !important;
+  }
+
+  .accordion-inner,
+  .accordion-shell.is-open .accordion-inner {
+    transition: none !important;
   }
 
   *,

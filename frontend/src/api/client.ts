@@ -137,12 +137,13 @@ export async function fetchVoices(
 
 export function fetchJobs(
   apiKey: string,
-  opts?: { limit?: number; offset?: number; status?: JobStatus | "" }
+  opts?: { limit?: number; offset?: number; status?: JobStatus | ""; active_only?: boolean }
 ): Promise<JobResponse[]> {
   const params = new URLSearchParams();
   params.set("limit", String(opts?.limit ?? 50));
   params.set("offset", String(opts?.offset ?? 0));
-  if (opts?.status) params.set("status", opts.status);
+  if (opts?.active_only) params.set("active_only", "true");
+  else if (opts?.status) params.set("status", opts.status);
   return requestJson<JobResponse[]>(`/jobs/?${params.toString()}`, apiKey);
 }
 
@@ -216,7 +217,12 @@ export function patchJobSpeaker(
   apiKey: string,
   jobId: string,
   speakerId: string,
-  payload: Partial<Pick<SpeakerProfile, "display_name" | "detected_gender" | "target_voice_id" | "clone_consent_attested">>
+  payload: Partial<
+    Pick<
+      SpeakerProfile,
+      "display_name" | "detected_gender" | "target_voice_id" | "clone_reference_artifact_id" | "clone_consent_attested"
+    >
+  >
 ): Promise<SpeakerProfile> {
   return requestJson<SpeakerProfile>(
     `/jobs/${encodeURIComponent(jobId)}/speakers/${encodeURIComponent(speakerId)}`,
@@ -250,7 +256,8 @@ export async function fetchAuthenticatedBlob(
 export function submitJobWithProgress(
   apiKey: string,
   formData: FormData,
-  onUploadProgress: (pct: number) => void
+  onUploadProgress: (pct: number) => void,
+  signal?: AbortSignal
 ): Promise<JobResponse> {
   return new Promise((resolve, reject) => {
     const xhr = new XMLHttpRequest();
@@ -258,14 +265,32 @@ export function submitJobWithProgress(
     if (apiKey.trim()) {
       xhr.setRequestHeader("X-API-Key", apiKey.trim());
     }
+    const onAbort = () => xhr.abort();
+    if (signal) {
+      if (signal.aborted) {
+        reject(new ApiError(0, "Upload cancelled."));
+        return;
+      }
+      signal.addEventListener("abort", onAbort, { once: true });
+    }
+    const cleanup = () => {
+      if (signal) signal.removeEventListener("abort", onAbort);
+    };
     xhr.upload.onprogress = (evt) => {
       if (evt.lengthComputable && evt.total > 0) {
         onUploadProgress(Math.min(100, Math.round((evt.loaded / evt.total) * 100)));
       }
     };
-    xhr.onerror = () => reject(new ApiError(0, "Network error while uploading media."));
-    xhr.onabort = () => reject(new ApiError(0, "Upload aborted."));
+    xhr.onerror = () => {
+      cleanup();
+      reject(new ApiError(0, "Network error while uploading media."));
+    };
+    xhr.onabort = () => {
+      cleanup();
+      reject(new ApiError(0, "Upload cancelled."));
+    };
     xhr.onload = () => {
+      cleanup();
       let parsed: unknown = null;
       try {
         parsed = JSON.parse(xhr.responseText);
@@ -289,6 +314,7 @@ export function submitJobWithProgress(
 /**
  * Authenticated Server-Sent Events stream using fetch() + ReadableStream
  * (avoids placing X-API-Key in query strings).
+ * Returns true if a terminal `done` event was received, false if stream ended early.
  */
 export async function streamJobEvents(
   apiKey: string,
@@ -299,7 +325,7 @@ export async function streamJobEvents(
     onError: (err: Error) => void;
   },
   signal: AbortSignal
-): Promise<void> {
+): Promise<boolean> {
   const resp = await fetch(`${API_BASE}/jobs/${encodeURIComponent(jobId)}/events`, {
     headers: authHeaders(apiKey, { Accept: "text/event-stream" }),
     signal,
@@ -311,12 +337,13 @@ export async function streamJobEvents(
   const reader = resp.body.getReader();
   const decoder = new TextDecoder("utf-8");
   let buffer = "";
+  let receivedDone = false;
 
   try {
     while (!signal.aborted) {
       const { value, done } = await reader.read();
       if (done) break;
-      buffer += decoder.decode(value, { stream: true });
+      buffer += decoder.decode(value, { stream: true }).replace(/\r\n/g, "\n");
 
       const chunks = buffer.split("\n\n");
       buffer = chunks.pop() ?? "";
@@ -339,17 +366,21 @@ export async function streamJobEvents(
           const parsed = JSON.parse(raw) as JobResponse;
           if (eventName === "progress") handlers.onProgress(parsed);
           else if (eventName === "done") {
+            receivedDone = true;
             handlers.onDone(parsed);
-            return;
+            return true;
+          } else if (eventName === "timeout") {
+            return false;
           } else if (eventName === "error") {
             handlers.onError(new Error((parsed as unknown as { detail?: string }).detail || "Stream error"));
-            return;
+            return true;
           }
         } catch {
           // Ignore malformed frame
         }
       }
     }
+    return receivedDone;
   } finally {
     try {
       await reader.cancel();
@@ -357,6 +388,26 @@ export async function streamJobEvents(
       // Already closed
     }
   }
+}
+
+export function filenameExtFromMime(contentType: string, fallback: string): string {
+  const mime = (contentType || "").split(";")[0].trim().toLowerCase();
+  const map: Record<string, string> = {
+    "video/mp4": ".mp4",
+    "video/webm": ".webm",
+    "video/x-matroska": ".mkv",
+    "video/x-msvideo": ".avi",
+    "video/quicktime": ".mov",
+    "audio/mpeg": ".mp3",
+    "audio/mp3": ".mp3",
+    "audio/wav": ".wav",
+    "audio/x-wav": ".wav",
+    "audio/ogg": ".ogg",
+    "audio/mp4": ".m4a",
+    "audio/x-m4a": ".m4a",
+    "audio/flac": ".flac",
+  };
+  return map[mime] ?? fallback;
 }
 
 export function formatBytes(bytes: number): string {

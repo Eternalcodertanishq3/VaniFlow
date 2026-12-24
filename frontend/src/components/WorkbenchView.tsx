@@ -8,6 +8,7 @@ import {
   fetchJobSegments,
   fetchJobSpeakers,
   fetchVoices,
+  filenameExtFromMime,
   formatBytes,
   formatTimecode,
   patchJobSegment,
@@ -29,13 +30,30 @@ type StemMode = "dubbed" | "original" | "vocals" | "ambient";
 interface WorkbenchViewProps {
   apiKey: string;
   selectedJobId: string | null;
+  maxCharsPerLine?: number;
   onSelectJob: (jobId: string) => void;
   onAuthError: (msg: string) => void;
+}
+
+const STEM_MODES: StemMode[] = ["dubbed", "original", "vocals", "ambient"];
+const WORKBENCH_TABS: WorkbenchTab[] = ["segments", "speakers", "subtitles"];
+
+function formatEmotionBadge(emotion: Record<string, unknown> | null): string | null {
+  if (!emotion) return null;
+  const label = emotion.primary_emotion ?? emotion.emotion ?? emotion.label;
+  if (typeof label !== "string" || !label.trim()) return null;
+  const conf = emotion.confidence ?? emotion.score;
+  if (typeof conf === "number" && Number.isFinite(conf)) {
+    const pct = conf <= 1 ? Math.round(conf * 100) : Math.round(conf);
+    return `${label} (${pct}%)`;
+  }
+  return label;
 }
 
 export function WorkbenchView({
   apiKey,
   selectedJobId,
+  maxCharsPerLine = 42,
   onSelectJob,
   onAuthError,
 }: WorkbenchViewProps) {
@@ -60,12 +78,16 @@ export function WorkbenchView({
 
   const [savingIdx, setSavingIdx] = useState<number | null>(null);
   const [resynthIdx, setResynthIdx] = useState<number | null>(null);
+  const [dirtySegs, setDirtySegs] = useState<Set<number>>(() => new Set());
+  const [resynthPreview, setResynthPreview] = useState<{ idx: number; url: string } | null>(null);
   const [exportingSubs, setExportingSubs] = useState(false);
   const [toast, setToast] = useState<{ kind: "info" | "success" | "error"; text: string } | null>(null);
   const [loading, setLoading] = useState(false);
 
   const mediaRef = useRef<HTMLVideoElement | HTMLAudioElement | null>(null);
   const activeBlobUrlRef = useRef<string | null>(null);
+  const resynthUrlRef = useRef<string | null>(null);
+  const pendingSeekSecRef = useRef<number | null>(null);
 
   const replaceMedia = useCallback((next: { url: string; blob: Blob; isVideo: boolean } | null) => {
     if (activeBlobUrlRef.current && activeBlobUrlRef.current !== next?.url) {
@@ -75,9 +97,18 @@ export function WorkbenchView({
     setActiveMedia(next);
   }, []);
 
+  const replaceResynthPreview = useCallback((next: { idx: number; url: string } | null) => {
+    if (resynthUrlRef.current && resynthUrlRef.current !== next?.url) {
+      URL.revokeObjectURL(resynthUrlRef.current);
+    }
+    resynthUrlRef.current = next?.url ?? null;
+    setResynthPreview(next);
+  }, []);
+
   useEffect(() => {
     return () => {
       if (activeBlobUrlRef.current) URL.revokeObjectURL(activeBlobUrlRef.current);
+      if (resynthUrlRef.current) URL.revokeObjectURL(resynthUrlRef.current);
     };
   }, []);
 
@@ -108,6 +139,8 @@ export function WorkbenchView({
     let cancelled = false;
     setLoading(true);
     setToast(null);
+    setDirtySegs(new Set());
+    replaceResynthPreview(null);
 
     Promise.all([
       fetchJob(apiKey, selectedJobId),
@@ -167,6 +200,7 @@ export function WorkbenchView({
     }
     let cancelled = false;
     const prevTime = mediaRef.current?.currentTime ?? 0;
+    pendingSeekSecRef.current = prevTime > 0 ? prevTime : null;
     setMediaLoading(true);
 
     fetchAuthenticatedBlob(apiKey, targetStemUrl)
@@ -174,18 +208,12 @@ export function WorkbenchView({
         if (cancelled) return;
         const url = URL.createObjectURL(blob);
         replaceMedia({ url, blob, isVideo: contentType.startsWith("video/") });
-        window.setTimeout(() => {
-          if (mediaRef.current && prevTime > 0) {
-            try {
-              mediaRef.current.currentTime = prevTime;
-            } catch {
-              // Ignore seek before metadata
-            }
-          }
-        }, 80);
       })
       .catch(() => {
-        if (!cancelled) replaceMedia(null);
+        if (!cancelled) {
+          pendingSeekSecRef.current = null;
+          replaceMedia(null);
+        }
       })
       .finally(() => {
         if (!cancelled) setMediaLoading(false);
@@ -209,12 +237,43 @@ export function WorkbenchView({
     }
   };
 
-  const handleSegmentChange = (idx: number, patch: Partial<SegmentItem>) => {
-    setSegments((prev) => prev.map((s) => (s.idx === idx ? { ...s, ...patch } : s)));
+  const handleMediaTimeUpdate = (el: HTMLVideoElement | HTMLAudioElement) => {
+    const ms = el.currentTime * 1000;
+    setCurrentTimeMs(ms);
+    const active = segments.find((s) => ms >= s.start_ms && ms <= s.end_ms);
+    if (active && active.idx !== activeSegmentIdx) {
+      setActiveSegmentIdx(active.idx);
+    }
   };
 
-  const handleSaveSegment = async (seg: SegmentItem) => {
-    if (!job) return;
+  const handleMediaLoadedMetadata = (el: HTMLVideoElement | HTMLAudioElement) => {
+    if (Number.isFinite(el.duration)) setDurationMs(el.duration * 1000);
+    if (pendingSeekSecRef.current !== null) {
+      const target = pendingSeekSecRef.current;
+      pendingSeekSecRef.current = null;
+      try {
+        el.currentTime = Math.min(target, Number.isFinite(el.duration) ? el.duration : target);
+      } catch {
+        // Ignore seek failure
+      }
+    }
+  };
+
+  const handleSegmentChange = (idx: number, patch: Partial<SegmentItem>) => {
+    setSegments((prev) => prev.map((s) => (s.idx === idx ? { ...s, ...patch } : s)));
+    setDirtySegs((prev) => {
+      const next = new Set(prev);
+      next.add(idx);
+      return next;
+    });
+  };
+
+  const handleSaveSegment = async (seg: SegmentItem): Promise<SegmentItem | null> => {
+    if (!job) return null;
+    if (!Number.isFinite(seg.start_ms) || !Number.isFinite(seg.end_ms) || seg.end_ms <= seg.start_ms) {
+      setToast({ kind: "error", text: `Segment #${seg.idx + 1}: end time must be greater than start time.` });
+      return null;
+    }
     setSavingIdx(seg.idx);
     try {
       const updated = await patchJobSegment(apiKey, job.job_id, seg.idx, {
@@ -224,10 +283,17 @@ export function WorkbenchView({
         original_text: seg.original_text,
         translated_text: seg.translated_text,
       });
-      handleSegmentChange(seg.idx, updated);
+      setSegments((prev) => prev.map((s) => (s.idx === seg.idx ? { ...s, ...updated } : s)));
+      setDirtySegs((prev) => {
+        const next = new Set(prev);
+        next.delete(seg.idx);
+        return next;
+      });
       setToast({ kind: "success", text: `Saved segment #${seg.idx + 1}.` });
+      return updated;
     } catch (err) {
       setToast({ kind: "error", text: err instanceof Error ? err.message : "Failed to save segment." });
+      return null;
     } finally {
       setSavingIdx(null);
     }
@@ -237,20 +303,24 @@ export function WorkbenchView({
     if (!job) return;
     setResynthIdx(seg.idx);
     try {
-      const res = await resynthesizeSegment(apiKey, job.job_id, seg.idx, {
-        text: seg.translated_text || seg.original_text,
+      // Persist any unsaved text/speaker edits first so backend uses latest speaker voice & text
+      let effectiveSeg: SegmentItem = seg;
+      if (dirtySegs.has(seg.idx)) {
+        const saved = await handleSaveSegment(seg);
+        if (!saved) return;
+        effectiveSeg = saved;
+      }
+      const res = await resynthesizeSegment(apiKey, job.job_id, effectiveSeg.idx, {
+        text: effectiveSeg.translated_text || effectiveSeg.original_text,
       });
-      handleSegmentChange(seg.idx, res.segment);
+      setSegments((prev) => prev.map((s) => (s.idx === effectiveSeg.idx ? { ...s, ...res.segment } : s)));
       setToast({
         kind: "success",
-        text: `Re-synthesized segment #${seg.idx + 1} (${formatBytes(res.size_bytes)}).`,
+        text: `Re-synthesized segment #${effectiveSeg.idx + 1} (${formatBytes(res.size_bytes)}). Use inline player below to audition.`,
       });
-      // Preview synthesized clip via authenticated blob
       const { blob } = await fetchAuthenticatedBlob(apiKey, res.download_url);
       const url = URL.createObjectURL(blob);
-      const audio = new Audio(url);
-      audio.onended = () => URL.revokeObjectURL(url);
-      void audio.play().catch(() => URL.revokeObjectURL(url));
+      replaceResynthPreview({ idx: effectiveSeg.idx, url });
     } catch (err) {
       setToast({ kind: "error", text: err instanceof Error ? err.message : "Re-synthesis failed." });
     } finally {
@@ -265,6 +335,7 @@ export function WorkbenchView({
         display_name: spk.display_name,
         detected_gender: spk.detected_gender,
         target_voice_id: spk.target_voice_id,
+        clone_reference_artifact_id: spk.clone_reference_artifact_id,
         clone_consent_attested: spk.clone_consent_attested,
       });
       setSpeakers((prev) => prev.map((s) => (s.speaker_id === spk.speaker_id ? updated : s)));
@@ -278,6 +349,17 @@ export function WorkbenchView({
     if (!job) return;
     setExportingSubs(true);
     try {
+      // Flush any unsaved segment/subtitle edits before server-side export
+      if (dirtySegs.size > 0) {
+        const pending = segments.filter((s) => dirtySegs.has(s.idx));
+        for (const seg of pending) {
+          const saved = await handleSaveSegment(seg);
+          if (!saved) {
+            setExportingSubs(false);
+            return;
+          }
+        }
+      }
       const res = await exportSubtitles(apiKey, job.job_id);
       setToast({ kind: "success", text: `Exported ${res.segment_count} subtitle cues (.srt & .vtt).` });
       if (downloadFormat) {
@@ -298,6 +380,44 @@ export function WorkbenchView({
       setExportingSubs(false);
     }
   };
+
+  const handleDownloadMaster = async () => {
+    if (!job || job.status !== "completed") return;
+    try {
+      const { blob, contentType } = await fetchAuthenticatedBlob(apiKey, `/jobs/${job.job_id}/download`);
+      const ext = filenameExtFromMime(contentType, job.has_video ? ".mp4" : ".wav");
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `dubbed_${job.job_id.slice(0, 8)}${ext}`;
+      a.click();
+      window.setTimeout(() => URL.revokeObjectURL(url), 1500);
+    } catch (err) {
+      setToast({ kind: "error", text: err instanceof Error ? err.message : "Master download failed." });
+    }
+  };
+
+  const handleTablistKey = <T extends string>(
+    e: React.KeyboardEvent<HTMLDivElement>,
+    items: readonly T[],
+    current: T,
+    onChange: (next: T) => void,
+    isDisabled?: (item: T) => boolean
+  ) => {
+    if (e.key !== "ArrowRight" && e.key !== "ArrowLeft") return;
+    const enabled = items.filter((item) => !isDisabled?.(item));
+    if (!enabled.length) return;
+    e.preventDefault();
+    const pos = enabled.indexOf(current);
+    const delta = e.key === "ArrowRight" ? 1 : -1;
+    const next = enabled[(pos + delta + enabled.length) % enabled.length];
+    onChange(next);
+  };
+
+  const audioRefArtifacts = useMemo(
+    () => artifacts.filter((a) => ["input", "vocals", "segment_audio", "clone_reference"].includes(a.kind)),
+    [artifacts]
+  );
 
   if (!apiKey.trim()) {
     return (
@@ -323,7 +443,7 @@ export function WorkbenchView({
         </div>
 
         <div style={{ display: "flex", gap: 10, alignItems: "center", flexWrap: "wrap" }}>
-          <label htmlFor="wb-job-select" className="sr-only" style={{ position: "absolute", width: 1, height: 1, overflow: "hidden" }}>
+          <label htmlFor="wb-job-select" className="sr-only">
             Select job
           </label>
           <select
@@ -372,8 +492,14 @@ export function WorkbenchView({
           {/* A/B Media Preview Stage */}
           <div className="player-stage">
             <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 10, marginBottom: 12 }}>
-              <div className="stem-pills" style={{ background: "rgba(255,255,255,0.1)", borderColor: "rgba(255,255,255,0.14)" }} role="tablist" aria-label="Audio stem preview switcher">
-                {(["dubbed", "original", "vocals", "ambient"] as StemMode[]).map((mode) => (
+              <div
+                className="stem-pills"
+                style={{ background: "rgba(255,255,255,0.1)", borderColor: "rgba(255,255,255,0.14)" }}
+                role="tablist"
+                aria-label="Audio stem preview switcher"
+                onKeyDown={(e) => handleTablistKey(e, STEM_MODES, stemMode, setStemMode, (m) => !stemUrls[m])}
+              >
+                {STEM_MODES.map((mode) => (
                   <button
                     key={mode}
                     type="button"
@@ -407,8 +533,9 @@ export function WorkbenchView({
                   controls
                   playsInline
                   src={activeMedia.url}
-                  onTimeUpdate={(e) => setCurrentTimeMs(e.currentTarget.currentTime * 1000)}
-                  onLoadedMetadata={(e) => setDurationMs(e.currentTarget.duration * 1000)}
+                  onTimeUpdate={(e) => handleMediaTimeUpdate(e.currentTarget)}
+                  onLoadedMetadata={(e) => handleMediaLoadedMetadata(e.currentTarget)}
+                  onError={() => setToast({ kind: "error", text: `Browser could not play "${stemMode}" video stream.` })}
                 />
               ) : (
                 <audio
@@ -418,8 +545,9 @@ export function WorkbenchView({
                   className="media-player"
                   controls
                   src={activeMedia.url}
-                  onTimeUpdate={(e) => setCurrentTimeMs(e.currentTarget.currentTime * 1000)}
-                  onLoadedMetadata={(e) => setDurationMs(e.currentTarget.duration * 1000)}
+                  onTimeUpdate={(e) => handleMediaTimeUpdate(e.currentTarget)}
+                  onLoadedMetadata={(e) => handleMediaLoadedMetadata(e.currentTarget)}
+                  onError={() => setToast({ kind: "error", text: `Browser could not play "${stemMode}" audio stream.` })}
                 />
               )
             ) : mediaLoading ? (
@@ -452,7 +580,12 @@ export function WorkbenchView({
 
           {/* Workbench Sub-Tabs */}
           <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 12, marginBottom: 16 }}>
-            <div className="stem-pills" role="tablist" aria-label="Workbench editor tabs">
+            <div
+              className="stem-pills"
+              role="tablist"
+              aria-label="Workbench editor tabs"
+              onKeyDown={(e) => handleTablistKey(e, WORKBENCH_TABS, tab, setTab)}
+            >
               <button
                 type="button"
                 role="tab"
@@ -483,6 +616,15 @@ export function WorkbenchView({
             </div>
 
             <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+              {job.status === "completed" ? (
+                <button
+                  type="button"
+                  className="btn btn-teal btn-sm"
+                  onClick={() => void handleDownloadMaster()}
+                >
+                  Download master
+                </button>
+              ) : null}
               <button
                 type="button"
                 className="btn btn-secondary btn-sm"
@@ -516,6 +658,8 @@ export function WorkbenchView({
                       : seg.qc_status
                         ? "qc-badge qc-badge--warn"
                         : "qc-badge qc-badge--neutral";
+                  const emotionBadge = formatEmotionBadge(seg.emotion);
+                  const isDirty = dirtySegs.has(seg.idx);
                   return (
                     <article
                       key={seg.idx}
@@ -549,6 +693,12 @@ export function WorkbenchView({
                             {formatTimecode(seg.start_ms)} – {formatTimecode(seg.end_ms)}
                           </button>
                           <span className={qcClass}>QC: {seg.qc_status || "pending"}</span>
+                          {emotionBadge ? (
+                            <span className="qc-badge qc-badge--neutral">{emotionBadge}</span>
+                          ) : null}
+                          {isDirty ? (
+                            <span className="qc-badge qc-badge--warn">Unsaved</span>
+                          ) : null}
                         </div>
 
                         <div style={{ display: "flex", gap: 6 }}>
@@ -570,6 +720,12 @@ export function WorkbenchView({
                           </button>
                         </div>
                       </div>
+
+                      {resynthPreview?.idx === seg.idx ? (
+                        <div style={{ marginBottom: 12 }}>
+                          <audio className="media-player" controls src={resynthPreview.url} />
+                        </div>
+                      ) : null}
 
                       <div className="segment-cols">
                         <div className="field">
@@ -657,6 +813,31 @@ export function WorkbenchView({
                       </select>
                     </div>
 
+                    <div className="field">
+                      <label htmlFor={`spk-ref-${spk.speaker_id}`} className="field-label">Clone reference clip</label>
+                      <select
+                        id={`spk-ref-${spk.speaker_id}`}
+                        className="select"
+                        value={spk.clone_reference_artifact_id ?? ""}
+                        onChange={(e) =>
+                          setSpeakers((prev) =>
+                            prev.map((s) =>
+                              s.speaker_id === spk.speaker_id
+                                ? { ...s, clone_reference_artifact_id: e.target.value || null }
+                                : s
+                            )
+                          )
+                        }
+                      >
+                        <option value="">None (use preset voice)</option>
+                        {audioRefArtifacts.map((art) => (
+                          <option key={art.artifact_id} value={art.artifact_id}>
+                            {art.kind} · {art.artifact_id.slice(0, 8)} ({formatBytes(art.size_bytes)})
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+
                     <label className="checkbox-row">
                       <span>Clone consent attested</span>
                       <input
@@ -690,29 +871,65 @@ export function WorkbenchView({
           {tab === "subtitles" ? (
             <div className="panel">
               <p className="panel-desc" style={{ marginBottom: 14 }}>
-                Live CPS (characters/second) and line-length checks ensure broadcast-ready Indic subtitles.
+                Live CPS (max 20) and line-length (max {maxCharsPerLine} chars/line) checks ensure broadcast-ready Indic subtitles. Unsaved edits are saved automatically on export.
               </p>
               <div className="table-wrap">
                 <table className="data-table">
                   <thead>
                     <tr>
                       <th>Cue</th>
-                      <th>Timing</th>
+                      <th>Start / End (s)</th>
                       <th>Text</th>
-                      <th>CPS</th>
+                      <th>Metrics</th>
+                      <th>Save</th>
                     </tr>
                   </thead>
                   <tbody>
                     {segments.map((seg) => {
-                      const text = seg.translated_text || seg.original_text;
+                      const text = seg.translated_text ?? seg.original_text;
                       const durSec = Math.max(0.2, (seg.end_ms - seg.start_ms) / 1000);
                       const cps = text.length / durSec;
-                      const warn = cps > 20;
+                      const longestLine = text
+                        .split("\n")
+                        .reduce((m, line) => Math.max(m, line.length), 0);
+                      const warnCps = cps > 20;
+                      const warnLen = longestLine > maxCharsPerLine;
+                      const isDirty = dirtySegs.has(seg.idx);
                       return (
                         <tr key={seg.idx}>
                           <td className="timecode">#{seg.idx + 1}</td>
-                          <td className="timecode">
-                            {formatTimecode(seg.start_ms)} → {formatTimecode(seg.end_ms)}
+                          <td>
+                            <div className="cue-time-inputs">
+                              <input
+                                type="number"
+                                step="0.1"
+                                min="0"
+                                aria-label={`Start time in seconds for cue ${seg.idx + 1}`}
+                                className="input cue-time-input"
+                                value={Number((seg.start_ms / 1000).toFixed(2))}
+                                onChange={(e) => {
+                                  const v = parseFloat(e.target.value);
+                                  if (Number.isFinite(v) && v >= 0) {
+                                    handleSegmentChange(seg.idx, { start_ms: Math.round(v * 1000) });
+                                  }
+                                }}
+                              />
+                              <span aria-hidden="true">→</span>
+                              <input
+                                type="number"
+                                step="0.1"
+                                min="0"
+                                aria-label={`End time in seconds for cue ${seg.idx + 1}`}
+                                className="input cue-time-input"
+                                value={Number((seg.end_ms / 1000).toFixed(2))}
+                                onChange={(e) => {
+                                  const v = parseFloat(e.target.value);
+                                  if (Number.isFinite(v) && v >= 0) {
+                                    handleSegmentChange(seg.idx, { end_ms: Math.round(v * 1000) });
+                                  }
+                                }}
+                              />
+                            </div>
                           </td>
                           <td>
                             <input
@@ -725,9 +942,24 @@ export function WorkbenchView({
                             />
                           </td>
                           <td>
-                            <span className={warn ? "qc-badge qc-badge--warn" : "qc-badge qc-badge--pass"}>
-                              {cps.toFixed(1)}
-                            </span>
+                            <div style={{ display: "flex", gap: 4, flexWrap: "wrap" }}>
+                              <span className={warnCps ? "qc-badge qc-badge--warn" : "qc-badge qc-badge--pass"}>
+                                {cps.toFixed(1)} CPS
+                              </span>
+                              <span className={warnLen ? "qc-badge qc-badge--warn" : "qc-badge qc-badge--neutral"}>
+                                {longestLine} ch
+                              </span>
+                            </div>
+                          </td>
+                          <td>
+                            <button
+                              type="button"
+                              className="btn btn-secondary btn-sm"
+                              disabled={savingIdx === seg.idx}
+                              onClick={() => void handleSaveSegment(seg)}
+                            >
+                              {savingIdx === seg.idx ? "Saving..." : isDirty ? "Save*" : "Saved"}
+                            </button>
                           </td>
                         </tr>
                       );

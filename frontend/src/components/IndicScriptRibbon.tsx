@@ -32,8 +32,8 @@ export function IndicScriptRibbon() {
   const active = SCRIPT_SHOWCASE[index];
 
   return (
-    <div className="script-morph-bar" aria-live="polite">
-      <span className="script-badge-dot" aria-hidden="true">
+    <div className="script-morph-bar" aria-hidden="true">
+      <span className="script-badge-dot">
         {active.code.toUpperCase()}
       </span>
       <div className="script-window">

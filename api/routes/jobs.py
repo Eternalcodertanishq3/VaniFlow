@@ -328,11 +328,7 @@ async def create_dubbing_job(
         translation_mode=translation_mode,
     )
 
-    return DubbingJobResponse(
-        job_id=job.job_id,
-        status=job.status,
-        progress_pct=job.progress_pct,
-    )
+    return _job_to_response(job)
 
 
 @router.get("/{job_id}", response_model=DubbingJobResponse)
@@ -444,9 +440,10 @@ async def stream_job_events(
                 if current.status.value in TERMINAL_DB_JOB_STATUSES:
                     done_payload = _job_to_response(current).model_dump()
                     yield f"event: done\ndata: {json.dumps(done_payload, ensure_ascii=False)}\n\n"
-                    break
+                    return
 
                 await asyncio.sleep(0.75)
+            yield f"event: timeout\ndata: {json.dumps({'detail': 'Stream window elapsed; reconnect or poll'})}\n\n"
         except asyncio.CancelledError:
             return
 
@@ -583,14 +580,37 @@ async def resynthesize_job_segment(
     voice_id = req.voice_id
     if voice_id is not None and voice_id != "" and not VOICE_ID_PATTERN.fullmatch(voice_id):
         raise HTTPException(status_code=422, detail="Invalid voice_id format")
-    if not voice_id and existing.get("speaker_id"):
+    reference_audio_path: str | None = None
+    if existing.get("speaker_id"):
         speaker = await job_repo.get_speaker(job_id_str, str(existing["speaker_id"]))
-        if speaker and speaker.target_voice_id:
-            voice_id = speaker.target_voice_id
-        elif str(existing["speaker_id"]) in job.config.speaker_voice_map:
+        if speaker:
+            if not voice_id and speaker.target_voice_id:
+                voice_id = speaker.target_voice_id
+            if (
+                chosen_provider in CLONING_TTS_PROVIDERS
+                and speaker.clone_reference_artifact_id
+            ):
+                ref_art = await job_repo.get_artifact(
+                    job_id_str, speaker.clone_reference_artifact_id
+                )
+                if ref_art is not None:
+                    candidate_ref = Path(ref_art["storage_path"]).resolve()
+                    if candidate_ref.is_file() and (
+                        candidate_ref.is_relative_to(artifact_store.artifacts_dir.resolve())
+                        or candidate_ref.is_relative_to(artifact_store.workspaces_dir.resolve())
+                    ):
+                        reference_audio_path = str(candidate_ref)
+        elif not voice_id and str(existing["speaker_id"]) in job.config.speaker_voice_map:
             voice_id = job.config.speaker_voice_map[str(existing["speaker_id"])]
     if not voice_id:
         voice_id = job.config.voice_id
+
+    emotion_data = existing.get("emotion")
+    stability_val = 0.5
+    if isinstance(emotion_data, dict):
+        raw_stab = emotion_data.get("tts_stability")
+        if isinstance(raw_stab, (int, float)) and 0.0 <= float(raw_stab) <= 1.0:
+            stability_val = float(raw_stab)
 
     from vaaniflow.providers.tts.base import TTSSynthesisRequest
 
@@ -607,7 +627,9 @@ async def resynthesize_job_segment(
                 language=job.config.target_language.value,
                 voice_id=voice_id,
                 loudness=job.config.loudness,
+                stability=stability_val,
                 speaker_id=existing.get("speaker_id"),
+                reference_audio_path=reference_audio_path,
                 clone_consent_attested=bool(job.config.clone_consent_attested),
             )
         )
@@ -628,7 +650,19 @@ async def resynthesize_job_segment(
     if not audio_bytes:
         raise HTTPException(status_code=502, detail="TTS provider returned empty audio")
 
-    ext = ".mp3" if audio_bytes[:3] == b"ID3" or audio_bytes[:2] == b"\xff\xfb" else ".wav"
+    if audio_bytes[:3] == b"ID3" or audio_bytes[:2] in {
+        b"\xff\xfb",
+        b"\xff\xf3",
+        b"\xff\xf2",
+        b"\xff\xfa",
+    }:
+        ext = ".mp3"
+    elif audio_bytes[:4] == b"OggS":
+        ext = ".ogg"
+    elif audio_bytes[:4] == b"fLaC":
+        ext = ".flac"
+    else:
+        ext = ".wav"
     artifact_path, sha256_hex = await asyncio.to_thread(
         artifact_store.save_artifact_bytes,
         job_id_str,
@@ -1041,6 +1075,7 @@ async def list_jobs(
     limit: int = Query(default=50, ge=1, le=200),
     offset: int = Query(default=0, ge=0),
     status: JobStatus | None = Query(default=None),
+    active_only: bool = Query(default=False),
     principal: AuthPrincipal = Depends(get_current_principal),
     job_repo: SQLJobRepository = Depends(get_job_repo),
 ):
@@ -1051,5 +1086,6 @@ async def list_jobs(
         limit=limit,
         offset=offset,
         status=status,
+        active_only=active_only,
     )
     return [_job_to_response(job) for job in jobs]

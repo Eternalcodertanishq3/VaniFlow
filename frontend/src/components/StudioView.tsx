@@ -5,6 +5,7 @@ import {
   fetchAuthenticatedBlob,
   fetchJob,
   fetchVoices,
+  filenameExtFromMime,
   formatBytes,
   streamJobEvents,
   submitJobWithProgress,
@@ -79,6 +80,7 @@ export function StudioView({
   const [sourceLang, setSourceLang] = useState("auto");
   const [targetLang, setTargetLang] = useState("hi");
   const [ttsProvider, setTtsProvider] = useState<string>(config?.offline_mode ? "indic_parler" : "sarvam");
+  const userTouchedTtsRef = useRef(false);
   const [translationProvider, setTranslationProvider] = useState<string>("");
   const [transcriptionProvider, setTranscriptionProvider] = useState<string>("");
   const [speakerGender, setSpeakerGender] = useState<"Male" | "Female">("Male");
@@ -105,12 +107,32 @@ export function StudioView({
 
   const [resultMediaUrl, setResultMediaUrl] = useState<string | null>(null);
   const [resultIsVideo, setResultIsVideo] = useState(false);
+  const [resultDownloadExt, setResultDownloadExt] = useState(".wav");
   const [resultSrtUrl, setResultSrtUrl] = useState<string | null>(null);
   const [resultVttUrl, setResultVttUrl] = useState<string | null>(null);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const advPanelRef = useRef<HTMLDivElement>(null);
+  const uploadAbortRef = useRef<AbortController | null>(null);
   const streamAbortRef = useRef<AbortController | null>(null);
+  const sourcePreviewUrlRef = useRef<string | null>(null);
   const resultUrlsRef = useRef<string[]>([]);
+
+  useEffect(() => {
+    if (!userTouchedTtsRef.current && config) {
+      setTtsProvider(config.offline_mode ? "indic_parler" : "sarvam");
+    }
+  }, [config]);
+
+  useEffect(() => {
+    const el = advPanelRef.current;
+    if (!el) return;
+    if (advancedOpen) {
+      el.removeAttribute("inert");
+    } else {
+      el.setAttribute("inert", "");
+    }
+  }, [advancedOpen]);
 
   const revokeResultUrls = useCallback(() => {
     for (const url of resultUrlsRef.current) {
@@ -124,12 +146,17 @@ export function StudioView({
 
   useEffect(() => {
     return () => {
+      uploadAbortRef.current?.abort();
       streamAbortRef.current?.abort();
-      if (sourcePreviewUrl) URL.revokeObjectURL(sourcePreviewUrl);
+      if (sourcePreviewUrlRef.current) URL.revokeObjectURL(sourcePreviewUrlRef.current);
       revokeResultUrls();
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [revokeResultUrls]);
+
+  // Reset selected voice when engine or gender changes so stale voice IDs are never sent
+  useEffect(() => {
+    setVoiceId("");
+  }, [ttsProvider, speakerGender]);
 
   // Load voices dynamically whenever provider, gender, or auth key changes
   useEffect(() => {
@@ -161,17 +188,38 @@ export function StudioView({
 
   const handleSelectFile = (chosen: File | null) => {
     setErrorMsg(null);
-    if (sourcePreviewUrl) URL.revokeObjectURL(sourcePreviewUrl);
-    setFile(chosen);
-    if (chosen) {
-      const sizeMb = chosen.size / (1024 * 1024);
-      if (sizeMb > maxUploadMb) {
-        setErrorMsg(`File is ${sizeMb.toFixed(1)} MB, exceeding the server limit of ${maxUploadMb} MB.`);
-      }
-      setSourcePreviewUrl(URL.createObjectURL(chosen));
-    } else {
-      setSourcePreviewUrl(null);
+    if (sourcePreviewUrlRef.current) {
+      URL.revokeObjectURL(sourcePreviewUrlRef.current);
+      sourcePreviewUrlRef.current = null;
     }
+    if (!chosen) {
+      setFile(null);
+      setSourcePreviewUrl(null);
+      if (fileInputRef.current) fileInputRef.current.value = "";
+      return;
+    }
+    const dotIdx = chosen.name.lastIndexOf(".");
+    const ext = dotIdx >= 0 ? chosen.name.slice(dotIdx).toLowerCase() : "";
+    const normalizedAllowed = allowedExts.map((a) => (a.startsWith(".") ? a.toLowerCase() : `.${a.toLowerCase()}`));
+    if (ext && normalizedAllowed.length > 0 && !normalizedAllowed.includes(ext)) {
+      setFile(null);
+      setSourcePreviewUrl(null);
+      if (fileInputRef.current) fileInputRef.current.value = "";
+      setErrorMsg(`Unsupported format "${ext}". Allowed: ${normalizedAllowed.join(", ")}.`);
+      return;
+    }
+    const sizeMb = chosen.size / (1024 * 1024);
+    if (sizeMb > maxUploadMb) {
+      setFile(null);
+      setSourcePreviewUrl(null);
+      if (fileInputRef.current) fileInputRef.current.value = "";
+      setErrorMsg(`File is ${sizeMb.toFixed(1)} MB, exceeding the server limit of ${maxUploadMb} MB.`);
+      return;
+    }
+    const url = URL.createObjectURL(chosen);
+    sourcePreviewUrlRef.current = url;
+    setFile(chosen);
+    setSourcePreviewUrl(url);
   };
 
   const loadCompletedResult = useCallback(
@@ -181,8 +229,10 @@ export function StudioView({
         const { blob, contentType } = await fetchAuthenticatedBlob(apiKey, `/jobs/${jobId}/download`);
         const url = URL.createObjectURL(blob);
         resultUrlsRef.current.push(url);
+        const isVid = contentType.startsWith("video/") || Boolean(file?.type.startsWith("video/"));
         setResultMediaUrl(url);
-        setResultIsVideo(contentType.startsWith("video/") || Boolean(file?.type.startsWith("video/")));
+        setResultIsVideo(isVid);
+        setResultDownloadExt(filenameExtFromMime(contentType, isVid ? ".mp4" : ".wav"));
       } catch (err) {
         setErrorMsg(err instanceof Error ? err.message : "Could not load dubbed media preview.");
       }
@@ -208,8 +258,9 @@ export function StudioView({
       streamAbortRef.current = ac;
       setStreamMode("sse");
 
+      let completedViaSse = false;
       try {
-        await streamJobEvents(
+        completedViaSse = await streamJobEvents(
           apiKey,
           jobId,
           {
@@ -229,30 +280,33 @@ export function StudioView({
           ac.signal
         );
       } catch {
+        completedViaSse = false;
+      }
+
+      if (completedViaSse || ac.signal.aborted) return;
+
+      // Graceful fallback to exponential-backoff polling if SSE disconnects or ends early
+      setStreamMode("poll");
+      let delay = 1500;
+      for (let attempt = 0; attempt < 300 && !ac.signal.aborted; attempt++) {
+        await new Promise((r) => window.setTimeout(r, delay));
         if (ac.signal.aborted) return;
-        // Graceful fallback to exponential-backoff polling if SSE disconnects
-        setStreamMode("poll");
-        let delay = 1500;
-        for (let attempt = 0; attempt < 300 && !ac.signal.aborted; attempt++) {
-          await new Promise((r) => window.setTimeout(r, delay));
-          if (ac.signal.aborted) return;
-          try {
-            const latest = await fetchJob(apiKey, jobId);
-            setActiveJob(latest);
-            delay = 1800;
-            if (TERMINAL_STATUSES.has(latest.status)) {
-              setStreamMode(null);
-              if (latest.status === "completed") {
-                void loadCompletedResult(latest.job_id);
-              } else if (latest.status === "failed") {
-                setErrorMsg(latest.error || "Dubbing pipeline failed.");
-              }
-              onJobCreated();
-              return;
+        try {
+          const latest = await fetchJob(apiKey, jobId);
+          setActiveJob(latest);
+          delay = 1800;
+          if (TERMINAL_STATUSES.has(latest.status)) {
+            setStreamMode(null);
+            if (latest.status === "completed") {
+              void loadCompletedResult(latest.job_id);
+            } else if (latest.status === "failed") {
+              setErrorMsg(latest.error || "Dubbing pipeline failed.");
             }
-          } catch {
-            delay = Math.min(delay * 1.4, 8000);
+            onJobCreated();
+            return;
           }
+        } catch {
+          delay = Math.min(delay * 1.4, 8000);
         }
       }
     },
@@ -318,11 +372,14 @@ export function StudioView({
     if (glossaryPayload) fd.append("glossary", glossaryPayload);
 
     revokeResultUrls();
+    uploadAbortRef.current?.abort();
+    const uploadAc = new AbortController();
+    uploadAbortRef.current = uploadAc;
     setUploading(true);
     setUploadPct(0);
 
     try {
-      const created = await submitJobWithProgress(apiKey, fd, setUploadPct);
+      const created = await submitJobWithProgress(apiKey, fd, setUploadPct, uploadAc.signal);
       setActiveJob(created);
       onJobCreated();
       void watchJob(created.job_id);
@@ -332,6 +389,7 @@ export function StudioView({
       }
       setErrorMsg(err instanceof Error ? err.message : "Failed to submit job.");
     } finally {
+      uploadAbortRef.current = null;
       setUploading(false);
     }
   };
@@ -477,7 +535,16 @@ export function StudioView({
             <div style={{ marginTop: 16 }} role="status" aria-live="polite">
               <div className="field-label" style={{ marginBottom: 6 }}>
                 <span>Uploading to workspace</span>
-                <span className="field-val">{uploadPct}%</span>
+                <span style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                  <span className="field-val">{uploadPct}%</span>
+                  <button
+                    type="button"
+                    className="btn btn-ghost btn-sm"
+                    onClick={() => uploadAbortRef.current?.abort()}
+                  >
+                    Cancel upload
+                  </button>
+                </span>
               </div>
               <div className="gauge-track" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={uploadPct}>
                 <div className="gauge-fill" style={{ width: `${uploadPct}%` }} />
@@ -544,7 +611,15 @@ export function StudioView({
           <div className="form-grid">
             <div className="field">
               <label htmlFor="studio-tts" className="field-label">Voice engine (TTS)</label>
-              <select id="studio-tts" className="select" value={ttsProvider} onChange={(e) => setTtsProvider(e.target.value)}>
+              <select
+                id="studio-tts"
+                className="select"
+                value={ttsProvider}
+                onChange={(e) => {
+                  userTouchedTtsRef.current = true;
+                  setTtsProvider(e.target.value);
+                }}
+              >
                 <option value="sarvam">Sarvam AI (bulbul:v3)</option>
                 <option value="elevenlabs">ElevenLabs</option>
                 <option value="indic_parler">Indic-Parler (Local Apache-2.0)</option>
@@ -612,7 +687,12 @@ export function StudioView({
             </svg>
           </button>
 
-          <div id="studio-advanced-panel" className={`accordion-shell${advancedOpen ? " is-open" : ""}`}>
+          <div
+            ref={advPanelRef}
+            id="studio-advanced-panel"
+            aria-hidden={!advancedOpen}
+            className={`accordion-shell${advancedOpen ? " is-open" : ""}`}
+          >
             <div className="accordion-inner">
               <div style={{ paddingTop: 6, paddingBottom: 14, display: "flex", flexDirection: "column", gap: 12 }}>
                 <div className="form-grid" style={{ marginBottom: 0 }}>
@@ -739,8 +819,13 @@ export function StudioView({
             </div>
             <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
               {isRunning ? (
-                <button type="button" className="btn btn-danger btn-sm" onClick={handleCancel}>
-                  Cancel job
+                <button
+                  type="button"
+                  className="btn btn-danger btn-sm"
+                  disabled={activeJob.status === "cancelling"}
+                  onClick={handleCancel}
+                >
+                  {activeJob.status === "cancelling" ? "Cancelling..." : "Cancel job"}
                 </button>
               ) : null}
               <button type="button" className="btn btn-secondary btn-sm" onClick={() => onOpenWorkbench(activeJob.job_id)}>
@@ -795,7 +880,11 @@ export function StudioView({
                 <audio className="media-player" controls src={resultMediaUrl} />
               )}
               <div style={{ display: "flex", flexWrap: "wrap", gap: 8, marginTop: 12 }}>
-                <a className="btn btn-teal btn-sm" href={resultMediaUrl} download={`dubbed_${activeJob.job_id.slice(0, 8)}${resultIsVideo ? ".mp4" : ".wav"}`}>
+                <a
+                  className="btn btn-teal btn-sm"
+                  href={resultMediaUrl}
+                  download={`dubbed_${activeJob.job_id.slice(0, 8)}${resultDownloadExt}`}
+                >
                   Download {resultIsVideo ? "video" : "audio"}
                 </a>
                 {resultSrtUrl ? (

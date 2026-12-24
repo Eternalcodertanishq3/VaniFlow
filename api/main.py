@@ -2,11 +2,15 @@
 FastAPI application with hardened ingress, fail-closed auth, and lifespan management.
 """
 
+import math
 from contextlib import asynccontextmanager
 from pathlib import Path
+from typing import Any
 
 import structlog
 from fastapi import FastAPI, HTTPException, Request
+from fastapi.encoders import jsonable_encoder
+from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.middleware.trustedhost import TrustedHostMiddleware
 from fastapi.responses import FileResponse, JSONResponse, Response
@@ -126,6 +130,21 @@ def create_app(app_settings: Settings | None = None) -> FastAPI:
             media_type="image/svg+xml",
             headers={"Cache-Control": "public, max-age=86400"},
         )
+
+    @application.exception_handler(RequestValidationError)
+    async def validation_exception_handler(request: Request, exc: RequestValidationError):
+        def _sanitize(val: Any) -> Any:
+            if isinstance(val, float) and not math.isfinite(val):
+                return str(val)
+            if isinstance(val, dict):
+                return {k: _sanitize(v) for k, v in val.items()}
+            if isinstance(val, (list, tuple)):
+                return [_sanitize(v) for v in val]
+            return val
+
+        sanitized_errors = _sanitize(jsonable_encoder(exc.errors()))
+        resp = JSONResponse(status_code=422, content={"detail": sanitized_errors})
+        return apply_security_headers(request, resp, app_settings)
 
     @application.exception_handler(Exception)
     async def global_exception_handler(request: Request, exc: Exception):

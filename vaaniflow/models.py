@@ -345,8 +345,8 @@ class SegmentUpdateRequest(BaseModel):
     """Partial update payload for PATCH /jobs/{job_id}/segments/{idx}."""
 
     speaker_id: Optional[str] = None
-    start_ms: Optional[float] = Field(default=None, ge=0.0)
-    end_ms: Optional[float] = Field(default=None, ge=0.0)
+    start_ms: Optional[float] = Field(default=None, ge=0.0, allow_inf_nan=False)
+    end_ms: Optional[float] = Field(default=None, ge=0.0, allow_inf_nan=False)
     original_text: Optional[str] = Field(default=None, max_length=10000)
     translated_text: Optional[str] = Field(default=None, max_length=10000)
 
