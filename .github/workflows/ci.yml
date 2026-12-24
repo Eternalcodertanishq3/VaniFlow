@@ -141,14 +141,14 @@ jobs:
 
       - name: Generate CycloneDX 1.5 SBOM
         run: |
-          cyclonedx-py requirements requirements-core.lock --of JSON --schema-version 1.5 -o sbom.cdx.json
+          cyclonedx-py requirements requirements-core.lock --of JSON --sv 1.5 -o sbom.cdx.json
 
-      - name: Generate SPDX 2.3 SBOM (cdxgen)
+      - name: Set up Node.js for cdxgen SPDX export
         uses: actions/setup-node@1d0ff469b7ec7b3cb9d8673fde0c81c44821de2a # v4.2.0
         with:
           node-version: "22"
 
-      - name: Export SPDX 2.3 SBOM
+      - name: Export SPDX JSON-LD & CycloneDX SBOM (cdxgen)
         run: |
           npx --yes @cyclonedx/cdxgen@10.11.0 -t python --spec-version 1.5 -o sbom-cdxgen.json .
           npx --yes @cyclonedx/cdxgen@10.11.0 -t python --format spdx -o sbom.spdx.json .

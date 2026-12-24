@@ -40,7 +40,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     python3-pip \
     && ln -sf /usr/bin/python3.12 /usr/local/bin/python \
     && ln -sf /usr/bin/python3.12 /usr/local/bin/python3 \
-    && python -m pip install --no-cache-dir --upgrade pip \
+    && python3.12 -m ensurepip --upgrade \
+    && python3.12 -m pip install --no-cache-dir --upgrade pip \
     && chmod +x /tmp/install_ffmpeg_lgpl.sh \
     && FFMPEG_MIN_VERSION="${FFMPEG_MIN_VERSION}" \
        FFMPEG_VARIANT="${FFMPEG_VARIANT}" \

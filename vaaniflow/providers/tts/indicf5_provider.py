@@ -85,7 +85,8 @@ class IndicF5TTSProvider(BaseTTSProvider):
             from transformers import AutoModel
 
             device = "cuda" if self._is_gpu_available() else "cpu"
-            model = AutoModel.from_pretrained(
+            # Manifest-verified local directory loaded strictly offline (local_files_only=True).
+            model = AutoModel.from_pretrained(  # nosec B615
                 str(model_dir),
                 local_files_only=True,
                 trust_remote_code=True,

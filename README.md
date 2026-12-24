@@ -9,7 +9,7 @@
 > Extract → Ambient Separation → Diarize & Transcribe → Boundary Optimize → Translate → Back-Translation QE → Emotion & Pronunciation → TTS / Cloning → QC → Stitch & Remix → Video Mux → Subtitles & Lip-Sync Manifest.
 
 [![Python 3.11 | 3.12](https://img.shields.io/badge/python-3.11%20%7C%203.12-blue.svg)](pyproject.toml)
-[![Tests](https://img.shields.io/badge/tests-571%20collected-brightgreen.svg)](#-running-tests)
+[![Tests](https://img.shields.io/badge/tests-576%20collected-brightgreen.svg)](#-running-tests)
 [![Version](https://img.shields.io/badge/version-2.0.0-orange.svg)](pyproject.toml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 
@@ -126,7 +126,7 @@ cd .. && npm install && npm run build
 
 ## 🧪 Running Tests
 
-The repository contains **571 collected tests** across **46 test files** (`40` unit, `5` integration, `1` Playwright E2E):
+The repository contains **576 collected tests** across **46 test files** (`40` unit, `5` integration, `1` Playwright E2E):
 
 ```bash
 # Fast deterministic offline suite (matches CI gate, excludes real-model benchmarks)
@@ -158,7 +158,7 @@ VaniFlow/
 ├── docker/                 # Hardened Dockerfile.{core,gpu,offline}, compose overlays, FFmpeg LGPL script
 ├── models/                 # Commercial-safe models/manifest.json with pinned SHA-256 digests
 ├── scripts/                # Emotion validation & PyInstaller sidecar build helpers
-├── tests/                  # 46 test files (40 unit, 5 integration, 1 e2e; 571 collected tests)
+├── tests/                  # 46 test files (40 unit, 5 integration, 1 e2e; 576 collected tests)
 ├── .github/workflows/      # SHA-pinned ci.yml and release.yml
 ├── pyproject.toml          # Single-source metadata, extras, pytest/ruff/coverage config
 ├── uv.lock                 # Hash-pinned dependency lockfile
@@ -175,7 +175,7 @@ VaniFlow/
 - **Emotion detection:** Rule-based prosodic fallback runs on CPU without neural weights; `indicwav2vec_v1_hindi` is an ASR model whose embeddings use heuristic calibration rather than a labeled Indic SER classifier.
 - **Enterprise cryptography & compliance (Phase 9):** TLS 1.3 + hybrid PQC (`X25519MLKEM768`), KMS `AES-256-GCM` envelope encryption, hashed `vf_` multi-key rotation, DPDP/GDPR consent ledger + crypto-shredding, and C2PA v2.2 Content Credentials / `ML-DSA` signing are planned next.
 - **Multi-tenant SSO/RBAC (Phase 10):** Optional OIDC JWT auth, team workspaces, and S3/MinIO object storage are not yet implemented.
-- **Local Docker daemon note:** Container images and CI workflows are syntax- and policy-verified locally, and Tauri Rust builds/tests pass locally on Windows; full `docker build` / `trivy` / `pip-audit` / `bandit` / `gitleaks` execution runs in GitHub Actions when those binaries are absent locally.
+- **Local Docker daemon note:** Container images and CI workflows are syntax- and policy-verified locally, `bandit`, `pip-audit` (`core` clean; `neural` reports `pillow` + `transformers` advisories), and `cyclonedx-py` SBOM generation execute cleanly via `uv tool run`, and Tauri Rust builds/tests pass locally on Windows; full `docker build` / `trivy` / `gitleaks` / `cdxgen` execution runs in GitHub Actions where those binaries exist.
 
 ---
 

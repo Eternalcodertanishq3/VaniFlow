@@ -207,8 +207,11 @@ class IndicParlerTTSProvider(BaseTTSProvider):
 
         device = self._resolve_device()
         model = ParlerTTSForConditionalGeneration.from_pretrained(str(model_dir), local_files_only=True).to(device)
-        tokenizer = AutoTokenizer.from_pretrained(str(model_dir), local_files_only=True)
-        desc_tokenizer = AutoTokenizer.from_pretrained(
+        # Manifest-verified local directory loaded strictly offline (local_files_only=True).
+        tokenizer = AutoTokenizer.from_pretrained(  # nosec B615
+            str(model_dir), local_files_only=True
+        )
+        desc_tokenizer = AutoTokenizer.from_pretrained(  # nosec B615
             getattr(model.config.text_encoder, "_name_or_path", str(model_dir)),
             local_files_only=True,
         )

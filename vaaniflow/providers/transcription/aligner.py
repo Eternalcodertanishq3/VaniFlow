@@ -123,8 +123,13 @@ class ForcedAligner:
                 return None, None
             from transformers import AutoModelForCTC, AutoProcessor
 
-            self._processor = AutoProcessor.from_pretrained(str(model_dir), local_files_only=True)
-            self._model = AutoModelForCTC.from_pretrained(str(model_dir), local_files_only=True)
+            # Manifest-verified local directory loaded strictly offline (local_files_only=True).
+            self._processor = AutoProcessor.from_pretrained(  # nosec B615
+                str(model_dir), local_files_only=True
+            )
+            self._model = AutoModelForCTC.from_pretrained(  # nosec B615
+                str(model_dir), local_files_only=True
+            )
             self._model.eval()
             log.info("forced_aligner_wav2vec2_loaded", path=str(model_dir))
         except Exception as err:

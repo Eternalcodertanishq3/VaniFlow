@@ -13,10 +13,61 @@ import type {
   VoiceInfo,
 } from "../types/api";
 
-const API_BASE =
-  typeof window !== "undefined" && window.location.protocol.startsWith("http")
+let apiBaseOverride: string | null = null;
+
+function resolveApiBase(): string {
+  if (apiBaseOverride !== null) {
+    return apiBaseOverride;
+  }
+  return typeof window !== "undefined" && window.location.protocol.startsWith("http")
     ? ""
     : "http://127.0.0.1:8000";
+}
+
+export function setApiBaseOverride(baseUrl: string | null): void {
+  apiBaseOverride = baseUrl ? baseUrl.replace(/\/+$/, "") : null;
+}
+
+export interface TauriSidecarConfig {
+  apiBase: string;
+  apiKey: string;
+  port: number;
+  status: string;
+  offlineMode: boolean;
+  launchMode: string;
+}
+
+/**
+ * When running inside the Tauri v2 desktop shell, retrieve the ephemeral
+ * loopback sidecar URL and OS-CSPRNG session token exposed by Rust.
+ */
+export async function loadTauriSidecarConfig(): Promise<TauriSidecarConfig | null> {
+  if (typeof window === "undefined") {
+    return null;
+  }
+  const tauri = (
+    window as Window & {
+      __TAURI_INTERNALS__?: {
+        invoke?: <T>(cmd: string, args?: Record<string, unknown>) => Promise<T>;
+      };
+    }
+  ).__TAURI_INTERNALS__;
+  if (!tauri || typeof tauri.invoke !== "function") {
+    return null;
+  }
+  try {
+    const cfg = await tauri.invoke<TauriSidecarConfig>("get_sidecar_config");
+    if (cfg && typeof cfg.status === "string") {
+      if (typeof cfg.apiBase === "string" && cfg.apiBase.startsWith("http://127.0.0.1:")) {
+        setApiBaseOverride(cfg.apiBase);
+      }
+      return cfg;
+    }
+  } catch {
+    // Fall back to standard web auth flow if Tauri bridge is unavailable
+  }
+  return null;
+}
 
 const API_KEY_STORAGE = "vaaniflow_api_key";
 
@@ -77,7 +128,7 @@ async function requestJson<T>(
   apiKey: string,
   init?: RequestInit
 ): Promise<T> {
-  const resp = await fetch(`${API_BASE}${path}`, {
+  const resp = await fetch(`${resolveApiBase()}${path}`, {
     ...init,
     headers: authHeaders(apiKey, init?.headers as Record<string, string> | undefined),
   });
@@ -252,7 +303,7 @@ export async function fetchAuthenticatedBlob(
   if (useInline && isDownloadEndpoint && !/[?&]inline=/.test(urlPath)) {
     targetPath = `${urlPath}${urlPath.includes("?") ? "&" : "?"}inline=1`;
   }
-  const resp = await fetch(`${API_BASE}${targetPath}`, {
+  const resp = await fetch(`${resolveApiBase()}${targetPath}`, {
     headers: authHeaders(apiKey),
   });
   if (!resp.ok) {
@@ -276,7 +327,7 @@ export function submitJobWithProgress(
 ): Promise<JobResponse> {
   return new Promise((resolve, reject) => {
     const xhr = new XMLHttpRequest();
-    xhr.open("POST", `${API_BASE}/jobs/`, true);
+    xhr.open("POST", `${resolveApiBase()}/jobs/`, true);
     if (apiKey.trim()) {
       xhr.setRequestHeader("X-API-Key", apiKey.trim());
     }
@@ -341,7 +392,7 @@ export async function streamJobEvents(
   },
   signal: AbortSignal
 ): Promise<boolean> {
-  const resp = await fetch(`${API_BASE}/jobs/${encodeURIComponent(jobId)}/events`, {
+  const resp = await fetch(`${resolveApiBase()}/jobs/${encodeURIComponent(jobId)}/events`, {
     headers: authHeaders(apiKey, { Accept: "text/event-stream" }),
     signal,
   });

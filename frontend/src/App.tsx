@@ -3,6 +3,7 @@ import {
   ApiError,
   fetchRuntimeConfig,
   getStoredApiKey,
+  loadTauriSidecarConfig,
   setStoredApiKey,
 } from "./api/client";
 import type { RuntimeConfig, ViewKey } from "./types/api";
@@ -29,6 +30,27 @@ export function App() {
 
   const [authModalOpen, setAuthModalOpen] = useState(false);
   const [authError, setAuthError] = useState<string | null>(null);
+  const [desktopReady, setDesktopReady] = useState(false);
+
+  useEffect(() => {
+    let active = true;
+    void loadTauriSidecarConfig().then((sidecarCfg) => {
+      if (!active) return;
+      if (sidecarCfg) {
+        if (sidecarCfg.apiKey) {
+          setApiKey(sidecarCfg.apiKey);
+        }
+        if (sidecarCfg.status.startsWith("error:")) {
+          setAuthError(`Desktop sidecar failed to start: ${sidecarCfg.status}`);
+          setAuthModalOpen(true);
+        }
+      }
+      setDesktopReady(true);
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
 
   const railRef = useRef<HTMLDivElement>(null);
   const tabRefs = useRef<Record<string, HTMLButtonElement | null>>({});
@@ -78,8 +100,9 @@ export function App() {
   }, []);
 
   useEffect(() => {
+    if (!desktopReady) return;
     void loadConfig(apiKey);
-  }, [apiKey, loadConfig]);
+  }, [apiKey, desktopReady, loadConfig]);
 
   const handleAuthError = useCallback((msg: string) => {
     setAuthError(msg);

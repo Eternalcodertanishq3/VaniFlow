@@ -115,7 +115,6 @@ pub fn start_sidecar(data_dir: &Path, output_dir: &Path) -> Result<SidecarState,
         &port.to_string(),
         "--parent-pid",
         &parent_pid.to_string(),
-        "--emit-ready-json",
     ])
     .env("VAANIFLOW_API_KEY", &api_key)
     .env("DATA_DIR", data_dir)
@@ -146,6 +145,11 @@ pub fn start_sidecar(data_dir: &Path, output_dir: &Path) -> Result<SidecarState,
     let mut guard = ProcessGuard::new(child);
 
     let ready = wait_for_health(port, Duration::from_secs(20), &mut guard);
+    if !ready && !guard.is_running() {
+        return Err(format!(
+            "VaaniFlow sidecar ({launch_mode}) exited before passing /health/ on 127.0.0.1:{port}"
+        ));
+    }
     let status = if ready { "ready" } else { "starting" };
 
     Ok(SidecarState {
@@ -210,5 +214,24 @@ mod tests {
     fn picks_nonzero_loopback_port() {
         let port = pick_free_loopback_port().expect("free port");
         assert!(port > 0);
+    }
+
+    #[test]
+    fn wait_for_health_returns_false_when_child_exits_early() {
+        #[cfg(windows)]
+        let mut cmd = {
+            let mut c = Command::new("cmd");
+            c.args(["/C", "exit 1"]);
+            c
+        };
+        #[cfg(not(windows))]
+        let mut cmd = {
+            let mut c = Command::new("false");
+            c
+        };
+        let child = cmd.spawn().expect("spawn failing child");
+        let mut guard = ProcessGuard::new(child);
+        let port = pick_free_loopback_port().expect("free port");
+        assert!(!wait_for_health(port, Duration::from_secs(3), &mut guard));
     }
 }

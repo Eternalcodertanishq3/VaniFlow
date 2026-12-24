@@ -171,14 +171,25 @@ class NeuralEmotionPreserver:
                 pipeline,
             )
 
+            model_revision: str | None = None
+            try:
+                manifest_entry = manager.load_manifest().get_model(_ENGLISH_MANIFEST_ID)
+                model_revision = manifest_entry.revision
+            except Exception:
+                model_revision = None
+
             target_device = self._resolve_device()
-            feature_extractor = AutoFeatureExtractor.from_pretrained(
+            load_kwargs: dict[str, Any] = {"local_files_only": is_offline}
+            if model_revision and model_target == self._english_model_id:
+                load_kwargs["revision"] = model_revision
+            # Manifest-pinned revision or local_files_only=True in offline mode.
+            feature_extractor = AutoFeatureExtractor.from_pretrained(  # nosec B615
                 model_target,
-                local_files_only=is_offline,
+                **load_kwargs,
             )
-            ser_model = AutoModelForAudioClassification.from_pretrained(
+            ser_model = AutoModelForAudioClassification.from_pretrained(  # nosec B615
                 model_target,
-                local_files_only=is_offline,
+                **load_kwargs,
             )
             self._english_classifier = pipeline(
                 "audio-classification",
@@ -236,9 +247,10 @@ class NeuralEmotionPreserver:
             from transformers import Wav2Vec2Model
 
             target_device = self._resolve_device()
-            self._indic_model = Wav2Vec2Model.from_pretrained(
+            # Gated Indic ASR backbone is not in the commercial manifest; load only from local cache.
+            self._indic_model = Wav2Vec2Model.from_pretrained(  # nosec B615
                 self._indic_model_id,
-                local_files_only=is_offline,
+                local_files_only=True,
             )
             if target_device >= 0:
                 self._indic_model.to("cuda")

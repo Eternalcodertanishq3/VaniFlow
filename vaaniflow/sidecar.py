@@ -22,6 +22,26 @@ import time
 from collections.abc import Callable
 
 LOOPBACK_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
+TAURI_CORS_ORIGINS = (
+    "http://tauri.localhost",
+    "https://tauri.localhost",
+    "tauri://localhost",
+    "http://127.0.0.1:5173",
+    "http://localhost:5173",
+)
+
+
+def merge_cors_origins(existing: str | None) -> str:
+    """Merge configured CORS origins with required Tauri v2 desktop WebView origins."""
+    origins: list[str] = []
+    for raw in (existing or "").split(","):
+        item = raw.strip()
+        if item and item != "*" and item not in origins:
+            origins.append(item)
+    for origin in TAURI_CORS_ORIGINS:
+        if origin not in origins:
+            origins.append(origin)
+    return ",".join(origins)
 
 
 def is_parent_alive(parent_pid: int) -> bool:
@@ -210,6 +230,7 @@ def main(argv: list[str] | None = None) -> int:
 
     os.environ.setdefault("ENVIRONMENT", "development")
     os.environ.setdefault("STRICT_PRIVACY_MODE", "true")
+    os.environ["CORS_ORIGINS"] = merge_cors_origins(os.environ.get("CORS_ORIGINS"))
 
     import json
 

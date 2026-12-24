@@ -256,7 +256,8 @@ class IndicTrans2Provider(BaseTranslationProvider):
         if (model_dir / "tokenizer_config.json").is_file() or (model_dir / "dict.SRC.json").is_file():
             from transformers import AutoTokenizer
 
-            return AutoTokenizer.from_pretrained(
+            # Manifest-verified local directory loaded strictly offline (local_files_only=True).
+            return AutoTokenizer.from_pretrained(  # nosec B615
                 str(model_dir),
                 local_files_only=True,
                 trust_remote_code=True,
@@ -311,7 +312,8 @@ class IndicTrans2Provider(BaseTranslationProvider):
                 else:
                     from transformers import AutoModelForSeq2SeqLM
 
-                    translator = AutoModelForSeq2SeqLM.from_pretrained(
+                    # Manifest-verified local directory loaded strictly offline (local_files_only=True).
+                    translator = AutoModelForSeq2SeqLM.from_pretrained(  # nosec B615
                         str(model_dir),
                         local_files_only=True,
                         trust_remote_code=True,
@@ -326,7 +328,8 @@ class IndicTrans2Provider(BaseTranslationProvider):
                 else:
                     from transformers import AutoTokenizer
 
-                    tokenizer = AutoTokenizer.from_pretrained(
+                    # Manifest-verified local directory loaded strictly offline (local_files_only=True).
+                    tokenizer = AutoTokenizer.from_pretrained(  # nosec B615
                         str(model_dir),
                         local_files_only=True,
                         trust_remote_code=True,

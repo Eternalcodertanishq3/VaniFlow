@@ -30,4 +30,7 @@ npm run build
 pip install pyinstaller
 python ../scripts/build_sidecar.py
 ```
-Then add `"externalBin": ["binaries/vaaniflow-sidecar"]` under `"bundle"` in `src-tauri/tauri.conf.json` to ship a fully standalone installer without requiring a system Python installation.
+Then build with the bundle overlay (without modifying `src-tauri/tauri.conf.json`, so standalone `cargo test` works even when the frozen binary is absent):
+```bash
+npm run build:bundle
+```

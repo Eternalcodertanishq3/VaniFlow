@@ -9,6 +9,7 @@
     "tauri": "tauri",
     "dev": "tauri dev",
     "build": "tauri build",
+    "build:bundle": "tauri build --config src-tauri/tauri.bundle.conf.json",
     "build:debug": "tauri build --debug"
   },
   "devDependencies": {

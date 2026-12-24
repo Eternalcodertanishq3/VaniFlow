@@ -209,3 +209,143 @@ class TestAudioExtractor:
             assert wf.getnchannels() == 1
             assert wf.getframerate() == 16000
         assert await extractor.get_duration_ms(extracted) == pytest.approx(200.0, abs=15.0)
+
+    @pytest.mark.asyncio
+    async def test_extract_cancelled_raises_before_work(self, tmp_path):
+        from vaaniflow.cancellation import CancellationToken, JobCancelledError
+
+        token = CancellationToken()
+        token.cancel()
+        extractor = AudioExtractor()
+        src = tmp_path / "a.wav"
+        src.write_bytes(b"RIFF")
+        with pytest.raises(JobCancelledError):
+            await extractor.extract(src, cancellation_token=token)
+
+    @pytest.mark.asyncio
+    async def test_extract_ffmpeg_preflight_error_and_empty_output(self, tmp_path):
+        src = tmp_path / "clip.mp3"
+        src.write_bytes(b"ID3")
+        out_dir = tmp_path / "tmp_out"
+        extractor = AudioExtractor()
+
+        async def preflight_fail(cmd, **kwargs):
+            return (1, b"", b"corrupt header")
+
+        with (
+            patch("vaaniflow.audio.extractor._resolve_ffmpeg", return_value="ffmpeg"),
+            patch("vaaniflow.audio.extractor._resolve_ffprobe", return_value="ffprobe"),
+            patch("vaaniflow.audio.extractor.run_subprocess_cancellable", side_effect=preflight_fail),
+        ):
+            with pytest.raises(AudioProcessingError, match="preflight rejected"):
+                await extractor.extract(src, output_dir=out_dir)
+
+        async def empty_output(cmd, **kwargs):
+            if "ffprobe" in cmd[0]:
+                return (0, b"format_name=mp3\nduration=1.25\n", b"")
+            Path(cmd[-1]).write_bytes(b"")
+            return (0, b"", b"")
+
+        with (
+            patch("vaaniflow.audio.extractor._resolve_ffmpeg", return_value="ffmpeg"),
+            patch("vaaniflow.audio.extractor._resolve_ffprobe", return_value="ffprobe"),
+            patch("vaaniflow.audio.extractor.run_subprocess_cancellable", side_effect=empty_output),
+        ):
+            with pytest.raises(AudioProcessingError, match="empty output"):
+                await extractor.extract(src, output_dir=out_dir)
+        assert list(out_dir.glob("*.wav")) == []
+
+    @pytest.mark.asyncio
+    async def test_extract_ffmpeg_file_not_found_and_generic_error(self, tmp_path):
+        src = tmp_path / "clip.mp3"
+        src.write_bytes(b"ID3")
+        out_dir = tmp_path / "tmp_err"
+        extractor = AudioExtractor()
+
+        with (
+            patch("vaaniflow.audio.extractor._resolve_ffmpeg", return_value="ffmpeg"),
+            patch("vaaniflow.audio.extractor._resolve_ffprobe", return_value=None),
+            patch(
+                "vaaniflow.audio.extractor.run_subprocess_cancellable",
+                side_effect=FileNotFoundError("ffmpeg missing"),
+            ),
+        ):
+            with pytest.raises(AudioProcessingError, match="ffmpeg not found"):
+                await extractor.extract(src, output_dir=out_dir)
+
+        with (
+            patch("vaaniflow.audio.extractor._resolve_ffmpeg", return_value="ffmpeg"),
+            patch("vaaniflow.audio.extractor._resolve_ffprobe", return_value=None),
+            patch(
+                "vaaniflow.audio.extractor.run_subprocess_cancellable",
+                side_effect=RuntimeError("boom"),
+            ),
+        ):
+            with pytest.raises(AudioProcessingError, match="RuntimeError"):
+                await extractor.extract(src, output_dir=out_dir)
+        assert list(out_dir.glob("*.wav")) == []
+
+    @pytest.mark.asyncio
+    async def test_extract_with_pydub_fallback_and_duration_paths(self, tmp_path):
+        import sys
+        import types
+
+        src = tmp_path / "voice.mp3"
+        src.write_bytes(b"ID3")
+        out_dir = tmp_path / "pydub_out"
+        extractor = AudioExtractor()
+
+        class FakeAudio:
+            def set_frame_rate(self, _r):
+                return self
+
+            def set_channels(self, _c):
+                return self
+
+            def set_sample_width(self, _w):
+                return self
+
+            def export(self, path, format="wav"):
+                Path(path).write_bytes(b"RIFF\x00\x00\x00\x00WAVEfmt ")
+
+            def __len__(self):
+                return 345
+
+        fake_pydub = types.SimpleNamespace(AudioSegment=types.SimpleNamespace(from_file=lambda _p: FakeAudio()))
+        with (
+            patch.dict(sys.modules, {"pydub": fake_pydub}),
+            patch("vaaniflow.audio.extractor._resolve_ffmpeg", return_value=None),
+            patch("vaaniflow.audio.extractor._resolve_ffprobe", return_value=None),
+        ):
+            out = await extractor.extract(src, output_dir=out_dir)
+            assert out.exists() and out.stat().st_size > 0
+            assert await extractor.get_duration_ms(src) == 345
+
+        def raise_ffmpeg(_p):
+            raise RuntimeError("No ffmpeg found")
+
+        failing_pydub = types.SimpleNamespace(AudioSegment=types.SimpleNamespace(from_file=raise_ffmpeg))
+        with (
+            patch.dict(sys.modules, {"pydub": failing_pydub}),
+            patch("vaaniflow.audio.extractor._resolve_ffmpeg", return_value=None),
+            patch("vaaniflow.audio.extractor._resolve_ffprobe", return_value=None),
+        ):
+            with pytest.raises(AudioProcessingError, match="without ffmpeg"):
+                await extractor.extract(src, output_dir=out_dir)
+            with pytest.raises(AudioProcessingError, match="Failed to get duration"):
+                await extractor.get_duration_ms(src)
+
+        bad_wav = tmp_path / "bad.wav"
+        bad_wav.write_bytes(b"not a wav")
+        with pytest.raises(AudioProcessingError, match="Failed to get WAV duration"):
+            await extractor.get_duration_ms(bad_wav)
+
+        async def bad_probe(cmd, **kwargs):
+            return (1, b"", b"err")
+
+        with (
+            patch("vaaniflow.audio.extractor._resolve_ffprobe", return_value="ffprobe"),
+            patch("vaaniflow.audio.extractor.run_subprocess_cancellable", side_effect=bad_probe),
+        ):
+            with pytest.raises(AudioProcessingError, match="Failed to get audio duration"):
+                await extractor.get_duration_ms(src)

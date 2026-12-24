@@ -26,6 +26,7 @@ from api.main import create_app
 from vaaniflow.config import Settings
 from vaaniflow.sidecar import (
     build_parser,
+    merge_cors_origins,
     start_parent_watchdog,
     validate_sidecar_host,
 )
@@ -94,6 +95,8 @@ def test_tiered_dockerfiles_are_hardened(dockerfile_name: str):
     assert "chown -R vaaniflow:vaaniflow /app" in text
     assert "requirements.txt" not in text, f"{dockerfile_name} should use locked files, not requirements.txt"
 
+    if dockerfile_name == "Dockerfile.gpu":
+        assert "ensurepip" in text, "Dockerfile.gpu must bootstrap pip for deadsnakes python3.12"
     if dockerfile_name == "Dockerfile.offline":
         assert "OFFLINE_MODE=true" in text
         assert "HF_HUB_OFFLINE=1" in text
@@ -151,12 +154,17 @@ def test_github_workflows_pin_shas_and_enforce_gates(workflow_name: str):
         assert "pip-audit" in raw
         assert "bandit" in raw
         assert "cyclonedx-py" in raw
+        assert "--sv 1.5" in raw
+        assert "--schema-version" not in raw
         assert "sbom.spdx.json" in raw
         assert "cargo test --lib" in raw
     else:
         assert "docker/Dockerfile.core" in raw
         assert "docker/Dockerfile.gpu" in raw
         assert "docker/Dockerfile.offline" in raw
+        assert "cosign sign-blob" in raw
+        assert "build_sidecar.py" in raw
+        assert "tauri.bundle.conf.json" in raw
         assert "tauri-desktop-release" in parsed["jobs"]
 
 
@@ -270,6 +278,42 @@ def test_sidecar_loopback_validation_and_parent_watchdog():
     assert exited.wait(timeout=1.0)
     thread.join(timeout=1.0)
 
+    merged_cors = merge_cors_origins("http://127.0.0.1:8000,*")
+    assert "http://tauri.localhost" in merged_cors
+    assert "https://tauri.localhost" in merged_cors
+    assert "tauri://localhost" in merged_cors
+    assert "*" not in merged_cors
+
+
+def test_sidecar_cors_allows_tauri_webview_origin(tmp_path):
+    data_dir = tmp_path / "data"
+    out_dir = tmp_path / "outputs"
+    data_dir.mkdir()
+    out_dir.mkdir()
+    cfg = Settings(
+        _env_file=None,  # type: ignore[call-arg]
+        ENVIRONMENT="development",
+        VAANIFLOW_API_KEY="tauri-cors-key",
+        OFFLINE_MODE=True,
+        DATA_DIR=str(data_dir),
+        OUTPUT_DIR=str(out_dir),
+        DATABASE_URL=f"sqlite+aiosqlite:///{(data_dir / 'cors.db').as_posix()}",
+        CORS_ORIGINS=merge_cors_origins(None),
+    )
+    app = create_app(cfg)
+    with TestClient(app, base_url="http://127.0.0.1:8000") as client:
+        for origin in ("http://tauri.localhost", "tauri://localhost"):
+            resp = client.options(
+                "/config",
+                headers={
+                    "Origin": origin,
+                    "Access-Control-Request-Method": "GET",
+                    "Access-Control-Request-Headers": "X-API-Key",
+                },
+            )
+            assert resp.status_code == 200
+            assert resp.headers.get("access-control-allow-origin") == origin
+
 
 def test_tauri_desktop_config_and_assets():
     tauri_dir = ROOT / "desktop-tauri" / "src-tauri"
@@ -284,4 +328,6 @@ def test_tauri_desktop_config_and_assets():
     assert (tauri_dir / "src" / "watchdog.rs").is_file()
     assert (tauri_dir / "src" / "sidecar.rs").is_file()
     assert (tauri_dir / "Cargo.toml").is_file()
+    bundle_conf = json.loads((tauri_dir / "tauri.bundle.conf.json").read_text(encoding="utf-8"))
+    assert "binaries/vaaniflow-sidecar" in bundle_conf["bundle"]["externalBin"]
     assert (ROOT / "scripts" / "build_sidecar.py").is_file()
