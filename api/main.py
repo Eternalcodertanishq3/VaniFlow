@@ -18,7 +18,7 @@ from fastapi.responses import FileResponse, JSONResponse, Response
 from api.middleware.auth_middleware import APIKeyAuthMiddleware, validate_startup_security
 from api.middleware.logging_middleware import LoggingMiddleware
 from api.middleware.security_headers import SecurityHeadersMiddleware, apply_security_headers
-from api.routes import health, jobs, metrics, models, stats, voices
+from api.routes import compliance, health, jobs, metrics, models, stats, voices
 from vaaniflow.config import Settings, apply_offline_env_guards, settings
 from vaaniflow.utils.logging import redact_sensitive_text, setup_logging
 
@@ -109,6 +109,7 @@ def create_app(app_settings: Settings | None = None) -> FastAPI:
     application.include_router(jobs.router, prefix="/jobs", tags=["jobs"])
     application.include_router(voices.router, prefix="/voices", tags=["voices"])
     application.include_router(models.router, tags=["models-and-config"])
+    application.include_router(compliance.router, tags=["compliance-and-provenance"])
     application.include_router(metrics.router, tags=["observability"])
     application.include_router(stats.router, tags=["cost-optimization"])
 

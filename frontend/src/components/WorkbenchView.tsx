@@ -570,9 +570,27 @@ export function WorkbenchView({
                   </button>
                 ))}
               </div>
-              <span className="timecode" style={{ color: "#E7E2D9" }}>
-                {job.source_language ?? "auto"} → {job.target_language ?? "?"} · {job.tts_provider ?? ""}
-              </span>
+              <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
+                <span
+                  role="note"
+                  aria-label="Synthetic audio disclosure under EU AI Act Article 50 and C2PA v2.2 Content Credentials"
+                  style={{
+                    fontSize: "0.72rem",
+                    fontWeight: 600,
+                    letterSpacing: "0.02em",
+                    padding: "3px 9px",
+                    borderRadius: 999,
+                    background: "rgba(250, 248, 244, 0.14)",
+                    border: "1px solid rgba(250, 248, 244, 0.28)",
+                    color: "#FAF8F4",
+                  }}
+                >
+                  AI-Dubbed · C2PA v2.2
+                </span>
+                <span className="timecode" style={{ color: "#E7E2D9" }}>
+                  {job.source_language ?? "auto"} → {job.target_language ?? "?"} · {job.tts_provider ?? ""}
+                </span>
+              </div>
             </div>
 
             {activeMedia ? (

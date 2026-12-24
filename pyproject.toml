@@ -41,6 +41,7 @@ dependencies = [
     "zstandard>=0.22.0",
     "huggingface-hub>=0.25.0",
     "safetensors>=0.4.0",
+    "cryptography>=42.0.0",
 ]
 
 [project.scripts]

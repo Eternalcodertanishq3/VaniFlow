@@ -1,0 +1,76 @@
+# Production TLS 1.3 + hybrid PQC ingress + mTLS rediss:// overlay
+# Usage:
+#   docker compose -f docker/docker-compose.yml -f docker/docker-compose.prod.yml up -d
+# Supply real TLS certificates under ./tls/ (never commit private keys to git).
+
+services:
+  proxy:
+    image: caddy:2.9-alpine
+    restart: unless-stopped
+    ports:
+      - "443:443"
+    environment:
+      VAANIFLOW_DOMAIN: ${VAANIFLOW_DOMAIN:?set VAANIFLOW_DOMAIN}
+    volumes:
+      - ./caddy/Caddyfile.pqc:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on:
+      api:
+        condition: service_healthy
+
+  api:
+    environment:
+      ENVIRONMENT: production
+      ENFORCE_TLS13_OUTBOUND: "true"
+      ENTERPRISE_ZERO_RETENTION: "true"
+      REDIS_URL: rediss://:${REDIS_PASSWORD:?set REDIS_PASSWORD}@redis:6379/0
+      REDIS_SSL_CA_CERTS: /etc/vaaniflow/tls/ca.pem
+      REDIS_SSL_CERTFILE: /etc/vaaniflow/tls/client.pem
+      REDIS_SSL_KEYFILE: /etc/vaaniflow/tls/client.key
+    volumes:
+      - ./tls:/etc/vaaniflow/tls:ro
+
+  worker:
+    environment:
+      ENVIRONMENT: production
+      ENFORCE_TLS13_OUTBOUND: "true"
+      ENTERPRISE_ZERO_RETENTION: "true"
+      REDIS_URL: rediss://:${REDIS_PASSWORD:?set REDIS_PASSWORD}@redis:6379/0
+      REDIS_SSL_CA_CERTS: /etc/vaaniflow/tls/ca.pem
+      REDIS_SSL_CERTFILE: /etc/vaaniflow/tls/client.pem
+      REDIS_SSL_KEYFILE: /etc/vaaniflow/tls/client.key
+    volumes:
+      - ./tls:/etc/vaaniflow/tls:ro
+
+  redis:
+    command:
+      - redis-server
+      - --port
+      - "0"
+      - --tls-port
+      - "6379"
+      - --tls-protocols
+      - "TLSv1.3"
+      - --tls-auth-clients
+      - "yes"
+      - --tls-cert-file
+      - /etc/vaaniflow/tls/redis.pem
+      - --tls-key-file
+      - /etc/vaaniflow/tls/redis.key
+      - --tls-ca-cert-file
+      - /etc/vaaniflow/tls/ca.pem
+      - --requirepass
+      - ${REDIS_PASSWORD:?set REDIS_PASSWORD}
+      - --rename-command
+      - FLUSHALL
+      - ""
+      - --rename-command
+      - CONFIG
+      - ""
+    volumes:
+      - ./tls:/etc/vaaniflow/tls:ro
+
+volumes:
+  caddy_data:
+  caddy_config:

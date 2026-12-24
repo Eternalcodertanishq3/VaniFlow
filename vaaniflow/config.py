@@ -105,6 +105,22 @@ class Settings(BaseSettings):
     # Cache & Redis Security
     cache_key_pepper: str = Field(default="", alias="CACHE_KEY_PEPPER")
     redis_ssl_ca_certs: str = Field(default="", alias="REDIS_SSL_CA_CERTS")
+    redis_ssl_certfile: str = Field(default="", alias="REDIS_SSL_CERTFILE")
+    redis_ssl_keyfile: str = Field(default="", alias="REDIS_SSL_KEYFILE")
+
+    # Phase 9: Transport Security (TLS 1.3 / PQC), Envelope Encryption, Consent & Provenance
+    enforce_tls13_outbound: bool = Field(default=False, alias="ENFORCE_TLS13_OUTBOUND")
+    outbound_tls_ca_certs: str = Field(default="", alias="OUTBOUND_TLS_CA_CERTS")
+    encryption_at_rest_enabled: bool = Field(default=False, alias="ENCRYPTION_AT_REST_ENABLED")
+    master_keys_json: str = Field(default="", alias="VAANIFLOW_MASTER_KEYS")
+    active_key_id: str = Field(default="", alias="VAANIFLOW_ACTIVE_KEY_ID")
+    api_key_pepper: str = Field(default="", alias="API_KEY_PEPPER")
+    api_key_rotation_days: int = Field(default=90, ge=1, le=365, alias="API_KEY_ROTATION_DAYS")
+    enterprise_zero_retention: bool = Field(default=False, alias="ENTERPRISE_ZERO_RETENTION")
+    require_consent_ledger_id: bool = Field(default=False, alias="REQUIRE_CONSENT_LEDGER_ID")
+    c2pa_signing_enabled: bool = Field(default=True, alias="C2PA_SIGNING_ENABLED")
+    c2pa_signing_alg: str = Field(default="ecdsa-p256", alias="C2PA_SIGNING_ALG")
+    audio_watermark_enabled: bool = Field(default=False, alias="AUDIO_WATERMARK_ENABLED")
 
     # Privacy & Rate Limiting
     strict_privacy_mode: bool = Field(default=True, alias="STRICT_PRIVACY_MODE")
@@ -202,10 +218,17 @@ def apply_offline_env_guards(cfg: Settings | None = None) -> None:
 
 
 def build_redis_kwargs(url: str) -> dict[str, Any]:
-    """Return TLS keyword arguments for rediss:// URLs when configured."""
-    if url.lower().startswith("rediss://") and settings.redis_ssl_ca_certs.strip():
-        return {"ssl_ca_certs": settings.redis_ssl_ca_certs.strip()}
-    return {}
+    """Return TLS 1.3 / mTLS keyword arguments for rediss:// URLs when configured."""
+    if not url.lower().startswith("rediss://"):
+        return {}
+    kwargs: dict[str, Any] = {}
+    if settings.redis_ssl_ca_certs.strip():
+        kwargs["ssl_ca_certs"] = settings.redis_ssl_ca_certs.strip()
+    if settings.redis_ssl_certfile.strip():
+        kwargs["ssl_certfile"] = settings.redis_ssl_certfile.strip()
+    if settings.redis_ssl_keyfile.strip():
+        kwargs["ssl_keyfile"] = settings.redis_ssl_keyfile.strip()
+    return kwargs
 
 
 def resolve_database_url(cfg: Settings | None = None) -> str:
