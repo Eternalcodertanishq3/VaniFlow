@@ -72,10 +72,15 @@ class AssemblyAIProvider(BaseTranscriptionProvider):
 
     async def _get_session(self) -> aiohttp.ClientSession:
         if self._session is None or self._session.closed:
+            from vaaniflow.crypto.tls import build_outbound_ssl_context
+
+            ssl_ctx = build_outbound_ssl_context(settings)
+            connector = aiohttp.TCPConnector(ssl=ssl_ctx) if ssl_ctx is not None else None
             timeout = aiohttp.ClientTimeout(total=120)  # Transcription can be slow
             self._session = aiohttp.ClientSession(
                 headers={"Authorization": self.api_key},
                 timeout=timeout,
+                connector=connector,
             )
         return self._session
 

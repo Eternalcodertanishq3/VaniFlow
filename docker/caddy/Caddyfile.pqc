@@ -1,0 +1,29 @@
+# VaaniFlow Production Ingress — Caddy TLS 1.3 + Hybrid PQC Ready (X25519MLKEM768)
+# Requires Caddy built with Go >= 1.24 (native hybrid X25519MLKEM768 TLS 1.3 key exchange)
+# or OpenSSL 3.5+/BoringSSL proxy fronting this origin.
+
+{$VAANIFLOW_DOMAIN:dubbing.example.com} {
+	tls {
+		protocols tls1.3
+		ciphers TLS_AES_256_GCM_SHA384 TLS_CHACHA20_POLY1305_SHA256
+		curves x25519mlkem768 x25519 secp384r1
+	}
+
+	header {
+		Strict-Transport-Security "max-age=63072000; includeSubDomains; preload"
+		X-Content-Type-Options "nosniff"
+		X-Frame-Options "DENY"
+		Referrer-Policy "no-referrer"
+		Permissions-Policy "camera=(), microphone=(), geolocation=()"
+		-Server
+	}
+
+	request_body {
+		max_size 2GB
+	}
+
+	reverse_proxy api:8000 {
+		flush_interval -1
+		header_up X-Forwarded-Proto https
+	}
+}

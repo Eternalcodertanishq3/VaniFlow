@@ -7,3 +7,6 @@
 123f31a4b921fc577233bc7e4be26dd622e0ada9:tests/unit/test_logging_redaction.py:generic-api-key:172
 123f31a4b921fc577233bc7e4be26dd622e0ada9:tests/unit/test_logging_redaction.py:generic-api-key:241
 123f31a4b921fc577233bc7e4be26dd622e0ada9:tests/unit/test_logging_redaction.py:generic-api-key:302
+# Phase 9 verified false positives (dummy test pepper + Python type annotation ed25519.Ed25519PrivateKey).
+f7bac0733929f81f87cdd479b92a2f13cf7f4a6f:tests/integration/test_phase9_compliance_api.py:generic-api-key:56
+f7bac0733929f81f87cdd479b92a2f13cf7f4a6f:vaaniflow/provenance/pqc_sign.py:generic-api-key:93

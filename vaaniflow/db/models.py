@@ -160,3 +160,49 @@ class TranslationCacheRow(Base):
     translated_text: Mapped[str] = mapped_column(Text, nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow)
     expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True, index=True)
+
+
+class ConsentLedgerRow(Base):
+    """Immutable DPDP Act 2023 / GDPR Art. 9 biometric & media consent receipt."""
+
+    __tablename__ = "consent_ledger"
+
+    consent_id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    tenant_id: Mapped[str] = mapped_column(String(128), nullable=False, index=True)
+    subject_hash: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
+    purpose: Mapped[str] = mapped_column(String(32), nullable=False, index=True)
+    attested_by: Mapped[str] = mapped_column(String(128), nullable=False)
+    dpdp_notice_version: Mapped[str] = mapped_column(String(32), nullable=False, default="2023-v1")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow)
+    revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+    __table_args__ = (Index("ix_consent_tenant_subject_purpose", "tenant_id", "subject_hash", "purpose"),)
+
+
+class ApiKeyRow(Base):
+    """Hashed prefixed multi-key API token record (`vf_<env>_<key_id>_<secret>`)."""
+
+    __tablename__ = "api_keys"
+
+    key_id: Mapped[str] = mapped_column(String(32), primary_key=True)
+    env: Mapped[str] = mapped_column(String(16), nullable=False, default="prod")
+    token_hash: Mapped[str] = mapped_column(String(64), nullable=False)
+    tenant_id: Mapped[str] = mapped_column(String(128), nullable=False, index=True)
+    user_id: Mapped[str] = mapped_column(String(128), nullable=False, index=True)
+    is_admin: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow)
+    expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True, index=True)
+    revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class JobKeyEnvelopeRow(Base):
+    """Wrapped per-job DEK enabling AES-256-GCM artifact encryption and crypto-shredding."""
+
+    __tablename__ = "job_key_envelopes"
+
+    job_id: Mapped[str] = mapped_column(String(36), ForeignKey("jobs.job_id", ondelete="CASCADE"), primary_key=True)
+    tenant_id: Mapped[str] = mapped_column(String(128), nullable=False, index=True)
+    kid: Mapped[str] = mapped_column(String(64), nullable=False)
+    wrapped_dek: Mapped[str | None] = mapped_column(Text, nullable=True)
+    shredded_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow)

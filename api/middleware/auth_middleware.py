@@ -251,6 +251,53 @@ def _match_scrape_token(request: Request, cfg: Settings) -> AuthPrincipal | None
     return None
 
 
+async def _match_prefixed_db_api_key(request: Request, provided_key: str, cfg: Settings) -> AuthPrincipal | None:
+    """Verify a prefixed `vf_<env>_<key_id>_<secret>` API key against hashed `api_keys` DB rows."""
+    import hashlib
+    from datetime import datetime, timezone
+
+    from sqlalchemy import select
+
+    from vaaniflow.crypto.api_keys import parse_api_key, verify_api_key_digest
+    from vaaniflow.db.models import ApiKeyRow
+
+    parsed = parse_api_key(provided_key)
+    if parsed is None:
+        return None
+    container = getattr(request.app.state, "container", None)
+    db_manager = getattr(container, "db_manager", None) if container is not None else None
+    if db_manager is None:
+        return None
+    if cfg.api_key_pepper.strip():
+        pepper = cfg.api_key_pepper.strip().encode("utf-8")
+    elif cfg.api_key.strip():
+        pepper = hashlib.sha256(f"vaaniflow-apikey-pepper:{cfg.api_key.strip()}".encode("utf-8")).digest()
+    else:
+        pepper = b"vaaniflow-dev-apikey-pepper"
+
+    try:
+        async with db_manager.session_factory() as session:
+            row = (
+                await session.execute(select(ApiKeyRow).where(ApiKeyRow.key_id == parsed.key_id))
+            ).scalar_one_or_none()
+    except Exception:
+        return None
+    if row is None or row.revoked_at is not None:
+        return None
+    if row.expires_at is not None:
+        exp = row.expires_at if row.expires_at.tzinfo is not None else row.expires_at.replace(tzinfo=timezone.utc)
+        if exp <= datetime.now(timezone.utc):
+            return None
+    if not verify_api_key_digest(provided_key, row.token_hash, pepper):
+        return None
+    return AuthPrincipal(
+        user_id=row.user_id,
+        tenant_id=row.tenant_id,
+        auth_method="api_key",
+        is_admin=bool(row.is_admin),
+    )
+
+
 class APIKeyAuthMiddleware(BaseHTTPMiddleware):
     """Fail-closed constant-time API key authentication middleware."""
 
@@ -266,6 +313,9 @@ class APIKeyAuthMiddleware(BaseHTTPMiddleware):
 
         provided_key = request.headers.get("X-API-Key", "")
         principal = _match_api_key(provided_key, cfg)
+
+        if principal is None and provided_key.startswith("vf_"):
+            principal = await _match_prefixed_db_api_key(request, provided_key, cfg)
 
         if principal is None and path in SCRAPE_TOKEN_PATHS:
             principal = _match_scrape_token(request, cfg)

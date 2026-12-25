@@ -20,6 +20,7 @@ from pydantic import UUID4, AfterValidator, BaseModel, Field, ValidationError
 from api.dependencies import (
     get_artifact_store,
     get_current_principal,
+    get_db_manager,
     get_job_repo,
     get_pipeline,
     get_settings,
@@ -27,7 +28,10 @@ from api.dependencies import (
 from api.middleware.auth_middleware import AuthPrincipal
 from api.middleware.rate_limit import job_submission_limiter
 from api.middleware.upload_validation import stream_upload_to_file
+from vaaniflow.compliance.consent import ConsentLedgerService
+from vaaniflow.compliance.erasure import enforce_zero_retention_policy
 from vaaniflow.config import Settings
+from vaaniflow.db.engine import DatabaseManager
 from vaaniflow.models import (
     CLONING_TTS_PROVIDERS,
     VOICE_ID_PATTERN,
@@ -121,9 +125,11 @@ async def create_dubbing_job(
     glossary: str | None = Form(default=None),
     enable_voice_cloning: bool = Form(default=False),
     clone_consent_attested: bool = Form(default=False),
+    consent_id: str | None = Form(default=None),
     principal: AuthPrincipal = Depends(get_current_principal),
     job_repo: SQLJobRepository = Depends(get_job_repo),
     artifact_store: ArtifactStore = Depends(get_artifact_store),
+    db_manager: DatabaseManager = Depends(get_db_manager),
     app_settings: Settings = Depends(get_settings),
 ):
     """
@@ -191,6 +197,40 @@ async def create_dubbing_job(
             status_code=400,
             detail="Zero-shot voice cloning requires explicit clone_consent_attested=true",
         )
+
+    try:
+        enforce_zero_retention_policy(
+            enterprise_zero_retention=bool(app_settings.enterprise_zero_retention),
+            tts_provider=tts_provider.value if tts_provider is not None else None,
+            translation_provider=translation_provider.value if translation_provider is not None else None,
+            transcription_provider=transcription_provider.value if transcription_provider is not None else None,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    if app_settings.require_consent_ledger_id and (
+        enable_voice_cloning or tts_provider in CLONING_TTS_PROVIDERS or app_settings.lipsync_export_enabled
+    ):
+        clean_consent_id = (consent_id or "").strip()
+        if not clean_consent_id:
+            raise HTTPException(
+                status_code=422,
+                detail="REQUIRE_CONSENT_LEDGER_ID=true requires a valid consent_id for voice cloning or lip-sync",
+            )
+        purpose_needed = (
+            "voice_cloning" if (enable_voice_cloning or tts_provider in CLONING_TTS_PROVIDERS) else "lipsync"
+        )
+        consent_svc = ConsentLedgerService(db_manager)
+        consent_rec = await consent_svc.get_active_consent(
+            clean_consent_id,
+            tenant_id=principal.tenant_id,
+            required_purpose=purpose_needed,
+        )
+        if consent_rec is None:
+            raise HTTPException(
+                status_code=403,
+                detail=f"Consent record '{clean_consent_id}' is missing, revoked, or invalid for '{purpose_needed}'",
+            )
 
     parsed_speaker_voice_map: dict[str, str] = {}
     if speaker_voice_map:
