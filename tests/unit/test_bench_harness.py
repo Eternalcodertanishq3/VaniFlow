@@ -992,6 +992,94 @@ class TestReviewRegressions:
         assert any("reused from identical local whisper checkpoint" in n for n in hyb_rec.notes)
         assert any("warmup_asr=True" in m for m in rep.methodology_notes)
 
+    async def test_end_to_end_excludes_cold_load_warmup_and_includes_reused_asr(self, tmp_path: Path) -> None:
+        import time
+        from types import SimpleNamespace
+        from unittest.mock import MagicMock
+
+        wav_path = tmp_path / "en.wav"
+        sf.write(str(wav_path), np.zeros(16000, dtype=np.float32), 16000)
+
+        def slow_load(*_args, **_kwargs):
+            time.sleep(0.12)
+            fake_model = MagicMock()
+
+            def fake_transcribe(_path, *, beam_size, **_kw):
+                if beam_size == 1:
+                    time.sleep(0.12)  # simulated CUDA JIT warmup
+                    return ([SimpleNamespace(text="warm")], SimpleNamespace())
+                time.sleep(0.06)  # simulated real timed ASR pass
+                return ([SimpleNamespace(text="hello world")], SimpleNamespace())
+
+            fake_model.transcribe.side_effect = fake_transcribe
+            return (fake_model, "turbo/cuda/float16", None)
+
+        manifest = BenchDatasetManifest(
+            name="e2e-timing-test",
+            clips=[
+                BenchClipSpec(
+                    clip_id="en_1",
+                    language=BenchLanguage.EN,
+                    target_language="hi",
+                    media_path=wav_path.name,
+                    reference_transcript="hello world",
+                )
+            ],
+        )
+        runner = BenchmarkRunner(
+            BenchRunOptions(
+                profiles=[BenchProfile.OFFLINE, BenchProfile.HYBRID],
+                stages={"asr"},
+                warmup_asr=True,
+                reuse_identical_asr=True,
+                offline_mode_enforced=True,
+                settings_override=Settings(_env_file=None, offline_mode=True),
+            )
+        )
+        with patch.object(runner, "_get_whisper_model", side_effect=slow_load):
+            rep = await runner.run_manifest(manifest, manifest_path=tmp_path / "manifest.json")
+
+        off_rec = next(r for r in rep.results if r.profile == BenchProfile.OFFLINE)
+        hyb_rec = next(r for r in rep.results if r.profile == BenchProfile.HYBRID)
+        assert off_rec.asr_latency_s is not None and off_rec.end_to_end_latency_s is not None
+        assert hyb_rec.asr_latency_s is not None and hyb_rec.end_to_end_latency_s is not None
+        # Cold load (0.12s) + warmup (0.12s) must NOT inflate first clip's end_to_end_latency_s
+        assert off_rec.end_to_end_latency_s < 0.16
+        # Reused cached ASR latency MUST be included in hybrid's end_to_end_latency_s
+        assert hyb_rec.end_to_end_latency_s >= off_rec.asr_latency_s
+        assert hyb_rec.end_to_end_rtf.value is not None
+        assert hyb_rec.asr_rtf.value is not None
+        assert hyb_rec.end_to_end_rtf.value >= hyb_rec.asr_rtf.value
+
+    def test_cli_reproduce_command_preserves_whisper_env_vars(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setenv("WHISPER_DEVICE", "cuda")
+        monkeypatch.setenv("WHISPER_COMPUTE_TYPE", "float16")
+        ds_dir = tmp_path / "ds_env"
+        manifest_path = build_starter_manifest(ds_dir, include_synthetic_separation=True, duration_s=1.0)
+        out_json = tmp_path / "env_rep.json"
+        assert (
+            bench_main(
+                [
+                    "run",
+                    "--manifest",
+                    str(manifest_path),
+                    "--stages",
+                    "timing",
+                    "--max-clips",
+                    "1",
+                    "--out-json",
+                    str(out_json),
+                ]
+            )
+            == 0
+        )
+        loaded = BenchmarkReport.model_validate_json(out_json.read_text(encoding="utf-8"))
+        assert loaded.reproduce_command is not None
+        assert "WHISPER_DEVICE=cuda" in loaded.reproduce_command
+        assert "WHISPER_COMPUTE_TYPE=float16" in loaded.reproduce_command
+
     def test_bootstrap_ci_and_vram_provenance_markdown(self) -> None:
         from vaaniflow.bench.report import _summarize
 

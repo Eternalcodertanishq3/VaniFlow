@@ -4,15 +4,15 @@
 
 | Field | Value |
 |---|---|
-| Run ID | `8a34aecf95bb` |
+| Run ID | `0fc9dd74081b` |
 | Schema Version | `1.0.0` |
-| Timestamp (UTC) | `2026-12-27T11:10:52.107123+00:00` |
-| Git Commit | `a94b325 (dirty)` |
+| Timestamp (UTC) | `2026-12-27T11:47:23.166202+00:00` |
+| Git Commit | `c60e0a0 (dirty)` |
 | Dataset | `fleurs-indic-5lang-dev-subset` |
 | Platform | `Windows-10-10.0.26300-SP0` |
 | Python | `3.11.0` |
 | CPU / GPU | `20 cores` / `NVIDIA GeForce RTX 4050 Laptop GPU (6.0 GB VRAM)` |
-| Peak VRAM / GPU Mem | `torch alloc=0.00 GB · torch reserved=0.00 GB · nvidia-smi used=2368 MiB` |
+| Peak VRAM / GPU Mem | `torch alloc=0.00 GB · torch reserved=0.00 GB · nvidia-smi used=2381 MiB` |
 | PyTorch | `2.14.1+cu126` (CUDA=True) |
 | FFmpeg | `ffmpeg version 8.1.2-full_build-www.gyan.dev Copyright (c) 2000-2026 the FFmpeg developers` |
 | Offline Guard | `False` |
@@ -23,16 +23,16 @@
 
 | Profile | Lang | Clips (Synth) | WER (micro) | CER (micro) | chrF++ | SDR Vocals (dB) | SI-SDR Vocals (dB) | SDR Ambient (dB) | Timing Drift (ms) | ASR RTF | Sep RTF |
 |---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
-| `hybrid` | `bn` | 25 (0) | 0.8320 | 0.3184 | 61.22 (n=25) | — | — | — | — | 0.148x (n=25) | — |
-| `hybrid` | `en` | 25 (0) | 0.0452 | 0.0208 | 60.94 (n=19) | — | — | — | — | 0.088x (n=25) | — |
-| `hybrid` | `hi` | 25 (0) | 0.2787 | 0.0903 | 56.73 (n=25) | — | — | — | — | 0.121x (n=25) | — |
-| `hybrid` | `or` | 25 (0) | — | — | 55.70 (n=25) | — | — | — | — | — | — |
-| `hybrid` | `ta` | 25 (0) | 0.6633 | 0.1871 | 52.15 (n=25) | — | — | — | — | 0.169x (n=25) | — |
-| `offline` | `bn` | 25 (0) | 0.8320 | 0.3184 | — | — | — | — | — | 0.148x (n=25) | — |
-| `offline` | `en` | 25 (0) | 0.0452 | 0.0208 | — | — | — | — | — | 0.088x (n=25) | — |
-| `offline` | `hi` | 25 (0) | 0.2787 | 0.0903 | — | — | — | — | — | 0.121x (n=25) | — |
+| `hybrid` | `bn` | 25 (0) | 0.8320 | 0.3184 | 61.64 (n=25) | — | — | — | — | 0.182x (n=25) | — |
+| `hybrid` | `en` | 25 (0) | 0.0452 | 0.0208 | 53.65 (n=15) | — | — | — | — | 0.101x (n=25) | — |
+| `hybrid` | `hi` | 25 (0) | 0.2787 | 0.0903 | 57.51 (n=25) | — | — | — | — | 0.152x (n=25) | — |
+| `hybrid` | `or` | 25 (0) | — | — | 54.01 (n=25) | — | — | — | — | — | — |
+| `hybrid` | `ta` | 25 (0) | 0.6400 | 0.2201 | 52.97 (n=25) | — | — | — | — | 0.227x (n=25) | — |
+| `offline` | `bn` | 25 (0) | 0.8320 | 0.3184 | — | — | — | — | — | 0.182x (n=25) | — |
+| `offline` | `en` | 25 (0) | 0.0452 | 0.0208 | — | — | — | — | — | 0.101x (n=25) | — |
+| `offline` | `hi` | 25 (0) | 0.2787 | 0.0903 | — | — | — | — | — | 0.152x (n=25) | — |
 | `offline` | `or` | 25 (0) | — | — | — | — | — | — | — | — | — |
-| `offline` | `ta` | 25 (0) | 0.6633 | 0.1871 | — | — | — | — | — | 0.169x (n=25) | — |
+| `offline` | `ta` | 25 (0) | 0.6400 | 0.2201 | — | — | — | — | — | 0.227x (n=25) | — |
 
 ## Dispersion & Bootstrap 95% CI (1,000 resamples, seed=42)
 
@@ -40,55 +40,57 @@
 |---|---|---|---:|---:|---:|---:|---:|---:|
 | `hybrid` | `bn` | `wer` | 25 | 0.855 | 0.149 | [0.796, 0.910] | 0.889 | 1.106 |
 | `hybrid` | `bn` | `cer` | 25 | 0.299 | 0.087 | [0.269, 0.335] | 0.269 | 0.486 |
-| `hybrid` | `bn` | `chrf_pp` | 25 | 61.22 | 17.91 | [54.12, 68.07] | 60.48 | 87.68 |
-| `hybrid` | `bn` | `asr_rtf` | 25 | 0.148x | 0.027x | [0.138, 0.158]x | 0.150x | 0.197x |
+| `hybrid` | `bn` | `chrf_pp` | 25 | 61.64 | 17.65 | [54.68, 68.40] | 62.03 | 86.38 |
+| `hybrid` | `bn` | `asr_rtf` | 25 | 0.182x | 0.035x | [0.169, 0.195]x | 0.178x | 0.235x |
 | `hybrid` | `en` | `wer` | 25 | 0.054 | 0.106 | [0.020, 0.100] | 0.000 | 0.168 |
 | `hybrid` | `en` | `cer` | 25 | 0.026 | 0.052 | [0.009, 0.047] | 0.000 | 0.115 |
-| `hybrid` | `en` | `chrf_pp` | 19 | 60.94 | 18.90 | [53.26, 68.46] | 60.82 | 89.91 |
-| `hybrid` | `en` | `asr_rtf` | 25 | 0.088x | 0.026x | [0.078, 0.098]x | 0.085x | 0.141x |
+| `hybrid` | `en` | `chrf_pp` | 15 | 53.65 | 15.70 | [46.15, 61.75] | 50.70 | 76.31 |
+| `hybrid` | `en` | `asr_rtf` | 25 | 0.101x | 0.025x | [0.091, 0.110]x | 0.102x | 0.146x |
 | `hybrid` | `hi` | `wer` | 25 | 0.287 | 0.118 | [0.240, 0.331] | 0.278 | 0.437 |
 | `hybrid` | `hi` | `cer` | 25 | 0.090 | 0.044 | [0.073, 0.108] | 0.083 | 0.158 |
-| `hybrid` | `hi` | `chrf_pp` | 25 | 56.73 | 13.83 | [51.04, 61.83] | 57.21 | 74.09 |
-| `hybrid` | `hi` | `asr_rtf` | 25 | 0.121x | 0.026x | [0.111, 0.131]x | 0.119x | 0.163x |
-| `hybrid` | `or` | `chrf_pp` | 25 | 55.70 | 13.56 | [51.03, 61.23] | 53.64 | 82.02 |
-| `hybrid` | `ta` | `wer` | 25 | 0.645 | 0.254 | [0.550, 0.744] | 0.636 | 1.000 |
-| `hybrid` | `ta` | `cer` | 25 | 0.167 | 0.155 | [0.116, 0.232] | 0.116 | 0.501 |
-| `hybrid` | `ta` | `chrf_pp` | 25 | 52.15 | 12.22 | [47.85, 56.80] | 54.77 | 69.64 |
-| `hybrid` | `ta` | `asr_rtf` | 25 | 0.169x | 0.144x | [0.123, 0.235]x | 0.121x | 0.467x |
+| `hybrid` | `hi` | `chrf_pp` | 25 | 57.51 | 12.37 | [52.62, 62.03] | 56.71 | 73.87 |
+| `hybrid` | `hi` | `asr_rtf` | 25 | 0.152x | 0.032x | [0.140, 0.165]x | 0.148x | 0.200x |
+| `hybrid` | `or` | `chrf_pp` | 25 | 54.01 | 13.77 | [49.20, 59.80] | 52.43 | 75.12 |
+| `hybrid` | `ta` | `wer` | 25 | 0.632 | 0.224 | [0.549, 0.720] | 0.636 | 0.983 |
+| `hybrid` | `ta` | `cer` | 25 | 0.186 | 0.189 | [0.125, 0.263] | 0.116 | 0.636 |
+| `hybrid` | `ta` | `chrf_pp` | 25 | 52.97 | 11.67 | [48.89, 57.35] | 53.42 | 69.64 |
+| `hybrid` | `ta` | `asr_rtf` | 25 | 0.227x | 0.206x | [0.158, 0.322]x | 0.162x | 0.623x |
 | `offline` | `bn` | `wer` | 25 | 0.855 | 0.149 | [0.796, 0.910] | 0.889 | 1.106 |
 | `offline` | `bn` | `cer` | 25 | 0.299 | 0.087 | [0.269, 0.335] | 0.269 | 0.486 |
-| `offline` | `bn` | `asr_rtf` | 25 | 0.148x | 0.027x | [0.138, 0.158]x | 0.150x | 0.197x |
+| `offline` | `bn` | `asr_rtf` | 25 | 0.182x | 0.035x | [0.169, 0.195]x | 0.178x | 0.235x |
 | `offline` | `en` | `wer` | 25 | 0.054 | 0.106 | [0.020, 0.100] | 0.000 | 0.168 |
 | `offline` | `en` | `cer` | 25 | 0.026 | 0.052 | [0.009, 0.047] | 0.000 | 0.115 |
-| `offline` | `en` | `asr_rtf` | 25 | 0.088x | 0.026x | [0.078, 0.098]x | 0.085x | 0.141x |
+| `offline` | `en` | `asr_rtf` | 25 | 0.101x | 0.025x | [0.091, 0.110]x | 0.102x | 0.146x |
 | `offline` | `hi` | `wer` | 25 | 0.287 | 0.118 | [0.240, 0.331] | 0.278 | 0.437 |
 | `offline` | `hi` | `cer` | 25 | 0.090 | 0.044 | [0.073, 0.108] | 0.083 | 0.158 |
-| `offline` | `hi` | `asr_rtf` | 25 | 0.121x | 0.026x | [0.111, 0.131]x | 0.119x | 0.163x |
-| `offline` | `ta` | `wer` | 25 | 0.645 | 0.254 | [0.550, 0.744] | 0.636 | 1.000 |
-| `offline` | `ta` | `cer` | 25 | 0.167 | 0.155 | [0.116, 0.232] | 0.116 | 0.501 |
-| `offline` | `ta` | `asr_rtf` | 25 | 0.169x | 0.144x | [0.123, 0.235]x | 0.121x | 0.467x |
+| `offline` | `hi` | `asr_rtf` | 25 | 0.152x | 0.032x | [0.140, 0.165]x | 0.148x | 0.200x |
+| `offline` | `ta` | `wer` | 25 | 0.632 | 0.224 | [0.549, 0.720] | 0.636 | 0.983 |
+| `offline` | `ta` | `cer` | 25 | 0.186 | 0.189 | [0.125, 0.263] | 0.116 | 0.636 |
+| `offline` | `ta` | `asr_rtf` | 25 | 0.227x | 0.206x | [0.158, 0.322]x | 0.162x | 0.623x |
 
 ## Profile Comparison (Measured Deltas)
+
+> **Note:** `wer` / `cer` values below are per-clip macro means (see Aggregate table above for corpus micro-averaged WER/CER).
 
 | Language | Metric | Baseline | Candidate | Delta | Direction |
 |---|---|---:|---:|---:|---|
 | `bn` | `wer` | 0.8551 (offline) | 0.8551 (hybrid) | +0.0000 ratio | lower is better |
 | `bn` | `cer` | 0.2995 (offline) | 0.2995 (hybrid) | +0.0000 ratio | lower is better |
-| `bn` | `asr_rtf` | 0.1481 (offline) | 0.1481 (hybrid) | +0.0000 x | lower is better |
-| `bn` | `end_to_end_rtf` | 0.1487 (offline) | 0.1096 (hybrid) | -0.0391 x | lower is better |
+| `bn` | `asr_rtf` | 0.1818 (offline) | 0.1818 (hybrid) | +0.0000 x | lower is better |
+| `bn` | `end_to_end_rtf` | 0.1824 (offline) | 0.2905 (hybrid) | +0.1081 x | lower is better |
 | `en` | `wer` | 0.0538 (offline) | 0.0538 (hybrid) | +0.0000 ratio | lower is better |
 | `en` | `cer` | 0.0265 (offline) | 0.0265 (hybrid) | +0.0000 ratio | lower is better |
-| `en` | `asr_rtf` | 0.0879 (offline) | 0.0879 (hybrid) | +0.0000 x | lower is better |
-| `en` | `end_to_end_rtf` | 0.1731 (offline) | 0.3203 (hybrid) | +0.1472 x | lower is better |
+| `en` | `asr_rtf` | 0.1005 (offline) | 0.1005 (hybrid) | +0.0000 x | lower is better |
+| `en` | `end_to_end_rtf` | 0.1020 (offline) | 0.4251 (hybrid) | +0.3231 x | lower is better |
 | `hi` | `wer` | 0.2873 (offline) | 0.2873 (hybrid) | +0.0000 ratio | lower is better |
 | `hi` | `cer` | 0.0905 (offline) | 0.0905 (hybrid) | +0.0000 ratio | lower is better |
-| `hi` | `asr_rtf` | 0.1208 (offline) | 0.1208 (hybrid) | +0.0000 x | lower is better |
-| `hi` | `end_to_end_rtf` | 0.1217 (offline) | 0.1077 (hybrid) | -0.0140 x | lower is better |
-| `or` | `end_to_end_rtf` | 0.0001 (offline) | 0.1113 (hybrid) | +0.1112 x | lower is better |
-| `ta` | `wer` | 0.6452 (offline) | 0.6452 (hybrid) | +0.0000 ratio | lower is better |
-| `ta` | `cer` | 0.1671 (offline) | 0.1671 (hybrid) | +0.0000 ratio | lower is better |
-| `ta` | `asr_rtf` | 0.1691 (offline) | 0.1691 (hybrid) | +0.0000 x | lower is better |
-| `ta` | `end_to_end_rtf` | 0.1702 (offline) | 0.1263 (hybrid) | -0.0439 x | lower is better |
+| `hi` | `asr_rtf` | 0.1519 (offline) | 0.1519 (hybrid) | +0.0000 x | lower is better |
+| `hi` | `end_to_end_rtf` | 0.1528 (offline) | 0.2686 (hybrid) | +0.1158 x | lower is better |
+| `or` | `end_to_end_rtf` | 0.0001 (offline) | 0.1138 (hybrid) | +0.1137 x | lower is better |
+| `ta` | `wer` | 0.6324 (offline) | 0.6324 (hybrid) | +0.0000 ratio | lower is better |
+| `ta` | `cer` | 0.1861 (offline) | 0.1861 (hybrid) | +0.0000 ratio | lower is better |
+| `ta` | `asr_rtf` | 0.2265 (offline) | 0.2265 (hybrid) | +0.0000 x | lower is better |
+| `ta` | `end_to_end_rtf` | 0.2276 (offline) | 0.3693 (hybrid) | +0.1417 x | lower is better |
 
 ## Per-Clip Results
 
@@ -144,8 +146,8 @@
 | `fleurs_hi_1615` | `offline` | `hi` | 14.52 | `whisper:large-v3-turbo/cuda/float16` | 0.421 | 0.183 | unavail | `—` | skipped | skipped | `—` | skipped | indictrans2-indic-en-1b local weights not installed (gated AI4Bharat HF repo); cloud Sarvam MT requires --profiles hybrid --allow-cloud |
 | `fleurs_hi_1586` | `offline` | `hi` | 14.64 | `whisper:large-v3-turbo/cuda/float16` | 0.226 | 0.061 | unavail | `—` | skipped | skipped | `—` | skipped | indictrans2-indic-en-1b local weights not installed (gated AI4Bharat HF repo); cloud Sarvam MT requires --profiles hybrid --allow-cloud |
 | `fleurs_hi_1579` | `offline` | `hi` | 11.58 | `whisper:large-v3-turbo/cuda/float16` | 0.200 | 0.108 | unavail | `—` | skipped | skipped | `—` | skipped | indictrans2-indic-en-1b local weights not installed (gated AI4Bharat HF repo); cloud Sarvam MT requires --profiles hybrid --allow-cloud |
-| `fleurs_ta_1644` | `offline` | `ta` | 11.10 | `whisper:large-v3-turbo/cuda/float16` | 0.278 | 0.059 | unavail | `—` | skipped | skipped | `—` | skipped | indictrans2-indic-en-1b local weights not installed (gated AI4Bharat HF repo); cloud Sarvam MT requires --profiles hybrid --allow-cloud |
-| `fleurs_ta_1635` | `offline` | `ta` | 10.68 | `whisper:large-v3-turbo/cuda/float16` | 0.941 | 0.231 | unavail | `—` | skipped | skipped | `—` | skipped | indictrans2-indic-en-1b local weights not installed (gated AI4Bharat HF repo); cloud Sarvam MT requires --profiles hybrid --allow-cloud |
+| `fleurs_ta_1644` | `offline` | `ta` | 11.10 | `whisper:large-v3-turbo/cuda/float16` | 0.333 | 0.059 | unavail | `—` | skipped | skipped | `—` | skipped | indictrans2-indic-en-1b local weights not installed (gated AI4Bharat HF repo); cloud Sarvam MT requires --profiles hybrid --allow-cloud |
+| `fleurs_ta_1635` | `offline` | `ta` | 10.68 | `whisper:large-v3-turbo/cuda/float16` | 0.882 | 0.726 | unavail | `—` | skipped | skipped | `—` | skipped | indictrans2-indic-en-1b local weights not installed (gated AI4Bharat HF repo); cloud Sarvam MT requires --profiles hybrid --allow-cloud |
 | `fleurs_ta_1561` | `offline` | `ta` | 8.04 | `whisper:large-v3-turbo/cuda/float16` | 0.600 | 0.068 | unavail | `—` | skipped | skipped | `—` | skipped | indictrans2-indic-en-1b local weights not installed (gated AI4Bharat HF repo); cloud Sarvam MT requires --profiles hybrid --allow-cloud |
 | `fleurs_ta_1531` | `offline` | `ta` | 6.18 | `whisper:large-v3-turbo/cuda/float16` | 0.667 | 0.118 | unavail | `—` | skipped | skipped | `—` | skipped | indictrans2-indic-en-1b local weights not installed (gated AI4Bharat HF repo); cloud Sarvam MT requires --profiles hybrid --allow-cloud |
 | `fleurs_ta_1621` | `offline` | `ta` | 16.20 | `whisper:large-v3-turbo/cuda/float16` | 0.625 | 0.098 | unavail | `—` | skipped | skipped | `—` | skipped | indictrans2-indic-en-1b local weights not installed (gated AI4Bharat HF repo); cloud Sarvam MT requires --profiles hybrid --allow-cloud |
@@ -155,7 +157,7 @@
 | `fleurs_ta_1598` | `offline` | `ta` | 7.26 | `whisper:large-v3-turbo/cuda/float16` | 0.364 | 0.058 | unavail | `—` | skipped | skipped | `—` | skipped | indictrans2-indic-en-1b local weights not installed (gated AI4Bharat HF repo); cloud Sarvam MT requires --profiles hybrid --allow-cloud |
 | `fleurs_ta_1566` | `offline` | `ta` | 15.12 | `whisper:large-v3-turbo/cuda/float16` | 0.267 | 0.044 | unavail | `—` | skipped | skipped | `—` | skipped | indictrans2-indic-en-1b local weights not installed (gated AI4Bharat HF repo); cloud Sarvam MT requires --profiles hybrid --allow-cloud |
 | `fleurs_ta_1646` | `offline` | `ta` | 9.96 | `whisper:large-v3-turbo/cuda/float16` | 0.786 | 0.140 | unavail | `—` | skipped | skipped | `—` | skipped | indictrans2-indic-en-1b local weights not installed (gated AI4Bharat HF repo); cloud Sarvam MT requires --profiles hybrid --allow-cloud |
-| `fleurs_ta_1616` | `offline` | `ta` | 14.08 | `whisper:large-v3-turbo/cuda/float16` | 1.227 | 0.686 | unavail | `—` | skipped | skipped | `—` | skipped | indictrans2-indic-en-1b local weights not installed (gated AI4Bharat HF repo); cloud Sarvam MT requires --profiles hybrid --allow-cloud |
+| `fleurs_ta_1616` | `offline` | `ta` | 14.08 | `whisper:large-v3-turbo/cuda/float16` | 0.909 | 0.667 | unavail | `—` | skipped | skipped | `—` | skipped | indictrans2-indic-en-1b local weights not installed (gated AI4Bharat HF repo); cloud Sarvam MT requires --profiles hybrid --allow-cloud |
 | `fleurs_ta_1578` | `offline` | `ta` | 4.50 | `whisper:large-v3-turbo/cuda/float16` | 0.429 | 0.070 | unavail | `—` | skipped | skipped | `—` | skipped | indictrans2-indic-en-1b local weights not installed (gated AI4Bharat HF repo); cloud Sarvam MT requires --profiles hybrid --allow-cloud |
 | `fleurs_ta_1607` | `offline` | `ta` | 3.96 | `whisper:large-v3-turbo/cuda/float16` | 1.000 | 0.516 | unavail | `—` | skipped | skipped | `—` | skipped | indictrans2-indic-en-1b local weights not installed (gated AI4Bharat HF repo); cloud Sarvam MT requires --profiles hybrid --allow-cloud |
 | `fleurs_ta_1655` | `offline` | `ta` | 11.88 | `whisper:large-v3-turbo/cuda/float16` | 0.833 | 0.441 | unavail | `—` | skipped | skipped | `—` | skipped | indictrans2-indic-en-1b local weights not installed (gated AI4Bharat HF repo); cloud Sarvam MT requires --profiles hybrid --allow-cloud |
@@ -219,136 +221,136 @@
 | `fleurs_or_1607` | `offline` | `or` | 5.52 | `whisper` | unavail | unavail | unavail | `—` | skipped | skipped | `—` | skipped | faster-whisper does not support Odia ('or'); requires indic-conformer-600m (gated HF weights); indictrans2-indic-en-1b local weights not installed (gated AI4Bharat HF repo); cloud Sarvam MT requires --profiles hybrid --allow-cloud |
 | `fleurs_or_1530` | `offline` | `or` | 8.52 | `whisper` | unavail | unavail | unavail | `—` | skipped | skipped | `—` | skipped | faster-whisper does not support Odia ('or'); requires indic-conformer-600m (gated HF weights); indictrans2-indic-en-1b local weights not installed (gated AI4Bharat HF repo); cloud Sarvam MT requires --profiles hybrid --allow-cloud |
 | `fleurs_or_1585` | `offline` | `or` | 11.76 | `whisper` | unavail | unavail | unavail | `—` | skipped | skipped | `—` | skipped | faster-whisper does not support Odia ('or'); requires indic-conformer-600m (gated HF weights); indictrans2-indic-en-1b local weights not installed (gated AI4Bharat HF repo); cloud Sarvam MT requires --profiles hybrid --allow-cloud |
-| `fleurs_en_1548` | `hybrid` | `en` | 6.54 | `whisper:large-v3-turbo/cuda/float16` | 0.000 | 0.000 | error | `—` | skipped | skipped | `—` | skipped | asr reused from identical local whisper checkpoint (large-v3-turbo/cuda/float16) to avoid FP16 re-run drift; ERR: mt(sarvam): ProviderServerError: [sarvam] Sarvam server error: 500 |
-| `fleurs_en_1620` | `hybrid` | `en` | 16.38 | `whisper:large-v3-turbo/cuda/float16` | 0.121 | 0.016 | 60.82 | `—` | skipped | skipped | `—` | skipped | asr reused from identical local whisper checkpoint (large-v3-turbo/cuda/float16) to avoid FP16 re-run drift |
+| `fleurs_en_1548` | `hybrid` | `en` | 6.54 | `whisper:large-v3-turbo/cuda/float16` | 0.000 | 0.000 | 45.33 | `—` | skipped | skipped | `—` | skipped | asr reused from identical local whisper checkpoint (large-v3-turbo/cuda/float16) to avoid FP16 re-run drift |
+| `fleurs_en_1620` | `hybrid` | `en` | 16.38 | `whisper:large-v3-turbo/cuda/float16` | 0.121 | 0.016 | error | `—` | skipped | skipped | `—` | skipped | asr reused from identical local whisper checkpoint (large-v3-turbo/cuda/float16) to avoid FP16 re-run drift; ERR: mt(sarvam): ProviderServerError: [sarvam] Sarvam server error: 500 |
 | `fleurs_en_1510` | `hybrid` | `en` | 7.92 | `whisper:large-v3-turbo/cuda/float16` | 0.095 | 0.009 | 54.97 | `—` | skipped | skipped | `—` | skipped | asr reused from identical local whisper checkpoint (large-v3-turbo/cuda/float16) to avoid FP16 re-run drift |
-| `fleurs_en_1578` | `hybrid` | `en` | 4.14 | `whisper:large-v3-turbo/cuda/float16` | 0.500 | 0.222 | 36.32 | `—` | skipped | skipped | `—` | skipped | asr reused from identical local whisper checkpoint (large-v3-turbo/cuda/float16) to avoid FP16 re-run drift |
+| `fleurs_en_1578` | `hybrid` | `en` | 4.14 | `whisper:large-v3-turbo/cuda/float16` | 0.500 | 0.222 | error | `—` | skipped | skipped | `—` | skipped | asr reused from identical local whisper checkpoint (large-v3-turbo/cuda/float16) to avoid FP16 re-run drift; ERR: mt(sarvam): ProviderServerError: [sarvam] Sarvam server error: 500 |
 | `fleurs_en_1652` | `hybrid` | `en` | 4.92 | `whisper:large-v3-turbo/cuda/float16` | 0.000 | 0.000 | error | `—` | skipped | skipped | `—` | skipped | asr reused from identical local whisper checkpoint (large-v3-turbo/cuda/float16) to avoid FP16 re-run drift; ERR: mt(sarvam): ProviderServerError: [sarvam] Sarvam server error: 500 |
-| `fleurs_en_1531` | `hybrid` | `en` | 4.44 | `whisper:large-v3-turbo/cuda/float16` | 0.133 | 0.113 | 77.85 | `—` | skipped | skipped | `—` | skipped | asr reused from identical local whisper checkpoint (large-v3-turbo/cuda/float16) to avoid FP16 re-run drift |
+| `fleurs_en_1531` | `hybrid` | `en` | 4.44 | `whisper:large-v3-turbo/cuda/float16` | 0.133 | 0.113 | error | `—` | skipped | skipped | `—` | skipped | asr reused from identical local whisper checkpoint (large-v3-turbo/cuda/float16) to avoid FP16 re-run drift; ERR: mt(sarvam): ProviderServerError: [sarvam] Sarvam server error: 500 |
 | `fleurs_en_1528` | `hybrid` | `en` | 6.84 | `whisper:large-v3-turbo/cuda/float16` | 0.000 | 0.000 | 43.95 | `—` | skipped | skipped | `—` | skipped | asr reused from identical local whisper checkpoint (large-v3-turbo/cuda/float16) to avoid FP16 re-run drift |
-| `fleurs_en_1595` | `hybrid` | `en` | 10.02 | `whisper:large-v3-turbo/cuda/float16` | 0.036 | 0.014 | 66.70 | `—` | skipped | skipped | `—` | skipped | asr reused from identical local whisper checkpoint (large-v3-turbo/cuda/float16) to avoid FP16 re-run drift |
-| `fleurs_en_1559` | `hybrid` | `en` | 9.32 | `whisper:large-v3-turbo/cuda/float16` | 0.000 | 0.000 | error | `—` | skipped | skipped | `—` | skipped | asr reused from identical local whisper checkpoint (large-v3-turbo/cuda/float16) to avoid FP16 re-run drift; ERR: mt(sarvam): ProviderServerError: [sarvam] Sarvam server error: 500 |
+| `fleurs_en_1595` | `hybrid` | `en` | 10.02 | `whisper:large-v3-turbo/cuda/float16` | 0.036 | 0.014 | 70.53 | `—` | skipped | skipped | `—` | skipped | asr reused from identical local whisper checkpoint (large-v3-turbo/cuda/float16) to avoid FP16 re-run drift |
+| `fleurs_en_1559` | `hybrid` | `en` | 9.32 | `whisper:large-v3-turbo/cuda/float16` | 0.000 | 0.000 | 42.48 | `—` | skipped | skipped | `—` | skipped | asr reused from identical local whisper checkpoint (large-v3-turbo/cuda/float16) to avoid FP16 re-run drift |
 | `fleurs_en_1633` | `hybrid` | `en` | 9.48 | `whisper:large-v3-turbo/cuda/float16` | 0.053 | 0.065 | 89.80 | `—` | skipped | skipped | `—` | skipped | asr reused from identical local whisper checkpoint (large-v3-turbo/cuda/float16) to avoid FP16 re-run drift |
-| `fleurs_en_1560` | `hybrid` | `en` | 7.32 | `whisper:large-v3-turbo/cuda/float16` | 0.000 | 0.000 | 38.09 | `—` | skipped | skipped | `—` | skipped | asr reused from identical local whisper checkpoint (large-v3-turbo/cuda/float16) to avoid FP16 re-run drift |
+| `fleurs_en_1560` | `hybrid` | `en` | 7.32 | `whisper:large-v3-turbo/cuda/float16` | 0.000 | 0.000 | error | `—` | skipped | skipped | `—` | skipped | asr reused from identical local whisper checkpoint (large-v3-turbo/cuda/float16) to avoid FP16 re-run drift; ERR: mt(sarvam): ProviderServerError: [sarvam] Sarvam server error: 500 |
 | `fleurs_en_1536` | `hybrid` | `en` | 8.16 | `whisper:large-v3-turbo/cuda/float16` | 0.000 | 0.000 | 57.86 | `—` | skipped | skipped | `—` | skipped | asr reused from identical local whisper checkpoint (large-v3-turbo/cuda/float16) to avoid FP16 re-run drift |
-| `fleurs_en_1598` | `hybrid` | `en` | 7.54 | `whisper:large-v3-turbo/cuda/float16` | 0.000 | 0.000 | 51.83 | `—` | skipped | skipped | `—` | skipped | asr reused from identical local whisper checkpoint (large-v3-turbo/cuda/float16) to avoid FP16 re-run drift |
-| `fleurs_en_1549` | `hybrid` | `en` | 10.06 | `whisper:large-v3-turbo/cuda/float16` | 0.000 | 0.000 | error | `—` | skipped | skipped | `—` | skipped | asr reused from identical local whisper checkpoint (large-v3-turbo/cuda/float16) to avoid FP16 re-run drift; ERR: mt(sarvam): ProviderServerError: [sarvam] Sarvam server error: 500 |
+| `fleurs_en_1598` | `hybrid` | `en` | 7.54 | `whisper:large-v3-turbo/cuda/float16` | 0.000 | 0.000 | 50.70 | `—` | skipped | skipped | `—` | skipped | asr reused from identical local whisper checkpoint (large-v3-turbo/cuda/float16) to avoid FP16 re-run drift |
+| `fleurs_en_1549` | `hybrid` | `en` | 10.06 | `whisper:large-v3-turbo/cuda/float16` | 0.000 | 0.000 | 33.61 | `—` | skipped | skipped | `—` | skipped | asr reused from identical local whisper checkpoint (large-v3-turbo/cuda/float16) to avoid FP16 re-run drift |
 | `fleurs_en_1583` | `hybrid` | `en` | 17.54 | `whisper:large-v3-turbo/cuda/float16` | 0.000 | 0.000 | 30.89 | `—` | skipped | skipped | `—` | skipped | asr reused from identical local whisper checkpoint (large-v3-turbo/cuda/float16) to avoid FP16 re-run drift |
 | `fleurs_en_1605` | `hybrid` | `en` | 12.58 | `whisper:large-v3-turbo/cuda/float16` | 0.038 | 0.026 | 63.38 | `—` | skipped | skipped | `—` | skipped | asr reused from identical local whisper checkpoint (large-v3-turbo/cuda/float16) to avoid FP16 re-run drift |
 | `fleurs_en_1593` | `hybrid` | `en` | 8.52 | `whisper:large-v3-turbo/cuda/float16` | 0.000 | 0.000 | error | `—` | skipped | skipped | `—` | skipped | asr reused from identical local whisper checkpoint (large-v3-turbo/cuda/float16) to avoid FP16 re-run drift; ERR: mt(sarvam): ProviderServerError: [sarvam] Sarvam server error: 500 |
 | `fleurs_en_1551` | `hybrid` | `en` | 7.80 | `whisper:large-v3-turbo/cuda/float16` | 0.000 | 0.000 | 41.06 | `—` | skipped | skipped | `—` | skipped | asr reused from identical local whisper checkpoint (large-v3-turbo/cuda/float16) to avoid FP16 re-run drift |
 | `fleurs_en_1596` | `hybrid` | `en` | 6.78 | `whisper:large-v3-turbo/cuda/float16` | 0.067 | 0.021 | 61.35 | `—` | skipped | skipped | `—` | skipped | asr reused from identical local whisper checkpoint (large-v3-turbo/cuda/float16) to avoid FP16 re-run drift |
-| `fleurs_en_1573` | `hybrid` | `en` | 8.16 | `whisper:large-v3-turbo/cuda/float16` | 0.000 | 0.000 | 48.85 | `—` | skipped | skipped | `—` | skipped | asr reused from identical local whisper checkpoint (large-v3-turbo/cuda/float16) to avoid FP16 re-run drift |
+| `fleurs_en_1573` | `hybrid` | `en` | 8.16 | `whisper:large-v3-turbo/cuda/float16` | 0.000 | 0.000 | 48.40 | `—` | skipped | skipped | `—` | skipped | asr reused from identical local whisper checkpoint (large-v3-turbo/cuda/float16) to avoid FP16 re-run drift |
 | `fleurs_en_1629` | `hybrid` | `en` | 8.16 | `whisper:large-v3-turbo/cuda/float16` | 0.038 | 0.035 | error | `—` | skipped | skipped | `—` | skipped | asr reused from identical local whisper checkpoint (large-v3-turbo/cuda/float16) to avoid FP16 re-run drift; ERR: mt(sarvam): ProviderServerError: [sarvam] Sarvam server error: 500 |
-| `fleurs_en_1615` | `hybrid` | `en` | 6.78 | `whisper:large-v3-turbo/cuda/float16` | 0.176 | 0.116 | 87.11 | `—` | skipped | skipped | `—` | skipped | asr reused from identical local whisper checkpoint (large-v3-turbo/cuda/float16) to avoid FP16 re-run drift |
-| `fleurs_en_1526` | `hybrid` | `en` | 13.74 | `whisper:large-v3-turbo/cuda/float16` | 0.000 | 0.000 | 90.87 | `—` | skipped | skipped | `—` | skipped | asr reused from identical local whisper checkpoint (large-v3-turbo/cuda/float16) to avoid FP16 re-run drift |
+| `fleurs_en_1615` | `hybrid` | `en` | 6.78 | `whisper:large-v3-turbo/cuda/float16` | 0.176 | 0.116 | error | `—` | skipped | skipped | `—` | skipped | asr reused from identical local whisper checkpoint (large-v3-turbo/cuda/float16) to avoid FP16 re-run drift; ERR: mt(sarvam): ProviderServerError: [sarvam] Sarvam server error: 500 |
+| `fleurs_en_1526` | `hybrid` | `en` | 13.74 | `whisper:large-v3-turbo/cuda/float16` | 0.000 | 0.000 | error | `—` | skipped | skipped | `—` | skipped | asr reused from identical local whisper checkpoint (large-v3-turbo/cuda/float16) to avoid FP16 re-run drift; ERR: mt(sarvam): ProviderServerError: [sarvam] Sarvam server error: 500 |
 | `fleurs_en_1550` | `hybrid` | `en` | 10.68 | `whisper:large-v3-turbo/cuda/float16` | 0.087 | 0.026 | 70.46 | `—` | skipped | skipped | `—` | skipped | asr reused from identical local whisper checkpoint (large-v3-turbo/cuda/float16) to avoid FP16 re-run drift |
-| `fleurs_en_1518` | `hybrid` | `en` | 11.76 | `whisper:large-v3-turbo/cuda/float16` | 0.000 | 0.000 | 85.61 | `—` | skipped | skipped | `—` | skipped | asr reused from identical local whisper checkpoint (large-v3-turbo/cuda/float16) to avoid FP16 re-run drift |
+| `fleurs_en_1518` | `hybrid` | `en` | 11.76 | `whisper:large-v3-turbo/cuda/float16` | 0.000 | 0.000 | error | `—` | skipped | skipped | `—` | skipped | asr reused from identical local whisper checkpoint (large-v3-turbo/cuda/float16) to avoid FP16 re-run drift; ERR: mt(sarvam): ProviderServerError: [sarvam] Sarvam server error: 500 |
 | `fleurs_hi_1602` | `hybrid` | `hi` | 12.24 | `whisper:large-v3-turbo/cuda/float16` | 0.400 | 0.111 | 64.25 | `—` | skipped | skipped | `—` | skipped | asr reused from identical local whisper checkpoint (large-v3-turbo/cuda/float16) to avoid FP16 re-run drift |
-| `fleurs_hi_1601` | `hybrid` | `hi` | 10.26 | `whisper:large-v3-turbo/cuda/float16` | 0.370 | 0.136 | 49.59 | `—` | skipped | skipped | `—` | skipped | asr reused from identical local whisper checkpoint (large-v3-turbo/cuda/float16) to avoid FP16 re-run drift |
-| `fleurs_hi_1607` | `hybrid` | `hi` | 6.42 | `whisper:large-v3-turbo/cuda/float16` | 0.455 | 0.160 | 23.42 | `—` | skipped | skipped | `—` | skipped | asr reused from identical local whisper checkpoint (large-v3-turbo/cuda/float16) to avoid FP16 re-run drift |
+| `fleurs_hi_1601` | `hybrid` | `hi` | 10.26 | `whisper:large-v3-turbo/cuda/float16` | 0.370 | 0.136 | 50.83 | `—` | skipped | skipped | `—` | skipped | asr reused from identical local whisper checkpoint (large-v3-turbo/cuda/float16) to avoid FP16 re-run drift |
+| `fleurs_hi_1607` | `hybrid` | `hi` | 6.42 | `whisper:large-v3-turbo/cuda/float16` | 0.455 | 0.160 | 28.36 | `—` | skipped | skipped | `—` | skipped | asr reused from identical local whisper checkpoint (large-v3-turbo/cuda/float16) to avoid FP16 re-run drift |
 | `fleurs_hi_1514` | `hybrid` | `hi` | 13.62 | `whisper:large-v3-turbo/cuda/float16` | 0.226 | 0.106 | 70.14 | `—` | skipped | skipped | `—` | skipped | asr reused from identical local whisper checkpoint (large-v3-turbo/cuda/float16) to avoid FP16 re-run drift |
-| `fleurs_hi_1591` | `hybrid` | `hi` | 14.22 | `whisper:large-v3-turbo/cuda/float16` | 0.435 | 0.127 | 69.94 | `—` | skipped | skipped | `—` | skipped | asr reused from identical local whisper checkpoint (large-v3-turbo/cuda/float16) to avoid FP16 re-run drift |
+| `fleurs_hi_1591` | `hybrid` | `hi` | 14.22 | `whisper:large-v3-turbo/cuda/float16` | 0.435 | 0.127 | 70.04 | `—` | skipped | skipped | `—` | skipped | asr reused from identical local whisper checkpoint (large-v3-turbo/cuda/float16) to avoid FP16 re-run drift |
 | `fleurs_hi_1609` | `hybrid` | `hi` | 9.48 | `whisper:large-v3-turbo/cuda/float16` | 0.167 | 0.075 | 56.24 | `—` | skipped | skipped | `—` | skipped | asr reused from identical local whisper checkpoint (large-v3-turbo/cuda/float16) to avoid FP16 re-run drift |
 | `fleurs_hi_1526` | `hybrid` | `hi` | 14.16 | `whisper:large-v3-turbo/cuda/float16` | 0.310 | 0.128 | 74.30 | `—` | skipped | skipped | `—` | skipped | asr reused from identical local whisper checkpoint (large-v3-turbo/cuda/float16) to avoid FP16 re-run drift |
 | `fleurs_hi_1551` | `hybrid` | `hi` | 9.12 | `whisper:large-v3-turbo/cuda/float16` | 0.087 | 0.020 | 67.78 | `—` | skipped | skipped | `—` | skipped | asr reused from identical local whisper checkpoint (large-v3-turbo/cuda/float16) to avoid FP16 re-run drift |
 | `fleurs_hi_1585` | `hybrid` | `hi` | 9.72 | `whisper:large-v3-turbo/cuda/float16` | 0.080 | 0.019 | 56.71 | `—` | skipped | skipped | `—` | skipped | asr reused from identical local whisper checkpoint (large-v3-turbo/cuda/float16) to avoid FP16 re-run drift |
 | `fleurs_hi_1559` | `hybrid` | `hi` | 9.24 | `whisper:large-v3-turbo/cuda/float16` | 0.200 | 0.059 | 64.07 | `—` | skipped | skipped | `—` | skipped | asr reused from identical local whisper checkpoint (large-v3-turbo/cuda/float16) to avoid FP16 re-run drift |
 | `fleurs_hi_1513` | `hybrid` | `hi` | 6.96 | `whisper:large-v3-turbo/cuda/float16` | 0.143 | 0.027 | 55.00 | `—` | skipped | skipped | `—` | skipped | asr reused from identical local whisper checkpoint (large-v3-turbo/cuda/float16) to avoid FP16 re-run drift |
-| `fleurs_hi_1555` | `hybrid` | `hi` | 9.84 | `whisper:large-v3-turbo/cuda/float16` | 0.438 | 0.083 | 52.36 | `—` | skipped | skipped | `—` | skipped | asr reused from identical local whisper checkpoint (large-v3-turbo/cuda/float16) to avoid FP16 re-run drift |
+| `fleurs_hi_1555` | `hybrid` | `hi` | 9.84 | `whisper:large-v3-turbo/cuda/float16` | 0.438 | 0.083 | 65.77 | `—` | skipped | skipped | `—` | skipped | asr reused from identical local whisper checkpoint (large-v3-turbo/cuda/float16) to avoid FP16 re-run drift |
 | `fleurs_hi_1568` | `hybrid` | `hi` | 15.60 | `whisper:large-v3-turbo/cuda/float16` | 0.278 | 0.074 | 46.52 | `—` | skipped | skipped | `—` | skipped | asr reused from identical local whisper checkpoint (large-v3-turbo/cuda/float16) to avoid FP16 re-run drift |
-| `fleurs_hi_1647` | `hybrid` | `hi` | 10.20 | `whisper:large-v3-turbo/cuda/float16` | 0.350 | 0.107 | 67.60 | `—` | skipped | skipped | `—` | skipped | asr reused from identical local whisper checkpoint (large-v3-turbo/cuda/float16) to avoid FP16 re-run drift |
+| `fleurs_hi_1647` | `hybrid` | `hi` | 10.20 | `whisper:large-v3-turbo/cuda/float16` | 0.350 | 0.107 | 66.30 | `—` | skipped | skipped | `—` | skipped | asr reused from identical local whisper checkpoint (large-v3-turbo/cuda/float16) to avoid FP16 re-run drift |
 | `fleurs_hi_1570` | `hybrid` | `hi` | 7.62 | `whisper:large-v3-turbo/cuda/float16` | 0.235 | 0.049 | 65.73 | `—` | skipped | skipped | `—` | skipped | asr reused from identical local whisper checkpoint (large-v3-turbo/cuda/float16) to avoid FP16 re-run drift |
-| `fleurs_hi_1510` | `hybrid` | `hi` | 12.66 | `whisper:large-v3-turbo/cuda/float16` | 0.419 | 0.152 | 59.60 | `—` | skipped | skipped | `—` | skipped | asr reused from identical local whisper checkpoint (large-v3-turbo/cuda/float16) to avoid FP16 re-run drift |
-| `fleurs_hi_1540` | `hybrid` | `hi` | 8.64 | `whisper:large-v3-turbo/cuda/float16` | 0.208 | 0.074 | 58.51 | `—` | skipped | skipped | `—` | skipped | asr reused from identical local whisper checkpoint (large-v3-turbo/cuda/float16) to avoid FP16 re-run drift |
+| `fleurs_hi_1510` | `hybrid` | `hi` | 12.66 | `whisper:large-v3-turbo/cuda/float16` | 0.419 | 0.152 | 51.33 | `—` | skipped | skipped | `—` | skipped | asr reused from identical local whisper checkpoint (large-v3-turbo/cuda/float16) to avoid FP16 re-run drift |
+| `fleurs_hi_1540` | `hybrid` | `hi` | 8.64 | `whisper:large-v3-turbo/cuda/float16` | 0.208 | 0.074 | 54.39 | `—` | skipped | skipped | `—` | skipped | asr reused from identical local whisper checkpoint (large-v3-turbo/cuda/float16) to avoid FP16 re-run drift |
 | `fleurs_hi_1524` | `hybrid` | `hi` | 15.72 | `whisper:large-v3-turbo/cuda/float16` | 0.212 | 0.055 | 56.66 | `—` | skipped | skipped | `—` | skipped | asr reused from identical local whisper checkpoint (large-v3-turbo/cuda/float16) to avoid FP16 re-run drift |
 | `fleurs_hi_1561` | `hybrid` | `hi` | 5.94 | `whisper:large-v3-turbo/cuda/float16` | 0.400 | 0.072 | 46.17 | `—` | skipped | skipped | `—` | skipped | asr reused from identical local whisper checkpoint (large-v3-turbo/cuda/float16) to avoid FP16 re-run drift |
 | `fleurs_hi_1557` | `hybrid` | `hi` | 13.86 | `whisper:large-v3-turbo/cuda/float16` | 0.423 | 0.098 | 57.21 | `—` | skipped | skipped | `—` | skipped | asr reused from identical local whisper checkpoint (large-v3-turbo/cuda/float16) to avoid FP16 re-run drift |
-| `fleurs_hi_1639` | `hybrid` | `hi` | 18.48 | `whisper:large-v3-turbo/cuda/float16` | 0.167 | 0.052 | 74.88 | `—` | skipped | skipped | `—` | skipped | asr reused from identical local whisper checkpoint (large-v3-turbo/cuda/float16) to avoid FP16 re-run drift |
-| `fleurs_hi_1636` | `hybrid` | `hi` | 5.28 | `whisper:large-v3-turbo/cuda/float16` | 0.333 | 0.125 | 31.17 | `—` | skipped | skipped | `—` | skipped | asr reused from identical local whisper checkpoint (large-v3-turbo/cuda/float16) to avoid FP16 re-run drift |
+| `fleurs_hi_1639` | `hybrid` | `hi` | 18.48 | `whisper:large-v3-turbo/cuda/float16` | 0.167 | 0.052 | 74.03 | `—` | skipped | skipped | `—` | skipped | asr reused from identical local whisper checkpoint (large-v3-turbo/cuda/float16) to avoid FP16 re-run drift |
+| `fleurs_hi_1636` | `hybrid` | `hi` | 5.28 | `whisper:large-v3-turbo/cuda/float16` | 0.333 | 0.125 | 41.90 | `—` | skipped | skipped | `—` | skipped | asr reused from identical local whisper checkpoint (large-v3-turbo/cuda/float16) to avoid FP16 re-run drift |
 | `fleurs_hi_1615` | `hybrid` | `hi` | 14.52 | `whisper:large-v3-turbo/cuda/float16` | 0.421 | 0.183 | 73.22 | `—` | skipped | skipped | `—` | skipped | asr reused from identical local whisper checkpoint (large-v3-turbo/cuda/float16) to avoid FP16 re-run drift |
-| `fleurs_hi_1586` | `hybrid` | `hi` | 14.64 | `whisper:large-v3-turbo/cuda/float16` | 0.226 | 0.061 | 29.33 | `—` | skipped | skipped | `—` | skipped | asr reused from identical local whisper checkpoint (large-v3-turbo/cuda/float16) to avoid FP16 re-run drift |
+| `fleurs_hi_1586` | `hybrid` | `hi` | 14.64 | `whisper:large-v3-turbo/cuda/float16` | 0.226 | 0.061 | 32.93 | `—` | skipped | skipped | `—` | skipped | asr reused from identical local whisper checkpoint (large-v3-turbo/cuda/float16) to avoid FP16 re-run drift |
 | `fleurs_hi_1579` | `hybrid` | `hi` | 11.58 | `whisper:large-v3-turbo/cuda/float16` | 0.200 | 0.108 | 47.73 | `—` | skipped | skipped | `—` | skipped | asr reused from identical local whisper checkpoint (large-v3-turbo/cuda/float16) to avoid FP16 re-run drift |
-| `fleurs_ta_1644` | `hybrid` | `ta` | 11.10 | `whisper:large-v3-turbo/cuda/float16` | 0.278 | 0.059 | 38.31 | `—` | skipped | skipped | `—` | skipped | asr reused from identical local whisper checkpoint (large-v3-turbo/cuda/float16) to avoid FP16 re-run drift |
-| `fleurs_ta_1635` | `hybrid` | `ta` | 10.68 | `whisper:large-v3-turbo/cuda/float16` | 0.941 | 0.231 | 60.62 | `—` | skipped | skipped | `—` | skipped | asr reused from identical local whisper checkpoint (large-v3-turbo/cuda/float16) to avoid FP16 re-run drift |
-| `fleurs_ta_1561` | `hybrid` | `ta` | 8.04 | `whisper:large-v3-turbo/cuda/float16` | 0.600 | 0.068 | 40.66 | `—` | skipped | skipped | `—` | skipped | asr reused from identical local whisper checkpoint (large-v3-turbo/cuda/float16) to avoid FP16 re-run drift |
+| `fleurs_ta_1644` | `hybrid` | `ta` | 11.10 | `whisper:large-v3-turbo/cuda/float16` | 0.333 | 0.059 | 38.31 | `—` | skipped | skipped | `—` | skipped | asr reused from identical local whisper checkpoint (large-v3-turbo/cuda/float16) to avoid FP16 re-run drift |
+| `fleurs_ta_1635` | `hybrid` | `ta` | 10.68 | `whisper:large-v3-turbo/cuda/float16` | 0.882 | 0.726 | 60.62 | `—` | skipped | skipped | `—` | skipped | asr reused from identical local whisper checkpoint (large-v3-turbo/cuda/float16) to avoid FP16 re-run drift |
+| `fleurs_ta_1561` | `hybrid` | `ta` | 8.04 | `whisper:large-v3-turbo/cuda/float16` | 0.600 | 0.068 | 41.74 | `—` | skipped | skipped | `—` | skipped | asr reused from identical local whisper checkpoint (large-v3-turbo/cuda/float16) to avoid FP16 re-run drift |
 | `fleurs_ta_1531` | `hybrid` | `ta` | 6.18 | `whisper:large-v3-turbo/cuda/float16` | 0.667 | 0.118 | 63.25 | `—` | skipped | skipped | `—` | skipped | asr reused from identical local whisper checkpoint (large-v3-turbo/cuda/float16) to avoid FP16 re-run drift |
-| `fleurs_ta_1621` | `hybrid` | `ta` | 16.20 | `whisper:large-v3-turbo/cuda/float16` | 0.625 | 0.098 | 54.77 | `—` | skipped | skipped | `—` | skipped | asr reused from identical local whisper checkpoint (large-v3-turbo/cuda/float16) to avoid FP16 re-run drift |
+| `fleurs_ta_1621` | `hybrid` | `ta` | 16.20 | `whisper:large-v3-turbo/cuda/float16` | 0.625 | 0.098 | 62.95 | `—` | skipped | skipped | `—` | skipped | asr reused from identical local whisper checkpoint (large-v3-turbo/cuda/float16) to avoid FP16 re-run drift |
 | `fleurs_ta_1599` | `hybrid` | `ta` | 8.16 | `whisper:large-v3-turbo/cuda/float16` | 0.750 | 0.204 | 37.30 | `—` | skipped | skipped | `—` | skipped | asr reused from identical local whisper checkpoint (large-v3-turbo/cuda/float16) to avoid FP16 re-run drift |
 | `fleurs_ta_1533` | `hybrid` | `ta` | 10.56 | `whisper:large-v3-turbo/cuda/float16` | 0.357 | 0.128 | 34.23 | `—` | skipped | skipped | `—` | skipped | asr reused from identical local whisper checkpoint (large-v3-turbo/cuda/float16) to avoid FP16 re-run drift |
 | `fleurs_ta_1636` | `hybrid` | `ta` | 10.32 | `whisper:large-v3-turbo/cuda/float16` | 0.444 | 0.095 | 58.64 | `—` | skipped | skipped | `—` | skipped | asr reused from identical local whisper checkpoint (large-v3-turbo/cuda/float16) to avoid FP16 re-run drift |
 | `fleurs_ta_1598` | `hybrid` | `ta` | 7.26 | `whisper:large-v3-turbo/cuda/float16` | 0.364 | 0.058 | 47.16 | `—` | skipped | skipped | `—` | skipped | asr reused from identical local whisper checkpoint (large-v3-turbo/cuda/float16) to avoid FP16 re-run drift |
 | `fleurs_ta_1566` | `hybrid` | `ta` | 15.12 | `whisper:large-v3-turbo/cuda/float16` | 0.267 | 0.044 | 53.42 | `—` | skipped | skipped | `—` | skipped | asr reused from identical local whisper checkpoint (large-v3-turbo/cuda/float16) to avoid FP16 re-run drift |
-| `fleurs_ta_1646` | `hybrid` | `ta` | 9.96 | `whisper:large-v3-turbo/cuda/float16` | 0.786 | 0.140 | 60.49 | `—` | skipped | skipped | `—` | skipped | asr reused from identical local whisper checkpoint (large-v3-turbo/cuda/float16) to avoid FP16 re-run drift |
-| `fleurs_ta_1616` | `hybrid` | `ta` | 14.08 | `whisper:large-v3-turbo/cuda/float16` | 1.227 | 0.686 | 75.85 | `—` | skipped | skipped | `—` | skipped | asr reused from identical local whisper checkpoint (large-v3-turbo/cuda/float16) to avoid FP16 re-run drift |
+| `fleurs_ta_1646` | `hybrid` | `ta` | 9.96 | `whisper:large-v3-turbo/cuda/float16` | 0.786 | 0.140 | 52.54 | `—` | skipped | skipped | `—` | skipped | asr reused from identical local whisper checkpoint (large-v3-turbo/cuda/float16) to avoid FP16 re-run drift |
+| `fleurs_ta_1616` | `hybrid` | `ta` | 14.08 | `whisper:large-v3-turbo/cuda/float16` | 0.909 | 0.667 | 75.85 | `—` | skipped | skipped | `—` | skipped | asr reused from identical local whisper checkpoint (large-v3-turbo/cuda/float16) to avoid FP16 re-run drift |
 | `fleurs_ta_1578` | `hybrid` | `ta` | 4.50 | `whisper:large-v3-turbo/cuda/float16` | 0.429 | 0.070 | 43.72 | `—` | skipped | skipped | `—` | skipped | asr reused from identical local whisper checkpoint (large-v3-turbo/cuda/float16) to avoid FP16 re-run drift |
 | `fleurs_ta_1607` | `hybrid` | `ta` | 3.96 | `whisper:large-v3-turbo/cuda/float16` | 1.000 | 0.516 | 47.57 | `—` | skipped | skipped | `—` | skipped | asr reused from identical local whisper checkpoint (large-v3-turbo/cuda/float16) to avoid FP16 re-run drift |
 | `fleurs_ta_1655` | `hybrid` | `ta` | 11.88 | `whisper:large-v3-turbo/cuda/float16` | 0.833 | 0.441 | 66.28 | `—` | skipped | skipped | `—` | skipped | asr reused from identical local whisper checkpoint (large-v3-turbo/cuda/float16) to avoid FP16 re-run drift |
-| `fleurs_ta_1560` | `hybrid` | `ta` | 9.06 | `whisper:large-v3-turbo/cuda/float16` | 0.700 | 0.097 | 30.56 | `—` | skipped | skipped | `—` | skipped | asr reused from identical local whisper checkpoint (large-v3-turbo/cuda/float16) to avoid FP16 re-run drift |
-| `fleurs_ta_1571` | `hybrid` | `ta` | 7.70 | `whisper:large-v3-turbo/cuda/float16` | 0.455 | 0.113 | 48.47 | `—` | skipped | skipped | `—` | skipped | asr reused from identical local whisper checkpoint (large-v3-turbo/cuda/float16) to avoid FP16 re-run drift |
+| `fleurs_ta_1560` | `hybrid` | `ta` | 9.06 | `whisper:large-v3-turbo/cuda/float16` | 0.700 | 0.097 | 48.99 | `—` | skipped | skipped | `—` | skipped | asr reused from identical local whisper checkpoint (large-v3-turbo/cuda/float16) to avoid FP16 re-run drift |
+| `fleurs_ta_1571` | `hybrid` | `ta` | 7.70 | `whisper:large-v3-turbo/cuda/float16` | 0.455 | 0.113 | 47.87 | `—` | skipped | skipped | `—` | skipped | asr reused from identical local whisper checkpoint (large-v3-turbo/cuda/float16) to avoid FP16 re-run drift |
 | `fleurs_ta_1555` | `hybrid` | `ta` | 8.52 | `whisper:large-v3-turbo/cuda/float16` | 0.778 | 0.116 | 62.14 | `—` | skipped | skipped | `—` | skipped | asr reused from identical local whisper checkpoint (large-v3-turbo/cuda/float16) to avoid FP16 re-run drift |
 | `fleurs_ta_1553` | `hybrid` | `ta` | 11.64 | `whisper:large-v3-turbo/cuda/float16` | 0.917 | 0.188 | 60.26 | `—` | skipped | skipped | `—` | skipped | asr reused from identical local whisper checkpoint (large-v3-turbo/cuda/float16) to avoid FP16 re-run drift |
 | `fleurs_ta_1596` | `hybrid` | `ta` | 9.24 | `whisper:large-v3-turbo/cuda/float16` | 1.000 | 0.154 | 70.48 | `—` | skipped | skipped | `—` | skipped | asr reused from identical local whisper checkpoint (large-v3-turbo/cuda/float16) to avoid FP16 re-run drift |
 | `fleurs_ta_1581` | `hybrid` | `ta` | 10.26 | `whisper:large-v3-turbo/cuda/float16` | 0.636 | 0.138 | 59.54 | `—` | skipped | skipped | `—` | skipped | asr reused from identical local whisper checkpoint (large-v3-turbo/cuda/float16) to avoid FP16 re-run drift |
 | `fleurs_ta_1540` | `hybrid` | `ta` | 9.60 | `whisper:large-v3-turbo/cuda/float16` | 0.667 | 0.102 | 55.84 | `—` | skipped | skipped | `—` | skipped | asr reused from identical local whisper checkpoint (large-v3-turbo/cuda/float16) to avoid FP16 re-run drift |
-| `fleurs_ta_1640` | `hybrid` | `ta` | 10.68 | `whisper:large-v3-turbo/cuda/float16` | 0.611 | 0.145 | 39.35 | `—` | skipped | skipped | `—` | skipped | asr reused from identical local whisper checkpoint (large-v3-turbo/cuda/float16) to avoid FP16 re-run drift |
-| `fleurs_ta_1587` | `hybrid` | `ta` | 5.46 | `whisper:large-v3-turbo/cuda/float16` | 0.300 | 0.068 | 35.87 | `—` | skipped | skipped | `—` | skipped | asr reused from identical local whisper checkpoint (large-v3-turbo/cuda/float16) to avoid FP16 re-run drift |
+| `fleurs_ta_1640` | `hybrid` | `ta` | 10.68 | `whisper:large-v3-turbo/cuda/float16` | 0.611 | 0.145 | 28.75 | `—` | skipped | skipped | `—` | skipped | asr reused from identical local whisper checkpoint (large-v3-turbo/cuda/float16) to avoid FP16 re-run drift |
+| `fleurs_ta_1587` | `hybrid` | `ta` | 5.46 | `whisper:large-v3-turbo/cuda/float16` | 0.300 | 0.068 | 47.76 | `—` | skipped | skipped | `—` | skipped | asr reused from identical local whisper checkpoint (large-v3-turbo/cuda/float16) to avoid FP16 re-run drift |
 | `fleurs_ta_1515` | `hybrid` | `ta` | 8.52 | `whisper:large-v3-turbo/cuda/float16` | 0.500 | 0.098 | 59.02 | `—` | skipped | skipped | `—` | skipped | asr reused from identical local whisper checkpoint (large-v3-turbo/cuda/float16) to avoid FP16 re-run drift |
 | `fleurs_bn_1600` | `hybrid` | `bn` | 18.96 | `whisper:large-v3-turbo/cuda/float16` | 0.792 | 0.456 | 60.48 | `—` | skipped | skipped | `—` | skipped | asr reused from identical local whisper checkpoint (large-v3-turbo/cuda/float16) to avoid FP16 re-run drift |
-| `fleurs_bn_1592` | `hybrid` | `bn` | 17.52 | `whisper:large-v3-turbo/cuda/float16` | 0.792 | 0.510 | 42.05 | `—` | skipped | skipped | `—` | skipped | asr reused from identical local whisper checkpoint (large-v3-turbo/cuda/float16) to avoid FP16 re-run drift |
+| `fleurs_bn_1592` | `hybrid` | `bn` | 17.52 | `whisper:large-v3-turbo/cuda/float16` | 0.792 | 0.510 | 41.23 | `—` | skipped | skipped | `—` | skipped | asr reused from identical local whisper checkpoint (large-v3-turbo/cuda/float16) to avoid FP16 re-run drift |
 | `fleurs_bn_1654` | `hybrid` | `bn` | 9.48 | `whisper:large-v3-turbo/cuda/float16` | 0.938 | 0.319 | 66.31 | `—` | skipped | skipped | `—` | skipped | asr reused from identical local whisper checkpoint (large-v3-turbo/cuda/float16) to avoid FP16 re-run drift |
-| `fleurs_bn_1601` | `hybrid` | `bn` | 13.80 | `whisper:large-v3-turbo/cuda/float16` | 0.818 | 0.338 | 37.37 | `—` | skipped | skipped | `—` | skipped | asr reused from identical local whisper checkpoint (large-v3-turbo/cuda/float16) to avoid FP16 re-run drift |
+| `fleurs_bn_1601` | `hybrid` | `bn` | 13.80 | `whisper:large-v3-turbo/cuda/float16` | 0.818 | 0.338 | 44.32 | `—` | skipped | skipped | `—` | skipped | asr reused from identical local whisper checkpoint (large-v3-turbo/cuda/float16) to avoid FP16 re-run drift |
 | `fleurs_bn_1510` | `hybrid` | `bn` | 13.62 | `whisper:large-v3-turbo/cuda/float16` | 0.737 | 0.258 | 68.52 | `—` | skipped | skipped | `—` | skipped | asr reused from identical local whisper checkpoint (large-v3-turbo/cuda/float16) to avoid FP16 re-run drift |
 | `fleurs_bn_1659` | `hybrid` | `bn` | 8.04 | `whisper:large-v3-turbo/cuda/float16` | 1.125 | 0.345 | 84.65 | `—` | skipped | skipped | `—` | skipped | asr reused from identical local whisper checkpoint (large-v3-turbo/cuda/float16) to avoid FP16 re-run drift |
 | `fleurs_bn_1642` | `hybrid` | `bn` | 9.66 | `whisper:large-v3-turbo/cuda/float16` | 0.818 | 0.256 | 59.19 | `—` | skipped | skipped | `—` | skipped | asr reused from identical local whisper checkpoint (large-v3-turbo/cuda/float16) to avoid FP16 re-run drift |
 | `fleurs_bn_1588` | `hybrid` | `bn` | 8.88 | `whisper:large-v3-turbo/cuda/float16` | 0.923 | 0.228 | 36.67 | `—` | skipped | skipped | `—` | skipped | asr reused from identical local whisper checkpoint (large-v3-turbo/cuda/float16) to avoid FP16 re-run drift |
-| `fleurs_bn_1599` | `hybrid` | `bn` | 9.24 | `whisper:large-v3-turbo/cuda/float16` | 0.923 | 0.286 | 88.44 | `—` | skipped | skipped | `—` | skipped | asr reused from identical local whisper checkpoint (large-v3-turbo/cuda/float16) to avoid FP16 re-run drift |
-| `fleurs_bn_1611` | `hybrid` | `bn` | 11.94 | `whisper:large-v3-turbo/cuda/float16` | 0.706 | 0.224 | 41.78 | `—` | skipped | skipped | `—` | skipped | asr reused from identical local whisper checkpoint (large-v3-turbo/cuda/float16) to avoid FP16 re-run drift |
+| `fleurs_bn_1599` | `hybrid` | `bn` | 9.24 | `whisper:large-v3-turbo/cuda/float16` | 0.923 | 0.286 | 86.82 | `—` | skipped | skipped | `—` | skipped | asr reused from identical local whisper checkpoint (large-v3-turbo/cuda/float16) to avoid FP16 re-run drift |
+| `fleurs_bn_1611` | `hybrid` | `bn` | 11.94 | `whisper:large-v3-turbo/cuda/float16` | 0.706 | 0.224 | 38.25 | `—` | skipped | skipped | `—` | skipped | asr reused from identical local whisper checkpoint (large-v3-turbo/cuda/float16) to avoid FP16 re-run drift |
 | `fleurs_bn_1566` | `hybrid` | `bn` | 12.54 | `whisper:large-v3-turbo/cuda/float16` | 0.889 | 0.287 | 58.20 | `—` | skipped | skipped | `—` | skipped | asr reused from identical local whisper checkpoint (large-v3-turbo/cuda/float16) to avoid FP16 re-run drift |
 | `fleurs_bn_1585` | `hybrid` | `bn` | 14.04 | `whisper:large-v3-turbo/cuda/float16` | 0.591 | 0.252 | 42.50 | `—` | skipped | skipped | `—` | skipped | asr reused from identical local whisper checkpoint (large-v3-turbo/cuda/float16) to avoid FP16 re-run drift |
 | `fleurs_bn_1513` | `hybrid` | `bn` | 7.68 | `whisper:large-v3-turbo/cuda/float16` | 0.917 | 0.269 | 100.00 | `—` | skipped | skipped | `—` | skipped | asr reused from identical local whisper checkpoint (large-v3-turbo/cuda/float16) to avoid FP16 re-run drift |
-| `fleurs_bn_1621` | `hybrid` | `bn` | 11.28 | `whisper:large-v3-turbo/cuda/float16` | 1.000 | 0.350 | 54.69 | `—` | skipped | skipped | `—` | skipped | asr reused from identical local whisper checkpoint (large-v3-turbo/cuda/float16) to avoid FP16 re-run drift |
+| `fleurs_bn_1621` | `hybrid` | `bn` | 11.28 | `whisper:large-v3-turbo/cuda/float16` | 1.000 | 0.350 | 62.03 | `—` | skipped | skipped | `—` | skipped | asr reused from identical local whisper checkpoint (large-v3-turbo/cuda/float16) to avoid FP16 re-run drift |
 | `fleurs_bn_1521` | `hybrid` | `bn` | 7.68 | `whisper:large-v3-turbo/cuda/float16` | 0.889 | 0.220 | 49.17 | `—` | skipped | skipped | `—` | skipped | asr reused from identical local whisper checkpoint (large-v3-turbo/cuda/float16) to avoid FP16 re-run drift |
 | `fleurs_bn_1593` | `hybrid` | `bn` | 10.50 | `whisper:large-v3-turbo/cuda/float16` | 0.706 | 0.271 | 55.66 | `—` | skipped | skipped | `—` | skipped | asr reused from identical local whisper checkpoint (large-v3-turbo/cuda/float16) to avoid FP16 re-run drift |
-| `fleurs_bn_1595` | `hybrid` | `bn` | 13.68 | `whisper:large-v3-turbo/cuda/float16` | 0.850 | 0.364 | 64.82 | `—` | skipped | skipped | `—` | skipped | asr reused from identical local whisper checkpoint (large-v3-turbo/cuda/float16) to avoid FP16 re-run drift |
+| `fleurs_bn_1595` | `hybrid` | `bn` | 13.68 | `whisper:large-v3-turbo/cuda/float16` | 0.850 | 0.364 | 64.63 | `—` | skipped | skipped | `—` | skipped | asr reused from identical local whisper checkpoint (large-v3-turbo/cuda/float16) to avoid FP16 re-run drift |
 | `fleurs_bn_1572` | `hybrid` | `bn` | 6.18 | `whisper:large-v3-turbo/cuda/float16` | 0.909 | 0.197 | 70.67 | `—` | skipped | skipped | `—` | skipped | asr reused from identical local whisper checkpoint (large-v3-turbo/cuda/float16) to avoid FP16 re-run drift |
 | `fleurs_bn_1579` | `hybrid` | `bn` | 16.92 | `whisper:large-v3-turbo/cuda/float16` | 0.889 | 0.494 | 51.65 | `—` | skipped | skipped | `—` | skipped | asr reused from identical local whisper checkpoint (large-v3-turbo/cuda/float16) to avoid FP16 re-run drift |
 | `fleurs_bn_1530` | `hybrid` | `bn` | 8.82 | `whisper:large-v3-turbo/cuda/float16` | 0.667 | 0.198 | 62.12 | `—` | skipped | skipped | `—` | skipped | asr reused from identical local whisper checkpoint (large-v3-turbo/cuda/float16) to avoid FP16 re-run drift |
 | `fleurs_bn_1598` | `hybrid` | `bn` | 10.56 | `whisper:large-v3-turbo/cuda/float16` | 0.750 | 0.217 | 81.71 | `—` | skipped | skipped | `—` | skipped | asr reused from identical local whisper checkpoint (large-v3-turbo/cuda/float16) to avoid FP16 re-run drift |
-| `fleurs_bn_1596` | `hybrid` | `bn` | 8.28 | `whisper:large-v3-turbo/cuda/float16` | 1.083 | 0.269 | 63.98 | `—` | skipped | skipped | `—` | skipped | asr reused from identical local whisper checkpoint (large-v3-turbo/cuda/float16) to avoid FP16 re-run drift |
+| `fleurs_bn_1596` | `hybrid` | `bn` | 8.28 | `whisper:large-v3-turbo/cuda/float16` | 1.083 | 0.269 | 66.34 | `—` | skipped | skipped | `—` | skipped | asr reused from identical local whisper checkpoint (large-v3-turbo/cuda/float16) to avoid FP16 re-run drift |
 | `fleurs_bn_1652` | `hybrid` | `bn` | 6.12 | `whisper:large-v3-turbo/cuda/float16` | 1.000 | 0.250 | 79.60 | `—` | skipped | skipped | `—` | skipped | asr reused from identical local whisper checkpoint (large-v3-turbo/cuda/float16) to avoid FP16 re-run drift |
 | `fleurs_bn_1622` | `hybrid` | `bn` | 8.28 | `whisper:large-v3-turbo/cuda/float16` | 1.111 | 0.381 | 80.52 | `—` | skipped | skipped | `—` | skipped | asr reused from identical local whisper checkpoint (large-v3-turbo/cuda/float16) to avoid FP16 re-run drift |
 | `fleurs_bn_1570` | `hybrid` | `bn` | 7.62 | `whisper:large-v3-turbo/cuda/float16` | 0.556 | 0.250 | 29.75 | `—` | skipped | skipped | `—` | skipped | asr reused from identical local whisper checkpoint (large-v3-turbo/cuda/float16) to avoid FP16 re-run drift |
 | `fleurs_or_1594` | `hybrid` | `or` | 10.08 | `whisper` | unavail | unavail | 56.90 | `—` | skipped | skipped | `—` | skipped | faster-whisper does not support Odia ('or'); requires indic-conformer-600m (gated HF weights) |
 | `fleurs_or_1516` | `hybrid` | `or` | 9.96 | `whisper` | unavail | unavail | 39.87 | `—` | skipped | skipped | `—` | skipped | faster-whisper does not support Odia ('or'); requires indic-conformer-600m (gated HF weights) |
-| `fleurs_or_1532` | `hybrid` | `or` | 14.82 | `whisper` | unavail | unavail | 50.56 | `—` | skipped | skipped | `—` | skipped | faster-whisper does not support Odia ('or'); requires indic-conformer-600m (gated HF weights) |
+| `fleurs_or_1532` | `hybrid` | `or` | 14.82 | `whisper` | unavail | unavail | 43.83 | `—` | skipped | skipped | `—` | skipped | faster-whisper does not support Odia ('or'); requires indic-conformer-600m (gated HF weights) |
 | `fleurs_or_1621` | `hybrid` | `or` | 8.94 | `whisper` | unavail | unavail | 61.32 | `—` | skipped | skipped | `—` | skipped | faster-whisper does not support Odia ('or'); requires indic-conformer-600m (gated HF weights) |
 | `fleurs_or_1609` | `hybrid` | `or` | 7.86 | `whisper` | unavail | unavail | 50.66 | `—` | skipped | skipped | `—` | skipped | faster-whisper does not support Odia ('or'); requires indic-conformer-600m (gated HF weights) |
 | `fleurs_or_1555` | `hybrid` | `or` | 8.16 | `whisper` | unavail | unavail | 56.63 | `—` | skipped | skipped | `—` | skipped | faster-whisper does not support Odia ('or'); requires indic-conformer-600m (gated HF weights) |
 | `fleurs_or_1571` | `hybrid` | `or` | 9.66 | `whisper` | unavail | unavail | 53.09 | `—` | skipped | skipped | `—` | skipped | faster-whisper does not support Odia ('or'); requires indic-conformer-600m (gated HF weights) |
 | `fleurs_or_1603` | `hybrid` | `or` | 10.68 | `whisper` | unavail | unavail | 52.43 | `—` | skipped | skipped | `—` | skipped | faster-whisper does not support Odia ('or'); requires indic-conformer-600m (gated HF weights) |
-| `fleurs_or_1645` | `hybrid` | `or` | 7.38 | `whisper` | unavail | unavail | 41.61 | `—` | skipped | skipped | `—` | skipped | faster-whisper does not support Odia ('or'); requires indic-conformer-600m (gated HF weights) |
+| `fleurs_or_1645` | `hybrid` | `or` | 7.38 | `whisper` | unavail | unavail | 40.53 | `—` | skipped | skipped | `—` | skipped | faster-whisper does not support Odia ('or'); requires indic-conformer-600m (gated HF weights) |
 | `fleurs_or_1553` | `hybrid` | `or` | 9.60 | `whisper` | unavail | unavail | 53.64 | `—` | skipped | skipped | `—` | skipped | faster-whisper does not support Odia ('or'); requires indic-conformer-600m (gated HF weights) |
 | `fleurs_or_1641` | `hybrid` | `or` | 13.26 | `whisper` | unavail | unavail | 47.51 | `—` | skipped | skipped | `—` | skipped | faster-whisper does not support Odia ('or'); requires indic-conformer-600m (gated HF weights) |
 | `fleurs_or_1608` | `hybrid` | `or` | 16.08 | `whisper` | unavail | unavail | 65.90 | `—` | skipped | skipped | `—` | skipped | faster-whisper does not support Odia ('or'); requires indic-conformer-600m (gated HF weights) |
-| `fleurs_or_1643` | `hybrid` | `or` | 17.70 | `whisper` | unavail | unavail | 54.59 | `—` | skipped | skipped | `—` | skipped | faster-whisper does not support Odia ('or'); requires indic-conformer-600m (gated HF weights) |
+| `fleurs_or_1643` | `hybrid` | `or` | 17.70 | `whisper` | unavail | unavail | 37.05 | `—` | skipped | skipped | `—` | skipped | faster-whisper does not support Odia ('or'); requires indic-conformer-600m (gated HF weights) |
 | `fleurs_or_1610` | `hybrid` | `or` | 11.40 | `whisper` | unavail | unavail | 61.71 | `—` | skipped | skipped | `—` | skipped | faster-whisper does not support Odia ('or'); requires indic-conformer-600m (gated HF weights) |
 | `fleurs_or_1533` | `hybrid` | `or` | 8.88 | `whisper` | unavail | unavail | 50.83 | `—` | skipped | skipped | `—` | skipped | faster-whisper does not support Odia ('or'); requires indic-conformer-600m (gated HF weights) |
-| `fleurs_or_1649` | `hybrid` | `or` | 15.30 | `whisper` | unavail | unavail | 57.13 | `—` | skipped | skipped | `—` | skipped | faster-whisper does not support Odia ('or'); requires indic-conformer-600m (gated HF weights) |
+| `fleurs_or_1649` | `hybrid` | `or` | 15.30 | `whisper` | unavail | unavail | 61.45 | `—` | skipped | skipped | `—` | skipped | faster-whisper does not support Odia ('or'); requires indic-conformer-600m (gated HF weights) |
 | `fleurs_or_1622` | `hybrid` | `or` | 6.54 | `whisper` | unavail | unavail | 100.00 | `—` | skipped | skipped | `—` | skipped | faster-whisper does not support Odia ('or'); requires indic-conformer-600m (gated HF weights) |
-| `fleurs_or_1512` | `hybrid` | `or` | 14.52 | `whisper` | unavail | unavail | 86.05 | `—` | skipped | skipped | `—` | skipped | faster-whisper does not support Odia ('or'); requires indic-conformer-600m (gated HF weights) |
-| `fleurs_or_1611` | `hybrid` | `or` | 14.94 | `whisper` | unavail | unavail | 58.03 | `—` | skipped | skipped | `—` | skipped | faster-whisper does not support Odia ('or'); requires indic-conformer-600m (gated HF weights) |
+| `fleurs_or_1512` | `hybrid` | `or` | 14.52 | `whisper` | unavail | unavail | 77.42 | `—` | skipped | skipped | `—` | skipped | faster-whisper does not support Odia ('or'); requires indic-conformer-600m (gated HF weights) |
+| `fleurs_or_1611` | `hybrid` | `or` | 14.94 | `whisper` | unavail | unavail | 51.70 | `—` | skipped | skipped | `—` | skipped | faster-whisper does not support Odia ('or'); requires indic-conformer-600m (gated HF weights) |
 | `fleurs_or_1569` | `hybrid` | `or` | 8.46 | `whisper` | unavail | unavail | 55.43 | `—` | skipped | skipped | `—` | skipped | faster-whisper does not support Odia ('or'); requires indic-conformer-600m (gated HF weights) |
 | `fleurs_or_1658` | `hybrid` | `or` | 9.72 | `whisper` | unavail | unavail | 50.55 | `—` | skipped | skipped | `—` | skipped | faster-whisper does not support Odia ('or'); requires indic-conformer-600m (gated HF weights) |
 | `fleurs_or_1633` | `hybrid` | `or` | 11.28 | `whisper` | unavail | unavail | 59.87 | `—` | skipped | skipped | `—` | skipped | faster-whisper does not support Odia ('or'); requires indic-conformer-600m (gated HF weights) |
 | `fleurs_or_1607` | `hybrid` | `or` | 5.52 | `whisper` | unavail | unavail | 31.71 | `—` | skipped | skipped | `—` | skipped | faster-whisper does not support Odia ('or'); requires indic-conformer-600m (gated HF weights) |
 | `fleurs_or_1530` | `hybrid` | `or` | 8.52 | `whisper` | unavail | unavail | 47.85 | `—` | skipped | skipped | `—` | skipped | faster-whisper does not support Odia ('or'); requires indic-conformer-600m (gated HF weights) |
-| `fleurs_or_1585` | `hybrid` | `or` | 11.76 | `whisper` | unavail | unavail | 48.52 | `—` | skipped | skipped | `—` | skipped | faster-whisper does not support Odia ('or'); requires indic-conformer-600m (gated HF weights) |
+| `fleurs_or_1585` | `hybrid` | `or` | 11.76 | `whisper` | unavail | unavail | 42.48 | `—` | skipped | skipped | `—` | skipped | faster-whisper does not support Odia ('or'); requires indic-conformer-600m (gated HF weights) |
 
 ## Reproducibility
 
 ```bash
-vaaniflow-bench run --manifest benchmarks/data/fleurs_n25/manifest.json --profiles offline,hybrid --allow-cloud --warmup-asr --whisper-model large-v3-turbo --stages asr,mt --title 'VaaniFlow Real Speech Benchmark: Offline vs. Hybrid (FLEURS n=25, large-v3-turbo, RTX 4050)' --out-json benchmarks/reports/fleurs-n25-large-v3-turbo-gpu.json --out-md benchmarks/reports/fleurs-n25-large-v3-turbo-gpu.md
+WHISPER_DEVICE=cuda WHISPER_COMPUTE_TYPE=float16 vaaniflow-bench run --manifest benchmarks/data/fleurs_n25/manifest.json --profiles offline,hybrid --allow-cloud --warmup-asr --whisper-model large-v3-turbo --stages asr,mt --title 'VaaniFlow Real Speech Benchmark: Offline vs. Hybrid (FLEURS n=25, large-v3-turbo, RTX 4050)' --out-json benchmarks/reports/fleurs-n25-large-v3-turbo-gpu.json --out-md benchmarks/reports/fleurs-n25-large-v3-turbo-gpu.md
 ```
 
 ## Methodology
@@ -362,7 +364,8 @@ vaaniflow-bench run --manifest benchmarks/data/fleurs_n25/manifest.json --profil
 - RTF = wall-clock processing_seconds / audio_duration_seconds (lower is faster; <1.0x is faster than real time).
 - Aggregate dispersion table reports sample std and deterministic percentile bootstrap 95% CI (1,000 resamples, seed=42) for slices with n >= 5.
 - CUDA warmup enabled (warmup_asr=True): one untimed beam_size=1 pass ran before the first timed Whisper clip so cold-start kernel JIT does not inflate the first language's RTF.
-- Local ASR reuse enabled (reuse_identical_asr=True): identical local Whisper checkpoints share cached per-clip ASR outputs across profiles to eliminate non-deterministic FP16 drift.
+- Local ASR reuse enabled (reuse_identical_asr=True): identical local Whisper checkpoints share cached per-clip ASR outputs across profiles to eliminate non-deterministic FP16 drift; cached ASR latency is included in each reusing profile's end_to_end_latency_s and end_to_end_rtf.
+- One-time Whisper model load and optional CUDA warmup time are excluded from per-clip end_to_end_latency_s / end_to_end_rtf so cold-start overhead does not inflate the first clip.
 
 ## Honest Limitations & Unverified Items
 

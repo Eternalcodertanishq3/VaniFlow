@@ -458,6 +458,7 @@ class BenchmarkRunner:
         self._whisper_cache: dict[tuple[str, ...], tuple[Any | None, str | None, str | None]] = {}
         self._whisper_warmed: set[str] = set()
         self._asr_result_cache: dict[tuple[str, str], dict[str, Any]] = {}
+        self._peak_nvidia_smi_mb: float | None = None
         self._demucs_preserver: DemucsAmbientPreserver | None = None
         self._demucs_source_label: str | None = None
         self._demucs_error: str | None = None
@@ -536,8 +537,16 @@ class BenchmarkRunner:
             res = (model, label, None)
         except Exception as exc:
             res = (None, None, _safe_err(exc))
+        self._record_nvidia_smi_peak()
         self._whisper_cache[cache_key] = res
         return res
+
+    def _record_nvidia_smi_peak(self) -> float | None:
+        smi_mb = _get_nvidia_smi_used_mb()
+        if smi_mb is not None:
+            if self._peak_nvidia_smi_mb is None or smi_mb > self._peak_nvidia_smi_mb:
+                self._peak_nvidia_smi_mb = smi_mb
+        return self._peak_nvidia_smi_mb
 
     def _get_demucs_preserver(
         self,
@@ -613,14 +622,15 @@ class BenchmarkRunner:
         result: ClipBenchmarkResult,
         *,
         profile_offline: bool = True,
-    ) -> None:
+    ) -> tuple[float, float]:
+        """Run ASR and return (untimed_setup_overhead_s, reused_asr_latency_s)."""
         if media_path is None or not media_path.is_file():
             reason = "no media_path provided" if media_path is None else f"media file not found: {media_path.name}"
             result.wer = MetricValue.skipped(reason, unit="ratio")
             result.cer = MetricValue.skipped(reason, unit="ratio")
             result.asr_rtf = MetricValue.skipped(reason, unit="x")
             result.notes.append(f"asr skipped: {reason}")
-            return
+            return (0.0, 0.0)
 
         if clip.is_synthetic_media and clip.reference_transcript is None:
             reason = "synthetic non-speech stem probe (skipped ASR to avoid hallucination metrics)"
@@ -628,7 +638,7 @@ class BenchmarkRunner:
             result.cer = MetricValue.skipped(reason, unit="ratio")
             result.asr_rtf = MetricValue.skipped(reason, unit="x")
             result.notes.append(reason)
-            return
+            return (0.0, 0.0)
 
         if profile in (BenchProfile.HYBRID, BenchProfile.CLOUD) and self.options.allow_cloud and not profile_offline:
             if (self._cfg.assemblyai_api_key or os.environ.get("ASSEMBLYAI_API_KEY", "")).strip():
@@ -641,7 +651,7 @@ class BenchmarkRunner:
                 )
                 result.asr_rtf = MetricValue.skipped("live cloud ASR skipped", unit="x")
                 result.notes.append("cloud ASR key detected but live batch call skipped")
-                return
+                return (0.0, 0.0)
 
         if clip.language == BenchLanguage.OR:
             reason = "faster-whisper does not support Odia ('or'); requires indic-conformer-600m (gated HF weights)"
@@ -650,13 +660,15 @@ class BenchmarkRunner:
             result.cer = MetricValue.unavailable(reason, unit="ratio")
             result.asr_rtf = MetricValue.unavailable(reason, unit="x")
             result.notes.append(reason)
-            return
+            return (0.0, 0.0)
 
+        t_load_start = time.perf_counter()
         model, label, err = await asyncio.to_thread(
             self._get_whisper_model,
             self.options.whisper_model,
             offline=profile_offline,
         )
+        load_overhead_s = time.perf_counter() - t_load_start
         if model is None:
             reason = err or "whisper unavailable"
             result.asr_provider = "whisper"
@@ -664,7 +676,7 @@ class BenchmarkRunner:
             result.cer = MetricValue.unavailable(reason, unit="ratio")
             result.asr_rtf = MetricValue.unavailable(reason, unit="x")
             result.notes.append(f"asr unavailable: {reason}")
-            return
+            return (load_overhead_s, 0.0)
 
         result.asr_provider = "whisper"
         result.asr_model = label
@@ -685,9 +697,11 @@ class BenchmarkRunner:
             result.notes.append(
                 f"asr reused from identical local whisper checkpoint ({label}) to avoid FP16 re-run drift"
             )
-            return
+            reused_s = float(cached["asr_latency_s"]) if cached["asr_latency_s"] is not None else 0.0
+            return (load_overhead_s, reused_s)
 
-        def _transcribe_sync() -> tuple[str, float]:
+        def _transcribe_sync() -> tuple[str, float, float]:
+            t_sync_start = time.perf_counter()
             from vaaniflow.providers.transcription.whisper_provider import _build_initial_prompt
 
             initial_prompt = _build_initial_prompt(lang_hint) if lang_hint else None
@@ -705,6 +719,7 @@ class BenchmarkRunner:
                     break
                 self._whisper_warmed.add(warm_key)
             t0 = time.perf_counter()
+            setup_s = t0 - t_sync_start
             segments, _info = model.transcribe(
                 str(media_path),
                 language=lang_hint,
@@ -729,10 +744,10 @@ class BenchmarkRunner:
                 )
                 text = " ".join(seg.text.strip() for seg in segments if seg.text.strip()).strip()
             elapsed = time.perf_counter() - t0
-            return text, elapsed
+            return text, elapsed, setup_s
 
         try:
-            hyp, elapsed_s = await asyncio.to_thread(_transcribe_sync)
+            hyp, elapsed_s, warmup_s = await asyncio.to_thread(_transcribe_sync)
             result.asr_hypothesis = hyp
             result.asr_latency_s = round(elapsed_s, 4)
             if audio_duration_s and audio_duration_s > 0:
@@ -764,11 +779,13 @@ class BenchmarkRunner:
                     "cer_edits": result.cer_edits,
                     "cer_ref_len": result.cer_ref_len,
                 }
+            return (load_overhead_s + warmup_s, 0.0)
         except Exception as exc:
             msg = _safe_err(exc)
             result.errors.append(f"asr: {msg}")
             result.wer = MetricValue.error(msg, unit="ratio")
             result.cer = MetricValue.error(msg, unit="ratio")
+            return (load_overhead_s, 0.0)
 
     async def _run_mt(
         self,
@@ -1044,6 +1061,7 @@ class BenchmarkRunner:
         """Run all selected profiles/stages across the manifest and assemble a BenchmarkReport."""
         self._asr_result_cache.clear()
         self._whisper_warmed.clear()
+        self._peak_nvidia_smi_mb = None
         if importlib.util.find_spec("torch") is not None:
             try:
                 import torch
@@ -1052,6 +1070,7 @@ class BenchmarkRunner:
                     torch.cuda.reset_peak_memory_stats()
             except Exception:
                 pass
+        self._record_nvidia_smi_peak()
         base_dir = manifest_path.parent if manifest_path is not None else None
         selected_clips = [
             c for c in manifest.clips if self.options.languages is None or c.language in self.options.languages
@@ -1090,6 +1109,8 @@ class BenchmarkRunner:
                     )
 
                     t_clip_start = time.perf_counter()
+                    asr_overhead_s = 0.0
+                    asr_reused_s = 0.0
                     if "separation" in self.options.stages and sep_backend != "none":
                         await self._run_separation(
                             clip,
@@ -1102,7 +1123,7 @@ class BenchmarkRunner:
                         )
                     if "asr" in self.options.stages:
                         if sep_backend == clip_backends[0]:
-                            await self._run_asr(
+                            asr_overhead_s, asr_reused_s = await self._run_asr(
                                 clip,
                                 profile,
                                 media_path,
@@ -1126,7 +1147,7 @@ class BenchmarkRunner:
                     if "timing" in self.options.stages:
                         self._run_timing_probe(clip, audio_dur_s, rec)
 
-                    elapsed_clip = time.perf_counter() - t_clip_start
+                    elapsed_clip = max(0.0, (time.perf_counter() - t_clip_start) - asr_overhead_s + asr_reused_s)
                     rec.end_to_end_latency_s = round(elapsed_clip, 4)
                     if audio_dur_s and audio_dur_s > 0:
                         e2e_rtf = compute_rtf(elapsed_clip, audio_dur_s)
@@ -1134,6 +1155,9 @@ class BenchmarkRunner:
                             rec.end_to_end_rtf = MetricValue.measured(e2e_rtf, unit="x")
 
                     results.append(rec)
+                    if asr_overhead_s > 0.05:
+                        self._record_nvidia_smi_peak()
+            self._record_nvidia_smi_peak()
 
         git_sha, git_dirty = get_git_metadata()
         aggregates = aggregate_results(results)
@@ -1146,7 +1170,9 @@ class BenchmarkRunner:
         peak_alloc, peak_res, smi_used = _capture_peak_vram_gb()
         hw.peak_vram_allocated_gb = peak_alloc
         hw.peak_vram_reserved_gb = peak_res
-        hw.nvidia_smi_used_mb = smi_used
+        if smi_used is not None and (self._peak_nvidia_smi_mb is None or smi_used > self._peak_nvidia_smi_mb):
+            self._peak_nvidia_smi_mb = smi_used
+        hw.nvidia_smi_used_mb = self._peak_nvidia_smi_mb
 
         methodology = [
             "WER/CER use Unicode NFC normalization preserving Indic combining marks (categories L*, M*, N*); "
@@ -1173,8 +1199,13 @@ class BenchmarkRunner:
         if self.options.reuse_identical_asr:
             methodology.append(
                 "Local ASR reuse enabled (reuse_identical_asr=True): identical local Whisper checkpoints share cached "
-                "per-clip ASR outputs across profiles to eliminate non-deterministic FP16 drift."
+                "per-clip ASR outputs across profiles to eliminate non-deterministic FP16 drift; cached ASR latency is "
+                "included in each reusing profile's end_to_end_latency_s and end_to_end_rtf."
             )
+        methodology.append(
+            "One-time Whisper model load and optional CUDA warmup time are excluded from per-clip "
+            "end_to_end_latency_s / end_to_end_rtf so cold-start overhead does not inflate the first clip."
+        )
         limitations = [
             "Any skipped or unavailable metric reflects genuinely missing real media, gated model weights "
             "(e.g., AI4Bharat IndicConformer / IndicTrans2 / IndicParler), unsupported language pairs "

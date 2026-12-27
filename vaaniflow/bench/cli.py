@@ -197,9 +197,11 @@ def _cmd_run(args: argparse.Namespace, argv_raw: Sequence[str] | None) -> int:
         os.environ["HF_HUB_OFFLINE"] = "1"
         os.environ["TRANSFORMERS_OFFLINE"] = "1"
 
-    cmd_str = (
-        redact_sensitive_text("vaaniflow-bench " + " ".join(shlex.quote(a) for a in argv_raw)) if argv_raw else None
-    )
+    env_prefix = [
+        f"{k}={shlex.quote(os.environ[k])}" for k in ("WHISPER_DEVICE", "WHISPER_COMPUTE_TYPE") if os.environ.get(k)
+    ]
+    cmd_parts = env_prefix + ["vaaniflow-bench"] + [shlex.quote(a) for a in argv_raw] if argv_raw else []
+    cmd_str = redact_sensitive_text(" ".join(cmd_parts)) if cmd_parts else None
     options = BenchRunOptions(
         profiles=profiles,
         languages=languages,
@@ -260,6 +262,8 @@ def _cmd_compare(args: argparse.Namespace) -> int:
 
     lines = [
         f"# Benchmark Comparison: `{base.run_id}` vs `{cand.run_id}`",
+        "",
+        "> **Note:** `wer` / `cer` values below are per-clip macro means (see each report's Aggregate table for corpus micro-averaged WER/CER).",
         "",
         "| Language | Metric | Baseline | Candidate | Delta | Status | Direction |",
         "|---|---|---:|---:|---:|---|---|",

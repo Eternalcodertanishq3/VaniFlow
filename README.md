@@ -4,7 +4,7 @@
 
 <p align="center">
   <a href="pyproject.toml"><img src="https://img.shields.io/badge/python-3.11%20%7C%203.12-3B82F6.svg" alt="Python 3.11 | 3.12"></a>
-  <a href="#-running-tests"><img src="https://img.shields.io/badge/tests-663%20collected%20%C2%B7%2084.5%25%20cov-10B981.svg" alt="663 tests collected, 84.5% coverage"></a>
+  <a href="#-running-tests"><img src="https://img.shields.io/badge/tests-665%20collected%20%C2%B7%2084.5%25%20cov-10B981.svg" alt="665 tests collected, 84.5% coverage"></a>
   <a href="#-real-benchmarks-vaaniflow-bench"><img src="https://img.shields.io/badge/benchmarks-FLEURS%20n%3D25%2Flang-0F766E.svg" alt="FLEURS n=25/lang benchmarks"></a>
   <a href="pyproject.toml"><img src="https://img.shields.io/badge/version-2.0.0-F59E0B.svg" alt="Version 2.0.0"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-EAB308.svg" alt="License: MIT"></a>
@@ -52,13 +52,13 @@ Zero fabricated or placeholder numbers. Every value below comes from real parall
 
 | Language | `medium` WER (micro) | `large-v3-turbo` WER (micro) | `medium` CER (micro) | `large-v3-turbo` CER (micro) | `medium` RTF | `large-v3-turbo` RTF | Speedup |
 |---|---:|---:|---:|---:|---:|---:|---:|
-| **English (`en`, n=25)** | 4.91% | **4.52%** | 2.45% | **2.08%** | 0.116× | **0.088×** | **1.32× faster** |
-| **Hindi (`hi`, n=25)** | 34.26% | **27.87%** | 12.70% | **9.03%** | 0.274× | **0.121×** | **2.26× faster** |
-| **Tamil (`ta`, n=25)** | **49.00%** | 66.33% | **12.13%** | 18.71% | 0.422× | **0.169×** | **2.50× faster** |
-| **Bengali (`bn`, n=25)** | 111.02% | **83.20%** | 61.69% | **31.84%** | 0.878× | **0.148×** | **5.93× faster** |
+| **English (`en`, n=25)** | 4.91% | **4.52%** | 2.45% | **2.08%** | 0.149× | **0.101×** | **1.48× faster** |
+| **Hindi (`hi`, n=25)** | 34.26% | **27.87%** | 12.70% | **9.03%** | 0.325× | **0.152×** | **2.14× faster** |
+| **Tamil (`ta`, n=25)** | **50.67%** | 64.00% | **13.66%** | 22.01% | 0.558× | **0.226×** | **2.46× faster** |
+| **Bengali (`bn`, n=25)** | 108.14% | **83.20%** | 58.43% | **31.84%** | 1.033× | **0.182×** | **5.68× faster** |
 | **Odia (`or`, n=25)** | *unavail* | *unavail* | *unavail* | *unavail* | — | — | Needs gated `IndicConformer-600M` |
 
-*Peak GPU memory (`nvidia-smi`): `2368 MiB` (`large-v3-turbo`) / `2222 MiB` (`medium`) — fits comfortably in **6 GB VRAM**. Notice the honest Tamil trade-off: `large-v3-turbo`'s 4-layer decoder is **1.3×–5.9× faster** and improves `en`/`hi`/`bn`, while `medium`'s 32-layer decoder remains more accurate on agglutinative Tamil (`ta`).*
+*Peak GPU memory (`nvidia-smi`, sampled before/during/after run): `2381 MiB` (`large-v3-turbo`) / `2253 MiB` (`medium`) — fits comfortably in **6 GB VRAM**. Cold model load & CUDA warmup are excluded from per-clip `end_to_end_rtf`, and reused local ASR latency is included in hybrid `end_to_end_rtf` (`0.27×–0.43×`). Notice the honest Tamil trade-off: `large-v3-turbo`'s 4-layer decoder is **1.5×–5.7× faster** and improves `en`/`hi`/`bn`, while `medium`'s 32-layer decoder remains more accurate on agglutinative Tamil (`ta`).*
 
 <p align="center">
   <img src="benchmarks/reports/charts/fleurs_n25_medium_vs_turbo.png" alt="Whisper medium vs large-v3-turbo accuracy and speedup comparison on FLEURS n=25" width="100%">
@@ -68,11 +68,11 @@ Zero fabricated or placeholder numbers. Every value below comes from real parall
 
 | Direction | Clips Scored | Mean chrF++ (0–100) | 95% Bootstrap CI | Mean Latency | Offline `IndicTrans2` |
 |---|---:|---:|---:|---:|---|
-| **`en → hi`** | 19 / 25 *(6 HTTP 500s)* | **60.94** | `[53.26, 68.46]` | 2,240 ms *(incl. retries)* | *unavail (gated `HF_TOKEN`)* |
-| **`hi → en`** | 25 / 25 | **56.73** | `[51.04, 61.83]` | 1,105 ms | *unavail (gated `HF_TOKEN`)* |
-| **`ta → en`** | 25 / 25 | **52.15** | `[47.85, 56.80]` | 1,117 ms | *unavail (gated `HF_TOKEN`)* |
-| **`bn → en`** | 25 / 25 | **61.22** | `[54.12, 68.07]` | 1,110 ms | *unavail (gated `HF_TOKEN`)* |
-| **`or → en`** | 25 / 25 | **55.70** | `[51.03, 61.23]` | 1,126 ms | *unavail (gated `HF_TOKEN`)* |
+| **`en → hi`** | 15 / 25 *(10 HTTP 500s)* | **53.65** | `[46.15, 61.75]` | 1,851 ms *(incl. retries)* | *unavail (gated `HF_TOKEN`)* |
+| **`hi → en`** | 25 / 25 | **57.51** | `[52.62, 62.03]` | 1,224 ms | *unavail (gated `HF_TOKEN`)* |
+| **`ta → en`** | 25 / 25 | **52.97** | `[48.89, 57.35]` | 1,153 ms | *unavail (gated `HF_TOKEN`)* |
+| **`bn → en`** | 25 / 25 | **61.64** | `[54.68, 68.40]` | 1,091 ms | *unavail (gated `HF_TOKEN`)* |
+| **`or → en`** | 25 / 25 | **54.01** | `[49.20, 59.80]` | 1,148 ms | *unavail (gated `HF_TOKEN`)* |
 
 - Full reports & reproduction commands: [`benchmarks/README.md`](benchmarks/README.md) · [`fleurs-n25-large-v3-turbo-gpu.md`](benchmarks/reports/fleurs-n25-large-v3-turbo-gpu.md) · [`fleurs-n25-medium-vs-turbo.md`](benchmarks/reports/fleurs-n25-medium-vs-turbo.md) · [`fleurs-offline-vs-hybrid-gpu.md` (pilot `n=5`)](benchmarks/reports/fleurs-offline-vs-hybrid-gpu.md).
 - Reproduce on GPU: `WHISPER_DEVICE=cuda WHISPER_COMPUTE_TYPE=float16 vaaniflow-bench run --manifest benchmarks/data/fleurs_n25/manifest.json --profiles offline,hybrid --allow-cloud --warmup-asr --whisper-model large-v3-turbo --stages asr,mt`
@@ -180,7 +180,7 @@ cd .. && npm install && npm run build
 
 ## 🧪 Running Tests
 
-The repository contains **663 collected tests** across **52 test files** (`45` unit, `6` integration, `1` Playwright E2E) with **84.49% coverage** on the fast offline suite:
+The repository contains **665 collected tests** across **52 test files** (`45` unit, `6` integration, `1` Playwright E2E) with **84.53% coverage** on the fast offline suite:
 
 ```bash
 # Fast deterministic offline suite (matches CI gate, excludes real-model benchmarks)
@@ -214,7 +214,7 @@ VaniFlow/
 ├── benchmarks/             # vaaniflow-bench docs, FLEURS fetcher, JSON/MD reports, PNG/SVG charts
 ├── assets/                 # Animated SVG hero banner, pipeline flow, architecture diagram, and logo
 ├── scripts/                # Emotion validation & PyInstaller sidecar build helpers
-├── tests/                  # 52 test files (45 unit, 6 integration, 1 e2e; 663 collected tests)
+├── tests/                  # 52 test files (45 unit, 6 integration, 1 e2e; 665 collected tests)
 ├── .github/workflows/      # SHA-pinned ci.yml and release.yml
 ├── pyproject.toml          # Single-source metadata, extras, pytest/ruff/coverage config
 ├── uv.lock                 # Hash-pinned dependency lockfile
@@ -232,7 +232,7 @@ VaniFlow/
 - **MuseTalk lip-sync:** Remains an optional stub/manifest exporter until Phase 10 isolates a Python 3.10 GPU sidecar and replaces non-commercial `face-parse-bisent` (`CelebAMask-HQ`) weights.
 - **Emotion detection:** Rule-based prosodic fallback runs on CPU without neural weights; `indicwav2vec_v1_hindi` is an ASR model whose embeddings use heuristic calibration rather than a labeled Indic SER classifier.
 - **Multi-tenant SSO/RBAC (Phase 10):** Optional OIDC JWT auth, team workspaces, and S3/MinIO object storage are not yet implemented.
-- **Sarvam `en→hi` transient 500s:** During the `n=25` benchmark run, 6 of 25 `en→hi` calls returned transient HTTP 500 after retry (reported honestly as `n=19/25`), inflating `en→hi` mean latency (`2,240 ms` vs `~1,115 ms` on clean Indic→English calls).
+- **Sarvam `en→hi` transient 500s:** Across the two `n=25` benchmark runs, `hi→en`, `ta→en`, `bn→en`, and `or→en` all succeeded `25/25`, while `en→hi` returned intermittent HTTP 500s after retry (`6/25` first run, `10/25` second run; reported honestly as `n=15/25`), inflating `en→hi` mean latency (`1,851 ms` vs `~1,154 ms` on clean Indic→English calls).
 - **Local Docker daemon note:** Container images and CI workflows are syntax- and policy-verified locally, `bandit`, `pip-audit`, and `cyclonedx-py` SBOM generation execute via `uv tool run`, and Tauri Rust builds/tests pass locally on Windows; full `docker build` / `trivy` / `gitleaks` / `cdxgen` execution runs in GitHub Actions.
 
 ---

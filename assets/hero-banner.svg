@@ -70,7 +70,7 @@
 
     <!-- Floating Animated Indic Script Ribbon (top edge) -->
     <g font-family="system-ui, -apple-system, 'Noto Sans Devanagari', 'Noto Sans Tamil', sans-serif" font-size="14" fill="#CBD5E1" fill-opacity="0.48" letter-spacing="1.5">
-      <text x="1200" y="34">
+      <text x="0" y="34">
         हिन्दी  ·  বাংলা  ·  తెలుగు  ·  मराठी  ·  தமிழ்  ·  ગુજરાતી  ·  ಕನ್ನಡ  ·  മലയാളം  ·  ਪੰਜਾਬੀ  ·  ଓଡ଼ିଆ  ·  English  ·  हिन्दी  ·  বাংলা  ·  తెలుగు  ·  मराठी  ·  தமிழ்  ·  ગુજરાતી  ·  ಕನ್ನಡ  ·  മലയാളം  ·  ਪੰਜਾਬੀ  ·  ଓଡ଼ିଆ  ·  English
         <animate attributeName="x" from="0" to="-980" dur="30s" repeatCount="indefinite"/>
       </text>

@@ -476,6 +476,11 @@ def render_markdown(report: BenchmarkReport) -> str:
     if compared_only:
         lines.append("## Profile Comparison (Measured Deltas)")
         lines.append("")
+        lines.append(
+            "> **Note:** `wer` / `cer` values below are per-clip macro means "
+            "(see Aggregate table above for corpus micro-averaged WER/CER)."
+        )
+        lines.append("")
         lines.append("| Language | Metric | Baseline | Candidate | Delta | Direction |")
         lines.append("|---|---|---:|---:|---:|---|")
         for c in compared_only:

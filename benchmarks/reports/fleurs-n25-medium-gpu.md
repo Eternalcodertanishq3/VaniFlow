@@ -4,15 +4,15 @@
 
 | Field | Value |
 |---|---|
-| Run ID | `00a993117525` |
+| Run ID | `78d4ddd86908` |
 | Schema Version | `1.0.0` |
-| Timestamp (UTC) | `2026-12-27T11:18:16.279173+00:00` |
-| Git Commit | `a94b325 (dirty)` |
+| Timestamp (UTC) | `2026-12-27T11:56:22.562348+00:00` |
+| Git Commit | `c60e0a0 (dirty)` |
 | Dataset | `fleurs-indic-5lang-dev-subset` |
 | Platform | `Windows-10-10.0.26300-SP0` |
 | Python | `3.11.0` |
 | CPU / GPU | `20 cores` / `NVIDIA GeForce RTX 4050 Laptop GPU (6.0 GB VRAM)` |
-| Peak VRAM / GPU Mem | `torch alloc=0.00 GB · torch reserved=0.00 GB · nvidia-smi used=2222 MiB` |
+| Peak VRAM / GPU Mem | `torch alloc=0.00 GB · torch reserved=0.00 GB · nvidia-smi used=2253 MiB` |
 | PyTorch | `2.14.1+cu126` (CUDA=True) |
 | FFmpeg | `ffmpeg version 8.1.2-full_build-www.gyan.dev Copyright (c) 2000-2026 the FFmpeg developers` |
 | Offline Guard | `True` |
@@ -23,28 +23,28 @@
 
 | Profile | Lang | Clips (Synth) | WER (micro) | CER (micro) | chrF++ | SDR Vocals (dB) | SI-SDR Vocals (dB) | SDR Ambient (dB) | Timing Drift (ms) | ASR RTF | Sep RTF |
 |---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
-| `offline` | `bn` | 25 (0) | 1.1102 | 0.6169 | — | — | — | — | — | 0.878x (n=25) | — |
-| `offline` | `en` | 25 (0) | 0.0491 | 0.0245 | — | — | — | — | — | 0.116x (n=25) | — |
-| `offline` | `hi` | 25 (0) | 0.3426 | 0.1270 | — | — | — | — | — | 0.274x (n=25) | — |
+| `offline` | `bn` | 25 (0) | 1.0814 | 0.5843 | — | — | — | — | — | 1.033x (n=25) | — |
+| `offline` | `en` | 25 (0) | 0.0491 | 0.0245 | — | — | — | — | — | 0.149x (n=25) | — |
+| `offline` | `hi` | 25 (0) | 0.3426 | 0.1270 | — | — | — | — | — | 0.325x (n=25) | — |
 | `offline` | `or` | 25 (0) | — | — | — | — | — | — | — | — | — |
-| `offline` | `ta` | 25 (0) | 0.4900 | 0.1213 | — | — | — | — | — | 0.422x (n=25) | — |
+| `offline` | `ta` | 25 (0) | 0.5067 | 0.1366 | — | — | — | — | — | 0.558x (n=25) | — |
 
 ## Dispersion & Bootstrap 95% CI (1,000 resamples, seed=42)
 
 | Profile | Lang | Metric | n | Mean | Std | 95% Bootstrap CI | Median | p95 |
 |---|---|---|---:|---:|---:|---:|---:|---:|
-| `offline` | `bn` | `wer` | 25 | 1.161 | 0.286 | [1.069, 1.280] | 1.111 | 1.520 |
-| `offline` | `bn` | `cer` | 25 | 0.658 | 0.375 | [0.544, 0.810] | 0.580 | 1.209 |
-| `offline` | `bn` | `asr_rtf` | 25 | 0.878x | 0.739x | [0.608, 1.181]x | 0.507x | 2.541x |
+| `offline` | `bn` | `wer` | 25 | 1.095 | 0.157 | [1.040, 1.154] | 1.091 | 1.386 |
+| `offline` | `bn` | `cer` | 25 | 0.578 | 0.117 | [0.533, 0.622] | 0.591 | 0.746 |
+| `offline` | `bn` | `asr_rtf` | 25 | 1.033x | 0.792x | [0.743, 1.345]x | 0.924x | 2.437x |
 | `offline` | `en` | `wer` | 25 | 0.060 | 0.143 | [0.018, 0.124] | 0.000 | 0.172 |
 | `offline` | `en` | `cer` | 25 | 0.033 | 0.078 | [0.009, 0.066] | 0.000 | 0.115 |
-| `offline` | `en` | `asr_rtf` | 25 | 0.116x | 0.023x | [0.107, 0.125]x | 0.111x | 0.160x |
+| `offline` | `en` | `asr_rtf` | 25 | 0.149x | 0.044x | [0.133, 0.166]x | 0.148x | 0.225x |
 | `offline` | `hi` | `wer` | 25 | 0.346 | 0.120 | [0.304, 0.392] | 0.323 | 0.542 |
 | `offline` | `hi` | `cer` | 25 | 0.125 | 0.048 | [0.108, 0.143] | 0.118 | 0.214 |
-| `offline` | `hi` | `asr_rtf` | 25 | 0.274x | 0.050x | [0.255, 0.293]x | 0.279x | 0.348x |
-| `offline` | `ta` | `wer` | 25 | 0.494 | 0.202 | [0.423, 0.572] | 0.444 | 0.807 |
-| `offline` | `ta` | `cer` | 25 | 0.121 | 0.087 | [0.093, 0.158] | 0.098 | 0.273 |
-| `offline` | `ta` | `asr_rtf` | 25 | 0.422x | 0.462x | [0.266, 0.622]x | 0.283x | 1.482x |
+| `offline` | `hi` | `asr_rtf` | 25 | 0.325x | 0.061x | [0.302, 0.348]x | 0.328x | 0.416x |
+| `offline` | `ta` | `wer` | 25 | 0.505 | 0.231 | [0.422, 0.594] | 0.444 | 0.849 |
+| `offline` | `ta` | `cer` | 25 | 0.130 | 0.108 | [0.094, 0.177] | 0.098 | 0.387 |
+| `offline` | `ta` | `asr_rtf` | 25 | 0.558x | 0.579x | [0.377, 0.828]x | 0.397x | 1.673x |
 
 ## Per-Clip Results
 
@@ -100,8 +100,8 @@
 | `fleurs_hi_1615` | `offline` | `hi` | 14.52 | `whisper:medium/cuda/float16` | 0.526 | 0.204 | skipped | `—` | skipped | skipped | `—` | skipped | — |
 | `fleurs_hi_1586` | `offline` | `hi` | 14.64 | `whisper:medium/cuda/float16` | 0.161 | 0.047 | skipped | `—` | skipped | skipped | `—` | skipped | — |
 | `fleurs_hi_1579` | `offline` | `hi` | 11.58 | `whisper:medium/cuda/float16` | 0.314 | 0.145 | skipped | `—` | skipped | skipped | `—` | skipped | — |
-| `fleurs_ta_1644` | `offline` | `ta` | 11.10 | `whisper:medium/cuda/float16` | 0.444 | 0.072 | skipped | `—` | skipped | skipped | `—` | skipped | — |
-| `fleurs_ta_1635` | `offline` | `ta` | 10.68 | `whisper:medium/cuda/float16` | 0.765 | 0.280 | skipped | `—` | skipped | skipped | `—` | skipped | — |
+| `fleurs_ta_1644` | `offline` | `ta` | 11.10 | `whisper:medium/cuda/float16` | 0.333 | 0.059 | skipped | `—` | skipped | skipped | `—` | skipped | — |
+| `fleurs_ta_1635` | `offline` | `ta` | 10.68 | `whisper:medium/cuda/float16` | 1.059 | 0.457 | skipped | `—` | skipped | skipped | `—` | skipped | — |
 | `fleurs_ta_1561` | `offline` | `ta` | 8.04 | `whisper:medium/cuda/float16` | 0.300 | 0.091 | skipped | `—` | skipped | skipped | `—` | skipped | — |
 | `fleurs_ta_1531` | `offline` | `ta` | 6.18 | `whisper:medium/cuda/float16` | 0.556 | 0.097 | skipped | `—` | skipped | skipped | `—` | skipped | — |
 | `fleurs_ta_1621` | `offline` | `ta` | 16.20 | `whisper:medium/cuda/float16` | 0.500 | 0.098 | skipped | `—` | skipped | skipped | `—` | skipped | — |
@@ -111,7 +111,7 @@
 | `fleurs_ta_1598` | `offline` | `ta` | 7.26 | `whisper:medium/cuda/float16` | 0.182 | 0.035 | skipped | `—` | skipped | skipped | `—` | skipped | — |
 | `fleurs_ta_1566` | `offline` | `ta` | 15.12 | `whisper:medium/cuda/float16` | 0.200 | 0.059 | skipped | `—` | skipped | skipped | `—` | skipped | — |
 | `fleurs_ta_1646` | `offline` | `ta` | 9.96 | `whisper:medium/cuda/float16` | 0.500 | 0.074 | skipped | `—` | skipped | skipped | `—` | skipped | — |
-| `fleurs_ta_1616` | `offline` | `ta` | 14.08 | `whisper:medium/cuda/float16` | 0.682 | 0.191 | skipped | `—` | skipped | skipped | `—` | skipped | — |
+| `fleurs_ta_1616` | `offline` | `ta` | 14.08 | `whisper:medium/cuda/float16` | 0.773 | 0.240 | skipped | `—` | skipped | skipped | `—` | skipped | — |
 | `fleurs_ta_1578` | `offline` | `ta` | 4.50 | `whisper:medium/cuda/float16` | 0.857 | 0.158 | skipped | `—` | skipped | skipped | `—` | skipped | — |
 | `fleurs_ta_1607` | `offline` | `ta` | 3.96 | `whisper:medium/cuda/float16` | 0.625 | 0.422 | skipped | `—` | skipped | skipped | `—` | skipped | — |
 | `fleurs_ta_1655` | `offline` | `ta` | 11.88 | `whisper:medium/cuda/float16` | 0.333 | 0.081 | skipped | `—` | skipped | skipped | `—` | skipped | — |
@@ -127,29 +127,29 @@
 | `fleurs_ta_1515` | `offline` | `ta` | 8.52 | `whisper:medium/cuda/float16` | 0.667 | 0.098 | skipped | `—` | skipped | skipped | `—` | skipped | — |
 | `fleurs_bn_1600` | `offline` | `bn` | 18.96 | `whisper:medium/cuda/float16` | 1.000 | 0.592 | skipped | `—` | skipped | skipped | `—` | skipped | — |
 | `fleurs_bn_1592` | `offline` | `bn` | 17.52 | `whisper:medium/cuda/float16` | 0.917 | 0.591 | skipped | `—` | skipped | skipped | `—` | skipped | — |
-| `fleurs_bn_1654` | `offline` | `bn` | 9.48 | `whisper:medium/cuda/float16` | 1.188 | 0.560 | skipped | `—` | skipped | skipped | `—` | skipped | — |
+| `fleurs_bn_1654` | `offline` | `bn` | 9.48 | `whisper:medium/cuda/float16` | 1.562 | 0.890 | skipped | `—` | skipped | skipped | `—` | skipped | — |
 | `fleurs_bn_1601` | `offline` | `bn` | 13.80 | `whisper:medium/cuda/float16` | 1.000 | 0.654 | skipped | `—` | skipped | skipped | `—` | skipped | — |
 | `fleurs_bn_1510` | `offline` | `bn` | 13.62 | `whisper:medium/cuda/float16` | 1.263 | 0.438 | skipped | `—` | skipped | skipped | `—` | skipped | — |
 | `fleurs_bn_1659` | `offline` | `bn` | 8.04 | `whisper:medium/cuda/float16` | 1.000 | 0.534 | skipped | `—` | skipped | skipped | `—` | skipped | — |
 | `fleurs_bn_1642` | `offline` | `bn` | 9.66 | `whisper:medium/cuda/float16` | 1.182 | 0.700 | skipped | `—` | skipped | skipped | `—` | skipped | — |
 | `fleurs_bn_1588` | `offline` | `bn` | 8.88 | `whisper:medium/cuda/float16` | 1.154 | 0.370 | skipped | `—` | skipped | skipped | `—` | skipped | — |
 | `fleurs_bn_1599` | `offline` | `bn` | 9.24 | `whisper:medium/cuda/float16` | 1.000 | 0.571 | skipped | `—` | skipped | skipped | `—` | skipped | — |
-| `fleurs_bn_1611` | `offline` | `bn` | 11.94 | `whisper:medium/cuda/float16` | 1.000 | 0.551 | skipped | `—` | skipped | skipped | `—` | skipped | — |
+| `fleurs_bn_1611` | `offline` | `bn` | 11.94 | `whisper:medium/cuda/float16` | 0.941 | 0.757 | skipped | `—` | skipped | skipped | `—` | skipped | — |
 | `fleurs_bn_1566` | `offline` | `bn` | 12.54 | `whisper:medium/cuda/float16` | 0.889 | 0.472 | skipped | `—` | skipped | skipped | `—` | skipped | — |
-| `fleurs_bn_1585` | `offline` | `bn` | 14.04 | `whisper:medium/cuda/float16` | 0.955 | 0.580 | skipped | `—` | skipped | skipped | `—` | skipped | — |
+| `fleurs_bn_1585` | `offline` | `bn` | 14.04 | `whisper:medium/cuda/float16` | 0.955 | 0.603 | skipped | `—` | skipped | skipped | `—` | skipped | — |
 | `fleurs_bn_1513` | `offline` | `bn` | 7.68 | `whisper:medium/cuda/float16` | 1.167 | 0.603 | skipped | `—` | skipped | skipped | `—` | skipped | — |
-| `fleurs_bn_1621` | `offline` | `bn` | 11.28 | `whisper:medium/cuda/float16` | 1.091 | 0.675 | skipped | `—` | skipped | skipped | `—` | skipped | — |
+| `fleurs_bn_1621` | `offline` | `bn` | 11.28 | `whisper:medium/cuda/float16` | 1.000 | 0.688 | skipped | `—` | skipped | skipped | `—` | skipped | — |
 | `fleurs_bn_1521` | `offline` | `bn` | 7.68 | `whisper:medium/cuda/float16` | 1.111 | 0.492 | skipped | `—` | skipped | skipped | `—` | skipped | — |
-| `fleurs_bn_1593` | `offline` | `bn` | 10.50 | `whisper:medium/cuda/float16` | 1.118 | 0.771 | skipped | `—` | skipped | skipped | `—` | skipped | — |
-| `fleurs_bn_1595` | `offline` | `bn` | 13.68 | `whisper:medium/cuda/float16` | 1.250 | 0.743 | skipped | `—` | skipped | skipped | `—` | skipped | — |
-| `fleurs_bn_1572` | `offline` | `bn` | 6.18 | `whisper:medium/cuda/float16` | 1.545 | 1.318 | skipped | `—` | skipped | skipped | `—` | skipped | — |
+| `fleurs_bn_1593` | `offline` | `bn` | 10.50 | `whisper:medium/cuda/float16` | 1.176 | 0.677 | skipped | `—` | skipped | skipped | `—` | skipped | — |
+| `fleurs_bn_1595` | `offline` | `bn` | 13.68 | `whisper:medium/cuda/float16` | 1.100 | 0.636 | skipped | `—` | skipped | skipped | `—` | skipped | — |
+| `fleurs_bn_1572` | `offline` | `bn` | 6.18 | `whisper:medium/cuda/float16` | 1.091 | 0.561 | skipped | `—` | skipped | skipped | `—` | skipped | — |
 | `fleurs_bn_1579` | `offline` | `bn` | 16.92 | `whisper:medium/cuda/float16` | 0.963 | 0.599 | skipped | `—` | skipped | skipped | `—` | skipped | — |
 | `fleurs_bn_1530` | `offline` | `bn` | 8.82 | `whisper:medium/cuda/float16` | 1.133 | 0.370 | skipped | `—` | skipped | skipped | `—` | skipped | — |
-| `fleurs_bn_1598` | `offline` | `bn` | 10.56 | `whisper:medium/cuda/float16` | 1.125 | 0.380 | skipped | `—` | skipped | skipped | `—` | skipped | — |
+| `fleurs_bn_1598` | `offline` | `bn` | 10.56 | `whisper:medium/cuda/float16` | 1.125 | 0.446 | skipped | `—` | skipped | skipped | `—` | skipped | — |
 | `fleurs_bn_1596` | `offline` | `bn` | 8.28 | `whisper:medium/cuda/float16` | 1.417 | 0.591 | skipped | `—` | skipped | skipped | `—` | skipped | — |
-| `fleurs_bn_1652` | `offline` | `bn` | 6.12 | `whisper:medium/cuda/float16` | 2.333 | 2.225 | skipped | `—` | skipped | skipped | `—` | skipped | — |
-| `fleurs_bn_1622` | `offline` | `bn` | 8.28 | `whisper:medium/cuda/float16` | 1.111 | 0.556 | skipped | `—` | skipped | skipped | `—` | skipped | — |
-| `fleurs_bn_1570` | `offline` | `bn` | 7.62 | `whisper:medium/cuda/float16` | 1.111 | 0.518 | skipped | `—` | skipped | skipped | `—` | skipped | — |
+| `fleurs_bn_1652` | `offline` | `bn` | 6.12 | `whisper:medium/cuda/float16` | 1.000 | 0.550 | skipped | `—` | skipped | skipped | `—` | skipped | — |
+| `fleurs_bn_1622` | `offline` | `bn` | 8.28 | `whisper:medium/cuda/float16` | 1.000 | 0.508 | skipped | `—` | skipped | skipped | `—` | skipped | — |
+| `fleurs_bn_1570` | `offline` | `bn` | 7.62 | `whisper:medium/cuda/float16` | 1.222 | 0.554 | skipped | `—` | skipped | skipped | `—` | skipped | — |
 | `fleurs_or_1594` | `offline` | `or` | 10.08 | `whisper` | unavail | unavail | skipped | `—` | skipped | skipped | `—` | skipped | faster-whisper does not support Odia ('or'); requires indic-conformer-600m (gated HF weights) |
 | `fleurs_or_1516` | `offline` | `or` | 9.96 | `whisper` | unavail | unavail | skipped | `—` | skipped | skipped | `—` | skipped | faster-whisper does not support Odia ('or'); requires indic-conformer-600m (gated HF weights) |
 | `fleurs_or_1532` | `offline` | `or` | 14.82 | `whisper` | unavail | unavail | skipped | `—` | skipped | skipped | `—` | skipped | faster-whisper does not support Odia ('or'); requires indic-conformer-600m (gated HF weights) |
@@ -179,7 +179,7 @@
 ## Reproducibility
 
 ```bash
-vaaniflow-bench run --manifest benchmarks/data/fleurs_n25/manifest.json --profiles offline --warmup-asr --whisper-model medium --stages asr --title 'VaaniFlow Real Speech Benchmark: Offline Baseline (FLEURS n=25, medium, RTX 4050)' --out-json benchmarks/reports/fleurs-n25-medium-gpu.json --out-md benchmarks/reports/fleurs-n25-medium-gpu.md
+WHISPER_DEVICE=cuda WHISPER_COMPUTE_TYPE=float16 vaaniflow-bench run --manifest benchmarks/data/fleurs_n25/manifest.json --profiles offline --warmup-asr --whisper-model medium --stages asr --title 'VaaniFlow Real Speech Benchmark: Offline Baseline (FLEURS n=25, medium, RTX 4050)' --out-json benchmarks/reports/fleurs-n25-medium-gpu.json --out-md benchmarks/reports/fleurs-n25-medium-gpu.md
 ```
 
 ## Methodology
@@ -193,7 +193,8 @@ vaaniflow-bench run --manifest benchmarks/data/fleurs_n25/manifest.json --profil
 - RTF = wall-clock processing_seconds / audio_duration_seconds (lower is faster; <1.0x is faster than real time).
 - Aggregate dispersion table reports sample std and deterministic percentile bootstrap 95% CI (1,000 resamples, seed=42) for slices with n >= 5.
 - CUDA warmup enabled (warmup_asr=True): one untimed beam_size=1 pass ran before the first timed Whisper clip so cold-start kernel JIT does not inflate the first language's RTF.
-- Local ASR reuse enabled (reuse_identical_asr=True): identical local Whisper checkpoints share cached per-clip ASR outputs across profiles to eliminate non-deterministic FP16 drift.
+- Local ASR reuse enabled (reuse_identical_asr=True): identical local Whisper checkpoints share cached per-clip ASR outputs across profiles to eliminate non-deterministic FP16 drift; cached ASR latency is included in each reusing profile's end_to_end_latency_s and end_to_end_rtf.
+- One-time Whisper model load and optional CUDA warmup time are excluded from per-clip end_to_end_latency_s / end_to_end_rtf so cold-start overhead does not inflate the first clip.
 
 ## Honest Limitations & Unverified Items
 
