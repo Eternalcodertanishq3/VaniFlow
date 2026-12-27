@@ -72,12 +72,14 @@ class DemucsAmbientPreserver:
         fallback_to_spectral: bool = True,
         model_manager: ModelManager | None = None,
         offline_mode: bool | None = None,
+        shifts: int | None = None,
     ):
         self.enabled = enabled
         self.ambient_gain_db = ambient_gain_db
         self.fallback_to_spectral = fallback_to_spectral
         self._model_manager = model_manager
         self._offline_mode = offline_mode
+        self.shifts = None if shifts is None else max(0, int(shifts))
         self._spectral_fallback = SpectralSeparator(enabled=enabled, ambient_gain_db=ambient_gain_db)
         self._demucs_available = self._check_demucs()
         self._separator: Any = None
@@ -483,9 +485,13 @@ class DemucsAmbientPreserver:
         chunk_samples = max(1024, int(self.CHUNK_SECONDS * sample_rate))
         overlap_samples = max(0, min(chunk_samples // 4, int(self.OVERLAP_SECONDS * sample_rate)))
 
+        apply_kwargs: dict[str, Any] = {"device": "cpu"}
+        if self.shifts is not None:
+            apply_kwargs["shifts"] = self.shifts
+
         if total_samples <= chunk_samples:
             with torch.no_grad():
-                return apply_model(model, waveform.unsqueeze(0), device="cpu").squeeze(0)
+                return apply_model(model, waveform.unsqueeze(0), **apply_kwargs).squeeze(0)
 
         step = max(1, chunk_samples - overlap_samples)
         num_sources = len(getattr(model, "sources", _DEFAULT_HTDEMUCS_SOURCES))
@@ -497,7 +503,7 @@ class DemucsAmbientPreserver:
             end = min(total_samples, pos + chunk_samples)
             chunk = waveform[:, pos:end]
             with torch.no_grad():
-                est = apply_model(model, chunk.unsqueeze(0), device="cpu").squeeze(0)
+                est = apply_model(model, chunk.unsqueeze(0), **apply_kwargs).squeeze(0)
 
             clen = end - pos
             weights = torch.ones((1, 1, clen), dtype=waveform.dtype)

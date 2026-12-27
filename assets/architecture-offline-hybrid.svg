@@ -1,0 +1,51 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 220" width="100%" height="220" role="img" aria-label="VaaniFlow Offline-First vs Hybrid Cloud Architecture">
+  <defs>
+    <linearGradient id="abg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#0B0F1A"/>
+      <stop offset="100%" stop-color="#111827"/>
+    </linearGradient>
+  </defs>
+
+  <rect width="1200" height="220" rx="16" fill="url(#abg)" stroke="#334155" stroke-opacity="0.5"/>
+
+  <!-- Left Card: Zero-Egress Offline -->
+  <g transform="translate(28, 28)">
+    <rect width="548" height="164" rx="12" fill="#141C2B" stroke="#2DD4BF" stroke-opacity="0.55" stroke-width="1.5"/>
+    <circle cx="24" cy="28" r="5" fill="#4ADE80">
+      <animate attributeName="opacity" values="1;0.35;1" dur="2.2s" repeatCount="indefinite"/>
+    </circle>
+    <text x="38" y="33" font-family="system-ui, -apple-system, sans-serif" font-size="15" font-weight="700" fill="#F8FAFC">Zero-Egress Offline Mode ($0.00 / min)</text>
+    <text x="20" y="60" font-family="system-ui, -apple-system, sans-serif" font-size="12.5" fill="#99F6E4">OFFLINE_MODE=true · STRICT_PRIVACY_MODE=true</text>
+    <g font-family="system-ui, -apple-system, sans-serif" font-size="12" fill="#CBD5E1">
+      <text x="20" y="90">• ASR: faster-whisper / IndicConformer-600M (local)</text>
+      <text x="20" y="112">• MT: IndicTrans2 CT2/Safetensors (SHA-256 verified)</text>
+      <text x="20" y="134">• TTS: IndicParler / Kokoro-82M / Piper (local CPU/GPU)</text>
+      <text x="20" y="152" fill="#94A3B8">Built for pre-release studios, defense, BFSI &amp; regulated data</text>
+    </g>
+  </g>
+
+  <!-- Center Animated Bridge -->
+  <g transform="translate(576, 110)">
+    <line x1="0" y1="0" x2="48" y2="0" stroke="#6366F1" stroke-width="2.5" stroke-dasharray="6 5">
+      <animate attributeName="stroke-dashoffset" from="22" to="0" dur="1s" repeatCount="indefinite"/>
+    </line>
+    <circle cx="24" cy="0" r="14" fill="#1E293B" stroke="#A5B4FC" stroke-width="1.5"/>
+    <text x="24" y="4" font-family="system-ui, -apple-system, sans-serif" font-size="11" font-weight="700" fill="#E2E8F0" text-anchor="middle">⇄</text>
+  </g>
+
+  <!-- Right Card: Hybrid Cloud Burst -->
+  <g transform="translate(624, 28)">
+    <rect width="548" height="164" rx="12" fill="#141C2B" stroke="#818CF8" stroke-opacity="0.55" stroke-width="1.5"/>
+    <circle cx="24" cy="28" r="5" fill="#818CF8">
+      <animate attributeName="opacity" values="1;0.35;1" dur="2.2s" begin="1.1s" repeatCount="indefinite"/>
+    </circle>
+    <text x="38" y="33" font-family="system-ui, -apple-system, sans-serif" font-size="15" font-weight="700" fill="#F8FAFC">Hybrid Cloud Burst (Same API &amp; Studio UI)</text>
+    <text x="20" y="60" font-family="system-ui, -apple-system, sans-serif" font-size="12.5" fill="#C7D2FE">Local GPU handles separation, diarization, QC &amp; muxing</text>
+    <g font-family="system-ui, -apple-system, sans-serif" font-size="12" fill="#CBD5E1">
+      <text x="20" y="90">• MT: Sarvam mayura:v1 (53–62 chrF++ measured, n=115) / Google</text>
+      <text x="20" y="112">• TTS: Sarvam bulbul:v3 / ElevenLabs (consent-gated)</text>
+      <text x="20" y="134">• ASR: AssemblyAI (post-job transcript DELETE hygiene)</text>
+      <text x="20" y="152" fill="#94A3B8">TLS 1.3 · HMAC tenant cache · glossary-locked retries</text>
+    </g>
+  </g>
+</svg>

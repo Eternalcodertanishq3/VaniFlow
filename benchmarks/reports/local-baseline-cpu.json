@@ -1,0 +1,1817 @@
+{
+  "schema_version": "1.0.0",
+  "run_id": "98bb0e6b49ad",
+  "title": "VaaniFlow Local CPU Baseline (Offline)",
+  "created_at_utc": "2026-12-25T11:51:18.367330+00:00",
+  "git_commit": "a94b325",
+  "git_dirty": true,
+  "dataset_name": "vaaniflow-bench-starter",
+  "dataset_manifest_path": "C:\\Users\\Acer\\AppData\\Local\\Temp\\vaaniflow-bench-verify-run\\manifest.json",
+  "contains_synthetic_media": true,
+  "reproduce_command": "vaaniflow-bench run --manifest 'C:\\Users\\Acer\\AppData\\Local\\Temp\\vaaniflow-bench-verify-run\\manifest.json' --profiles offline --separator both --demucs-shifts 0 --whisper-model small --stages asr,mt,separation,timing --title 'VaaniFlow Local CPU Baseline (Offline)' --out-json benchmarks/reports/local-baseline-cpu.json --out-md benchmarks/reports/local-baseline-cpu.md",
+  "hardware": {
+    "platform": "Windows-10-10.0.26300-SP0",
+    "python_version": "3.11.0",
+    "cpu_count": 20,
+    "ram_gb": 15.73,
+    "gpu_backend": "cpu",
+    "gpu_name": null,
+    "vram_gb": null,
+    "torch_version": "2.13.0+cpu",
+    "torch_cuda_available": false,
+    "ffmpeg_version": "ffmpeg version 8.1.2-full_build-www.gyan.dev Copyright (c) 2000-2026 the FFmpeg developers",
+    "offline_mode_enforced": true,
+    "cloud_opt_in": false,
+    "provider_keys_present": {
+      "SARVAM_API_KEY": true,
+      "ELEVENLABS_API_KEY": false,
+      "GOOGLE_TRANSLATE_API_KEY": false,
+      "ASSEMBLYAI_API_KEY": false,
+      "HF_TOKEN": false
+    }
+  },
+  "results": [
+    {
+      "clip_id": "sep_synth_en_01__spectral",
+      "profile": "offline",
+      "language": "en",
+      "target_language": "hi",
+      "media_path": "sep_synth_en_01_mix.wav",
+      "is_synthetic_media": true,
+      "audio_duration_s": 6.0,
+      "asr_provider": null,
+      "asr_model": null,
+      "asr_hypothesis": null,
+      "wer": {
+        "value": null,
+        "unit": "ratio",
+        "status": "skipped",
+        "reason": "synthetic non-speech stem probe (skipped ASR to avoid hallucination metrics)"
+      },
+      "cer": {
+        "value": null,
+        "unit": "ratio",
+        "status": "skipped",
+        "reason": "synthetic non-speech stem probe (skipped ASR to avoid hallucination metrics)"
+      },
+      "wer_edits": null,
+      "wer_ref_len": null,
+      "cer_edits": null,
+      "cer_ref_len": null,
+      "asr_latency_s": null,
+      "asr_rtf": {
+        "value": null,
+        "unit": "x",
+        "status": "skipped",
+        "reason": "synthetic non-speech stem probe (skipped ASR to avoid hallucination metrics)"
+      },
+      "mt_provider": null,
+      "mt_hypothesis": null,
+      "chrf_pp": {
+        "value": null,
+        "unit": "score",
+        "status": "skipped",
+        "reason": "no source transcript available for translation"
+      },
+      "mt_latency_s": null,
+      "mt_rtf": {
+        "value": null,
+        "unit": "x",
+        "status": "skipped",
+        "reason": "no source transcript available for translation"
+      },
+      "separator_backend": "spectral-stft",
+      "sdr_vocals_db": {
+        "value": 22.041573,
+        "unit": "dB",
+        "status": "measured",
+        "reason": null
+      },
+      "si_sdr_vocals_db": {
+        "value": 22.177313,
+        "unit": "dB",
+        "status": "measured",
+        "reason": null
+      },
+      "sdr_ambient_db": {
+        "value": 17.466632,
+        "unit": "dB",
+        "status": "measured",
+        "reason": null
+      },
+      "si_sdr_ambient_db": {
+        "value": 17.408521,
+        "unit": "dB",
+        "status": "measured",
+        "reason": null
+      },
+      "sep_latency_s": 2.3534,
+      "sep_rtf": {
+        "value": 0.392228,
+        "unit": "x",
+        "status": "measured",
+        "reason": null
+      },
+      "tts_provider": "timing-clamp-probe(1.65x)",
+      "tts_duration_s": null,
+      "timing_drift_ms": {
+        "value": 600.0,
+        "unit": "ms",
+        "status": "measured",
+        "reason": null
+      },
+      "timing_drift_pct": {
+        "value": 10.0,
+        "unit": "%",
+        "status": "measured",
+        "reason": null
+      },
+      "max_segment_drift_ms": {
+        "value": 300.0,
+        "unit": "ms",
+        "status": "measured",
+        "reason": null
+      },
+      "end_to_end_latency_s": 2.4313,
+      "end_to_end_rtf": {
+        "value": 0.405221,
+        "unit": "x",
+        "status": "measured",
+        "reason": null
+      },
+      "notes": [
+        "synthetic non-speech stem probe (skipped ASR to avoid hallucination metrics)",
+        "synthetic timing-clamp probe (1.65x through calculate_speed_factor [0.7, 1.5], not real TTS)"
+      ],
+      "errors": []
+    },
+    {
+      "clip_id": "sep_synth_en_01__demucs",
+      "profile": "offline",
+      "language": "en",
+      "target_language": "hi",
+      "media_path": "sep_synth_en_01_mix.wav",
+      "is_synthetic_media": true,
+      "audio_duration_s": 6.0,
+      "asr_provider": null,
+      "asr_model": null,
+      "asr_hypothesis": null,
+      "wer": {
+        "value": null,
+        "unit": "ratio",
+        "status": "skipped",
+        "reason": "not run"
+      },
+      "cer": {
+        "value": null,
+        "unit": "ratio",
+        "status": "skipped",
+        "reason": "not run"
+      },
+      "wer_edits": null,
+      "wer_ref_len": null,
+      "cer_edits": null,
+      "cer_ref_len": null,
+      "asr_latency_s": null,
+      "asr_rtf": {
+        "value": null,
+        "unit": "x",
+        "status": "skipped",
+        "reason": "not run"
+      },
+      "mt_provider": null,
+      "mt_hypothesis": null,
+      "chrf_pp": {
+        "value": null,
+        "unit": "score",
+        "status": "skipped",
+        "reason": "not run"
+      },
+      "mt_latency_s": null,
+      "mt_rtf": {
+        "value": null,
+        "unit": "x",
+        "status": "skipped",
+        "reason": "not run"
+      },
+      "separator_backend": "htdemucs-local-hf-cache:cbc8a9b1",
+      "sdr_vocals_db": {
+        "value": 0.01449,
+        "unit": "dB",
+        "status": "measured",
+        "reason": null
+      },
+      "si_sdr_vocals_db": {
+        "value": -13.160427,
+        "unit": "dB",
+        "status": "measured",
+        "reason": null
+      },
+      "sdr_ambient_db": {
+        "value": -3.405338,
+        "unit": "dB",
+        "status": "measured",
+        "reason": null
+      },
+      "si_sdr_ambient_db": {
+        "value": -3.437675,
+        "unit": "dB",
+        "status": "measured",
+        "reason": null
+      },
+      "sep_latency_s": 6.4327,
+      "sep_rtf": {
+        "value": 1.072118,
+        "unit": "x",
+        "status": "measured",
+        "reason": null
+      },
+      "tts_provider": "timing-clamp-probe(1.65x)",
+      "tts_duration_s": null,
+      "timing_drift_ms": {
+        "value": 600.0,
+        "unit": "ms",
+        "status": "measured",
+        "reason": null
+      },
+      "timing_drift_pct": {
+        "value": 10.0,
+        "unit": "%",
+        "status": "measured",
+        "reason": null
+      },
+      "max_segment_drift_ms": {
+        "value": 300.0,
+        "unit": "ms",
+        "status": "measured",
+        "reason": null
+      },
+      "end_to_end_latency_s": 9.4487,
+      "end_to_end_rtf": {
+        "value": 1.574781,
+        "unit": "x",
+        "status": "measured",
+        "reason": null
+      },
+      "notes": [
+        "asr measured once on primary separator row",
+        "mt measured once on primary separator row",
+        "synthetic timing-clamp probe (1.65x through calculate_speed_factor [0.7, 1.5], not real TTS)"
+      ],
+      "errors": []
+    },
+    {
+      "clip_id": "sep_synth_hi_01__spectral",
+      "profile": "offline",
+      "language": "hi",
+      "target_language": "en",
+      "media_path": "sep_synth_hi_01_mix.wav",
+      "is_synthetic_media": true,
+      "audio_duration_s": 6.0,
+      "asr_provider": null,
+      "asr_model": null,
+      "asr_hypothesis": null,
+      "wer": {
+        "value": null,
+        "unit": "ratio",
+        "status": "skipped",
+        "reason": "synthetic non-speech stem probe (skipped ASR to avoid hallucination metrics)"
+      },
+      "cer": {
+        "value": null,
+        "unit": "ratio",
+        "status": "skipped",
+        "reason": "synthetic non-speech stem probe (skipped ASR to avoid hallucination metrics)"
+      },
+      "wer_edits": null,
+      "wer_ref_len": null,
+      "cer_edits": null,
+      "cer_ref_len": null,
+      "asr_latency_s": null,
+      "asr_rtf": {
+        "value": null,
+        "unit": "x",
+        "status": "skipped",
+        "reason": "synthetic non-speech stem probe (skipped ASR to avoid hallucination metrics)"
+      },
+      "mt_provider": null,
+      "mt_hypothesis": null,
+      "chrf_pp": {
+        "value": null,
+        "unit": "score",
+        "status": "skipped",
+        "reason": "no source transcript available for translation"
+      },
+      "mt_latency_s": null,
+      "mt_rtf": {
+        "value": null,
+        "unit": "x",
+        "status": "skipped",
+        "reason": "no source transcript available for translation"
+      },
+      "separator_backend": "spectral-stft",
+      "sdr_vocals_db": {
+        "value": 21.929226,
+        "unit": "dB",
+        "status": "measured",
+        "reason": null
+      },
+      "si_sdr_vocals_db": {
+        "value": 22.078849,
+        "unit": "dB",
+        "status": "measured",
+        "reason": null
+      },
+      "sdr_ambient_db": {
+        "value": 17.251045,
+        "unit": "dB",
+        "status": "measured",
+        "reason": null
+      },
+      "si_sdr_ambient_db": {
+        "value": 17.187448,
+        "unit": "dB",
+        "status": "measured",
+        "reason": null
+      },
+      "sep_latency_s": 0.023,
+      "sep_rtf": {
+        "value": 0.00383,
+        "unit": "x",
+        "status": "measured",
+        "reason": null
+      },
+      "tts_provider": "timing-clamp-probe(0.65x)",
+      "tts_duration_s": null,
+      "timing_drift_ms": {
+        "value": 0.0,
+        "unit": "ms",
+        "status": "measured",
+        "reason": null
+      },
+      "timing_drift_pct": {
+        "value": 0.0,
+        "unit": "%",
+        "status": "measured",
+        "reason": null
+      },
+      "max_segment_drift_ms": {
+        "value": 0.0,
+        "unit": "ms",
+        "status": "measured",
+        "reason": null
+      },
+      "end_to_end_latency_s": 0.0651,
+      "end_to_end_rtf": {
+        "value": 0.010844,
+        "unit": "x",
+        "status": "measured",
+        "reason": null
+      },
+      "notes": [
+        "synthetic non-speech stem probe (skipped ASR to avoid hallucination metrics)",
+        "synthetic timing-clamp probe (0.65x through calculate_speed_factor [0.7, 1.5], not real TTS)"
+      ],
+      "errors": []
+    },
+    {
+      "clip_id": "sep_synth_hi_01__demucs",
+      "profile": "offline",
+      "language": "hi",
+      "target_language": "en",
+      "media_path": "sep_synth_hi_01_mix.wav",
+      "is_synthetic_media": true,
+      "audio_duration_s": 6.0,
+      "asr_provider": null,
+      "asr_model": null,
+      "asr_hypothesis": null,
+      "wer": {
+        "value": null,
+        "unit": "ratio",
+        "status": "skipped",
+        "reason": "not run"
+      },
+      "cer": {
+        "value": null,
+        "unit": "ratio",
+        "status": "skipped",
+        "reason": "not run"
+      },
+      "wer_edits": null,
+      "wer_ref_len": null,
+      "cer_edits": null,
+      "cer_ref_len": null,
+      "asr_latency_s": null,
+      "asr_rtf": {
+        "value": null,
+        "unit": "x",
+        "status": "skipped",
+        "reason": "not run"
+      },
+      "mt_provider": null,
+      "mt_hypothesis": null,
+      "chrf_pp": {
+        "value": null,
+        "unit": "score",
+        "status": "skipped",
+        "reason": "not run"
+      },
+      "mt_latency_s": null,
+      "mt_rtf": {
+        "value": null,
+        "unit": "x",
+        "status": "skipped",
+        "reason": "not run"
+      },
+      "separator_backend": "htdemucs-local-hf-cache:cbc8a9b1",
+      "sdr_vocals_db": {
+        "value": 0.004101,
+        "unit": "dB",
+        "status": "measured",
+        "reason": null
+      },
+      "si_sdr_vocals_db": {
+        "value": -12.992719,
+        "unit": "dB",
+        "status": "measured",
+        "reason": null
+      },
+      "sdr_ambient_db": {
+        "value": -3.33034,
+        "unit": "dB",
+        "status": "measured",
+        "reason": null
+      },
+      "si_sdr_ambient_db": {
+        "value": -3.370026,
+        "unit": "dB",
+        "status": "measured",
+        "reason": null
+      },
+      "sep_latency_s": 5.1936,
+      "sep_rtf": {
+        "value": 0.865592,
+        "unit": "x",
+        "status": "measured",
+        "reason": null
+      },
+      "tts_provider": "timing-clamp-probe(0.65x)",
+      "tts_duration_s": null,
+      "timing_drift_ms": {
+        "value": 0.0,
+        "unit": "ms",
+        "status": "measured",
+        "reason": null
+      },
+      "timing_drift_pct": {
+        "value": 0.0,
+        "unit": "%",
+        "status": "measured",
+        "reason": null
+      },
+      "max_segment_drift_ms": {
+        "value": 0.0,
+        "unit": "ms",
+        "status": "measured",
+        "reason": null
+      },
+      "end_to_end_latency_s": 5.2351,
+      "end_to_end_rtf": {
+        "value": 0.872517,
+        "unit": "x",
+        "status": "measured",
+        "reason": null
+      },
+      "notes": [
+        "asr measured once on primary separator row",
+        "mt measured once on primary separator row",
+        "synthetic timing-clamp probe (0.65x through calculate_speed_factor [0.7, 1.5], not real TTS)"
+      ],
+      "errors": []
+    },
+    {
+      "clip_id": "real_en_01",
+      "profile": "offline",
+      "language": "en",
+      "target_language": "hi",
+      "media_path": null,
+      "is_synthetic_media": false,
+      "audio_duration_s": null,
+      "asr_provider": null,
+      "asr_model": null,
+      "asr_hypothesis": null,
+      "wer": {
+        "value": null,
+        "unit": "ratio",
+        "status": "skipped",
+        "reason": "no media_path provided"
+      },
+      "cer": {
+        "value": null,
+        "unit": "ratio",
+        "status": "skipped",
+        "reason": "no media_path provided"
+      },
+      "wer_edits": null,
+      "wer_ref_len": null,
+      "cer_edits": null,
+      "cer_ref_len": null,
+      "asr_latency_s": null,
+      "asr_rtf": {
+        "value": null,
+        "unit": "x",
+        "status": "skipped",
+        "reason": "no media_path provided"
+      },
+      "mt_provider": "indictrans2:indictrans2-en-indic-dist-200m",
+      "mt_hypothesis": null,
+      "chrf_pp": {
+        "value": null,
+        "unit": "score",
+        "status": "unavailable",
+        "reason": "indictrans2-en-indic-dist-200m local weights not installed (gated AI4Bharat HF repo); cloud Sarvam MT requires --profiles hybrid --allow-cloud"
+      },
+      "mt_latency_s": null,
+      "mt_rtf": {
+        "value": null,
+        "unit": "x",
+        "status": "unavailable",
+        "reason": "indictrans2-en-indic-dist-200m local weights not installed (gated AI4Bharat HF repo); cloud Sarvam MT requires --profiles hybrid --allow-cloud"
+      },
+      "separator_backend": null,
+      "sdr_vocals_db": {
+        "value": null,
+        "unit": "dB",
+        "status": "skipped",
+        "reason": "no media_path for separation"
+      },
+      "si_sdr_vocals_db": {
+        "value": null,
+        "unit": "dB",
+        "status": "skipped",
+        "reason": "not run"
+      },
+      "sdr_ambient_db": {
+        "value": null,
+        "unit": "dB",
+        "status": "skipped",
+        "reason": "no media_path for separation"
+      },
+      "si_sdr_ambient_db": {
+        "value": null,
+        "unit": "dB",
+        "status": "skipped",
+        "reason": "not run"
+      },
+      "sep_latency_s": null,
+      "sep_rtf": {
+        "value": null,
+        "unit": "x",
+        "status": "skipped",
+        "reason": "no media_path for separation"
+      },
+      "tts_provider": null,
+      "tts_duration_s": null,
+      "timing_drift_ms": {
+        "value": null,
+        "unit": "ms",
+        "status": "skipped",
+        "reason": "no expected_duration_ms or media"
+      },
+      "timing_drift_pct": {
+        "value": null,
+        "unit": "%",
+        "status": "skipped",
+        "reason": "no expected_duration_ms or media"
+      },
+      "max_segment_drift_ms": {
+        "value": null,
+        "unit": "ms",
+        "status": "skipped",
+        "reason": "not run"
+      },
+      "end_to_end_latency_s": 0.0295,
+      "end_to_end_rtf": {
+        "value": null,
+        "unit": "x",
+        "status": "skipped",
+        "reason": "not run"
+      },
+      "notes": [
+        "asr skipped: no media_path provided",
+        "indictrans2-en-indic-dist-200m local weights not installed (gated AI4Bharat HF repo); cloud Sarvam MT requires --profiles hybrid --allow-cloud"
+      ],
+      "errors": []
+    },
+    {
+      "clip_id": "real_hi_01",
+      "profile": "offline",
+      "language": "hi",
+      "target_language": "en",
+      "media_path": null,
+      "is_synthetic_media": false,
+      "audio_duration_s": null,
+      "asr_provider": null,
+      "asr_model": null,
+      "asr_hypothesis": null,
+      "wer": {
+        "value": null,
+        "unit": "ratio",
+        "status": "skipped",
+        "reason": "no media_path provided"
+      },
+      "cer": {
+        "value": null,
+        "unit": "ratio",
+        "status": "skipped",
+        "reason": "no media_path provided"
+      },
+      "wer_edits": null,
+      "wer_ref_len": null,
+      "cer_edits": null,
+      "cer_ref_len": null,
+      "asr_latency_s": null,
+      "asr_rtf": {
+        "value": null,
+        "unit": "x",
+        "status": "skipped",
+        "reason": "no media_path provided"
+      },
+      "mt_provider": "indictrans2:indictrans2-indic-en-dist-200m",
+      "mt_hypothesis": null,
+      "chrf_pp": {
+        "value": null,
+        "unit": "score",
+        "status": "unavailable",
+        "reason": "indictrans2-indic-en-dist-200m local weights not installed (gated AI4Bharat HF repo); cloud Sarvam MT requires --profiles hybrid --allow-cloud"
+      },
+      "mt_latency_s": null,
+      "mt_rtf": {
+        "value": null,
+        "unit": "x",
+        "status": "unavailable",
+        "reason": "indictrans2-indic-en-dist-200m local weights not installed (gated AI4Bharat HF repo); cloud Sarvam MT requires --profiles hybrid --allow-cloud"
+      },
+      "separator_backend": null,
+      "sdr_vocals_db": {
+        "value": null,
+        "unit": "dB",
+        "status": "skipped",
+        "reason": "no media_path for separation"
+      },
+      "si_sdr_vocals_db": {
+        "value": null,
+        "unit": "dB",
+        "status": "skipped",
+        "reason": "not run"
+      },
+      "sdr_ambient_db": {
+        "value": null,
+        "unit": "dB",
+        "status": "skipped",
+        "reason": "no media_path for separation"
+      },
+      "si_sdr_ambient_db": {
+        "value": null,
+        "unit": "dB",
+        "status": "skipped",
+        "reason": "not run"
+      },
+      "sep_latency_s": null,
+      "sep_rtf": {
+        "value": null,
+        "unit": "x",
+        "status": "skipped",
+        "reason": "no media_path for separation"
+      },
+      "tts_provider": null,
+      "tts_duration_s": null,
+      "timing_drift_ms": {
+        "value": null,
+        "unit": "ms",
+        "status": "skipped",
+        "reason": "no expected_duration_ms or media"
+      },
+      "timing_drift_pct": {
+        "value": null,
+        "unit": "%",
+        "status": "skipped",
+        "reason": "no expected_duration_ms or media"
+      },
+      "max_segment_drift_ms": {
+        "value": null,
+        "unit": "ms",
+        "status": "skipped",
+        "reason": "not run"
+      },
+      "end_to_end_latency_s": 0.001,
+      "end_to_end_rtf": {
+        "value": null,
+        "unit": "x",
+        "status": "skipped",
+        "reason": "not run"
+      },
+      "notes": [
+        "asr skipped: no media_path provided",
+        "indictrans2-indic-en-dist-200m local weights not installed (gated AI4Bharat HF repo); cloud Sarvam MT requires --profiles hybrid --allow-cloud"
+      ],
+      "errors": []
+    },
+    {
+      "clip_id": "real_ta_01",
+      "profile": "offline",
+      "language": "ta",
+      "target_language": "en",
+      "media_path": null,
+      "is_synthetic_media": false,
+      "audio_duration_s": null,
+      "asr_provider": null,
+      "asr_model": null,
+      "asr_hypothesis": null,
+      "wer": {
+        "value": null,
+        "unit": "ratio",
+        "status": "skipped",
+        "reason": "no media_path provided"
+      },
+      "cer": {
+        "value": null,
+        "unit": "ratio",
+        "status": "skipped",
+        "reason": "no media_path provided"
+      },
+      "wer_edits": null,
+      "wer_ref_len": null,
+      "cer_edits": null,
+      "cer_ref_len": null,
+      "asr_latency_s": null,
+      "asr_rtf": {
+        "value": null,
+        "unit": "x",
+        "status": "skipped",
+        "reason": "no media_path provided"
+      },
+      "mt_provider": "indictrans2:indictrans2-indic-en-dist-200m",
+      "mt_hypothesis": null,
+      "chrf_pp": {
+        "value": null,
+        "unit": "score",
+        "status": "unavailable",
+        "reason": "indictrans2-indic-en-dist-200m local weights not installed (gated AI4Bharat HF repo); cloud Sarvam MT requires --profiles hybrid --allow-cloud"
+      },
+      "mt_latency_s": null,
+      "mt_rtf": {
+        "value": null,
+        "unit": "x",
+        "status": "unavailable",
+        "reason": "indictrans2-indic-en-dist-200m local weights not installed (gated AI4Bharat HF repo); cloud Sarvam MT requires --profiles hybrid --allow-cloud"
+      },
+      "separator_backend": null,
+      "sdr_vocals_db": {
+        "value": null,
+        "unit": "dB",
+        "status": "skipped",
+        "reason": "no media_path for separation"
+      },
+      "si_sdr_vocals_db": {
+        "value": null,
+        "unit": "dB",
+        "status": "skipped",
+        "reason": "not run"
+      },
+      "sdr_ambient_db": {
+        "value": null,
+        "unit": "dB",
+        "status": "skipped",
+        "reason": "no media_path for separation"
+      },
+      "si_sdr_ambient_db": {
+        "value": null,
+        "unit": "dB",
+        "status": "skipped",
+        "reason": "not run"
+      },
+      "sep_latency_s": null,
+      "sep_rtf": {
+        "value": null,
+        "unit": "x",
+        "status": "skipped",
+        "reason": "no media_path for separation"
+      },
+      "tts_provider": null,
+      "tts_duration_s": null,
+      "timing_drift_ms": {
+        "value": null,
+        "unit": "ms",
+        "status": "skipped",
+        "reason": "no expected_duration_ms or media"
+      },
+      "timing_drift_pct": {
+        "value": null,
+        "unit": "%",
+        "status": "skipped",
+        "reason": "no expected_duration_ms or media"
+      },
+      "max_segment_drift_ms": {
+        "value": null,
+        "unit": "ms",
+        "status": "skipped",
+        "reason": "not run"
+      },
+      "end_to_end_latency_s": 0.0008,
+      "end_to_end_rtf": {
+        "value": null,
+        "unit": "x",
+        "status": "skipped",
+        "reason": "not run"
+      },
+      "notes": [
+        "asr skipped: no media_path provided",
+        "indictrans2-indic-en-dist-200m local weights not installed (gated AI4Bharat HF repo); cloud Sarvam MT requires --profiles hybrid --allow-cloud"
+      ],
+      "errors": []
+    },
+    {
+      "clip_id": "real_bn_01",
+      "profile": "offline",
+      "language": "bn",
+      "target_language": "en",
+      "media_path": null,
+      "is_synthetic_media": false,
+      "audio_duration_s": null,
+      "asr_provider": null,
+      "asr_model": null,
+      "asr_hypothesis": null,
+      "wer": {
+        "value": null,
+        "unit": "ratio",
+        "status": "skipped",
+        "reason": "no media_path provided"
+      },
+      "cer": {
+        "value": null,
+        "unit": "ratio",
+        "status": "skipped",
+        "reason": "no media_path provided"
+      },
+      "wer_edits": null,
+      "wer_ref_len": null,
+      "cer_edits": null,
+      "cer_ref_len": null,
+      "asr_latency_s": null,
+      "asr_rtf": {
+        "value": null,
+        "unit": "x",
+        "status": "skipped",
+        "reason": "no media_path provided"
+      },
+      "mt_provider": "indictrans2:indictrans2-indic-en-dist-200m",
+      "mt_hypothesis": null,
+      "chrf_pp": {
+        "value": null,
+        "unit": "score",
+        "status": "unavailable",
+        "reason": "indictrans2-indic-en-dist-200m local weights not installed (gated AI4Bharat HF repo); cloud Sarvam MT requires --profiles hybrid --allow-cloud"
+      },
+      "mt_latency_s": null,
+      "mt_rtf": {
+        "value": null,
+        "unit": "x",
+        "status": "unavailable",
+        "reason": "indictrans2-indic-en-dist-200m local weights not installed (gated AI4Bharat HF repo); cloud Sarvam MT requires --profiles hybrid --allow-cloud"
+      },
+      "separator_backend": null,
+      "sdr_vocals_db": {
+        "value": null,
+        "unit": "dB",
+        "status": "skipped",
+        "reason": "no media_path for separation"
+      },
+      "si_sdr_vocals_db": {
+        "value": null,
+        "unit": "dB",
+        "status": "skipped",
+        "reason": "not run"
+      },
+      "sdr_ambient_db": {
+        "value": null,
+        "unit": "dB",
+        "status": "skipped",
+        "reason": "no media_path for separation"
+      },
+      "si_sdr_ambient_db": {
+        "value": null,
+        "unit": "dB",
+        "status": "skipped",
+        "reason": "not run"
+      },
+      "sep_latency_s": null,
+      "sep_rtf": {
+        "value": null,
+        "unit": "x",
+        "status": "skipped",
+        "reason": "no media_path for separation"
+      },
+      "tts_provider": null,
+      "tts_duration_s": null,
+      "timing_drift_ms": {
+        "value": null,
+        "unit": "ms",
+        "status": "skipped",
+        "reason": "no expected_duration_ms or media"
+      },
+      "timing_drift_pct": {
+        "value": null,
+        "unit": "%",
+        "status": "skipped",
+        "reason": "no expected_duration_ms or media"
+      },
+      "max_segment_drift_ms": {
+        "value": null,
+        "unit": "ms",
+        "status": "skipped",
+        "reason": "not run"
+      },
+      "end_to_end_latency_s": 0.0007,
+      "end_to_end_rtf": {
+        "value": null,
+        "unit": "x",
+        "status": "skipped",
+        "reason": "not run"
+      },
+      "notes": [
+        "asr skipped: no media_path provided",
+        "indictrans2-indic-en-dist-200m local weights not installed (gated AI4Bharat HF repo); cloud Sarvam MT requires --profiles hybrid --allow-cloud"
+      ],
+      "errors": []
+    },
+    {
+      "clip_id": "real_or_01",
+      "profile": "offline",
+      "language": "or",
+      "target_language": "en",
+      "media_path": null,
+      "is_synthetic_media": false,
+      "audio_duration_s": null,
+      "asr_provider": null,
+      "asr_model": null,
+      "asr_hypothesis": null,
+      "wer": {
+        "value": null,
+        "unit": "ratio",
+        "status": "skipped",
+        "reason": "no media_path provided"
+      },
+      "cer": {
+        "value": null,
+        "unit": "ratio",
+        "status": "skipped",
+        "reason": "no media_path provided"
+      },
+      "wer_edits": null,
+      "wer_ref_len": null,
+      "cer_edits": null,
+      "cer_ref_len": null,
+      "asr_latency_s": null,
+      "asr_rtf": {
+        "value": null,
+        "unit": "x",
+        "status": "skipped",
+        "reason": "no media_path provided"
+      },
+      "mt_provider": "indictrans2:indictrans2-indic-en-dist-200m",
+      "mt_hypothesis": null,
+      "chrf_pp": {
+        "value": null,
+        "unit": "score",
+        "status": "unavailable",
+        "reason": "indictrans2-indic-en-dist-200m local weights not installed (gated AI4Bharat HF repo); cloud Sarvam MT requires --profiles hybrid --allow-cloud"
+      },
+      "mt_latency_s": null,
+      "mt_rtf": {
+        "value": null,
+        "unit": "x",
+        "status": "unavailable",
+        "reason": "indictrans2-indic-en-dist-200m local weights not installed (gated AI4Bharat HF repo); cloud Sarvam MT requires --profiles hybrid --allow-cloud"
+      },
+      "separator_backend": null,
+      "sdr_vocals_db": {
+        "value": null,
+        "unit": "dB",
+        "status": "skipped",
+        "reason": "no media_path for separation"
+      },
+      "si_sdr_vocals_db": {
+        "value": null,
+        "unit": "dB",
+        "status": "skipped",
+        "reason": "not run"
+      },
+      "sdr_ambient_db": {
+        "value": null,
+        "unit": "dB",
+        "status": "skipped",
+        "reason": "no media_path for separation"
+      },
+      "si_sdr_ambient_db": {
+        "value": null,
+        "unit": "dB",
+        "status": "skipped",
+        "reason": "not run"
+      },
+      "sep_latency_s": null,
+      "sep_rtf": {
+        "value": null,
+        "unit": "x",
+        "status": "skipped",
+        "reason": "no media_path for separation"
+      },
+      "tts_provider": null,
+      "tts_duration_s": null,
+      "timing_drift_ms": {
+        "value": null,
+        "unit": "ms",
+        "status": "skipped",
+        "reason": "no expected_duration_ms or media"
+      },
+      "timing_drift_pct": {
+        "value": null,
+        "unit": "%",
+        "status": "skipped",
+        "reason": "no expected_duration_ms or media"
+      },
+      "max_segment_drift_ms": {
+        "value": null,
+        "unit": "ms",
+        "status": "skipped",
+        "reason": "not run"
+      },
+      "end_to_end_latency_s": 0.0007,
+      "end_to_end_rtf": {
+        "value": null,
+        "unit": "x",
+        "status": "skipped",
+        "reason": "not run"
+      },
+      "notes": [
+        "asr skipped: no media_path provided",
+        "indictrans2-indic-en-dist-200m local weights not installed (gated AI4Bharat HF repo); cloud Sarvam MT requires --profiles hybrid --allow-cloud"
+      ],
+      "errors": []
+    },
+    {
+      "clip_id": "real_hien_01",
+      "profile": "offline",
+      "language": "hi-en",
+      "target_language": "en",
+      "media_path": null,
+      "is_synthetic_media": false,
+      "audio_duration_s": null,
+      "asr_provider": null,
+      "asr_model": null,
+      "asr_hypothesis": null,
+      "wer": {
+        "value": null,
+        "unit": "ratio",
+        "status": "skipped",
+        "reason": "no media_path provided"
+      },
+      "cer": {
+        "value": null,
+        "unit": "ratio",
+        "status": "skipped",
+        "reason": "no media_path provided"
+      },
+      "wer_edits": null,
+      "wer_ref_len": null,
+      "cer_edits": null,
+      "cer_ref_len": null,
+      "asr_latency_s": null,
+      "asr_rtf": {
+        "value": null,
+        "unit": "x",
+        "status": "skipped",
+        "reason": "no media_path provided"
+      },
+      "mt_provider": "indictrans2:indictrans2-indic-en-dist-200m",
+      "mt_hypothesis": null,
+      "chrf_pp": {
+        "value": null,
+        "unit": "score",
+        "status": "unavailable",
+        "reason": "indictrans2-indic-en-dist-200m local weights not installed (gated AI4Bharat HF repo); cloud Sarvam MT requires --profiles hybrid --allow-cloud"
+      },
+      "mt_latency_s": null,
+      "mt_rtf": {
+        "value": null,
+        "unit": "x",
+        "status": "unavailable",
+        "reason": "indictrans2-indic-en-dist-200m local weights not installed (gated AI4Bharat HF repo); cloud Sarvam MT requires --profiles hybrid --allow-cloud"
+      },
+      "separator_backend": null,
+      "sdr_vocals_db": {
+        "value": null,
+        "unit": "dB",
+        "status": "skipped",
+        "reason": "no media_path for separation"
+      },
+      "si_sdr_vocals_db": {
+        "value": null,
+        "unit": "dB",
+        "status": "skipped",
+        "reason": "not run"
+      },
+      "sdr_ambient_db": {
+        "value": null,
+        "unit": "dB",
+        "status": "skipped",
+        "reason": "no media_path for separation"
+      },
+      "si_sdr_ambient_db": {
+        "value": null,
+        "unit": "dB",
+        "status": "skipped",
+        "reason": "not run"
+      },
+      "sep_latency_s": null,
+      "sep_rtf": {
+        "value": null,
+        "unit": "x",
+        "status": "skipped",
+        "reason": "no media_path for separation"
+      },
+      "tts_provider": null,
+      "tts_duration_s": null,
+      "timing_drift_ms": {
+        "value": null,
+        "unit": "ms",
+        "status": "skipped",
+        "reason": "no expected_duration_ms or media"
+      },
+      "timing_drift_pct": {
+        "value": null,
+        "unit": "%",
+        "status": "skipped",
+        "reason": "no expected_duration_ms or media"
+      },
+      "max_segment_drift_ms": {
+        "value": null,
+        "unit": "ms",
+        "status": "skipped",
+        "reason": "not run"
+      },
+      "end_to_end_latency_s": 0.0006,
+      "end_to_end_rtf": {
+        "value": null,
+        "unit": "x",
+        "status": "skipped",
+        "reason": "not run"
+      },
+      "notes": [
+        "asr skipped: no media_path provided",
+        "indictrans2-indic-en-dist-200m local weights not installed (gated AI4Bharat HF repo); cloud Sarvam MT requires --profiles hybrid --allow-cloud"
+      ],
+      "errors": []
+    }
+  ],
+  "aggregates": [
+    {
+      "profile": "offline",
+      "language": "bn",
+      "total_clips": 1,
+      "synthetic_clips": 0,
+      "micro_wer": null,
+      "micro_cer": null,
+      "wer": {
+        "count": 0,
+        "mean": null,
+        "median": null,
+        "p95": null,
+        "min_val": null,
+        "max_val": null
+      },
+      "cer": {
+        "count": 0,
+        "mean": null,
+        "median": null,
+        "p95": null,
+        "min_val": null,
+        "max_val": null
+      },
+      "chrf_pp": {
+        "count": 0,
+        "mean": null,
+        "median": null,
+        "p95": null,
+        "min_val": null,
+        "max_val": null
+      },
+      "sdr_vocals_db": {
+        "count": 0,
+        "mean": null,
+        "median": null,
+        "p95": null,
+        "min_val": null,
+        "max_val": null
+      },
+      "si_sdr_vocals_db": {
+        "count": 0,
+        "mean": null,
+        "median": null,
+        "p95": null,
+        "min_val": null,
+        "max_val": null
+      },
+      "sdr_ambient_db": {
+        "count": 0,
+        "mean": null,
+        "median": null,
+        "p95": null,
+        "min_val": null,
+        "max_val": null
+      },
+      "si_sdr_ambient_db": {
+        "count": 0,
+        "mean": null,
+        "median": null,
+        "p95": null,
+        "min_val": null,
+        "max_val": null
+      },
+      "timing_drift_ms": {
+        "count": 0,
+        "mean": null,
+        "median": null,
+        "p95": null,
+        "min_val": null,
+        "max_val": null
+      },
+      "timing_drift_pct": {
+        "count": 0,
+        "mean": null,
+        "median": null,
+        "p95": null,
+        "min_val": null,
+        "max_val": null
+      },
+      "asr_rtf": {
+        "count": 0,
+        "mean": null,
+        "median": null,
+        "p95": null,
+        "min_val": null,
+        "max_val": null
+      },
+      "sep_rtf": {
+        "count": 0,
+        "mean": null,
+        "median": null,
+        "p95": null,
+        "min_val": null,
+        "max_val": null
+      },
+      "end_to_end_rtf": {
+        "count": 0,
+        "mean": null,
+        "median": null,
+        "p95": null,
+        "min_val": null,
+        "max_val": null
+      }
+    },
+    {
+      "profile": "offline",
+      "language": "en",
+      "total_clips": 3,
+      "synthetic_clips": 2,
+      "micro_wer": null,
+      "micro_cer": null,
+      "wer": {
+        "count": 0,
+        "mean": null,
+        "median": null,
+        "p95": null,
+        "min_val": null,
+        "max_val": null
+      },
+      "cer": {
+        "count": 0,
+        "mean": null,
+        "median": null,
+        "p95": null,
+        "min_val": null,
+        "max_val": null
+      },
+      "chrf_pp": {
+        "count": 0,
+        "mean": null,
+        "median": null,
+        "p95": null,
+        "min_val": null,
+        "max_val": null
+      },
+      "sdr_vocals_db": {
+        "count": 2,
+        "mean": 11.028,
+        "median": 11.028,
+        "p95": 20.9402,
+        "min_val": 0.0145,
+        "max_val": 22.0416
+      },
+      "si_sdr_vocals_db": {
+        "count": 2,
+        "mean": 4.5084,
+        "median": 4.5084,
+        "p95": 20.4104,
+        "min_val": -13.1604,
+        "max_val": 22.1773
+      },
+      "sdr_ambient_db": {
+        "count": 2,
+        "mean": 7.0306,
+        "median": 7.0306,
+        "p95": 16.423,
+        "min_val": -3.4053,
+        "max_val": 17.4666
+      },
+      "si_sdr_ambient_db": {
+        "count": 2,
+        "mean": 6.9854,
+        "median": 6.9854,
+        "p95": 16.3662,
+        "min_val": -3.4377,
+        "max_val": 17.4085
+      },
+      "timing_drift_ms": {
+        "count": 2,
+        "mean": 600.0,
+        "median": 600.0,
+        "p95": 600.0,
+        "min_val": 600.0,
+        "max_val": 600.0
+      },
+      "timing_drift_pct": {
+        "count": 2,
+        "mean": 10.0,
+        "median": 10.0,
+        "p95": 10.0,
+        "min_val": 10.0,
+        "max_val": 10.0
+      },
+      "asr_rtf": {
+        "count": 0,
+        "mean": null,
+        "median": null,
+        "p95": null,
+        "min_val": null,
+        "max_val": null
+      },
+      "sep_rtf": {
+        "count": 2,
+        "mean": 0.7322,
+        "median": 0.7322,
+        "p95": 1.0381,
+        "min_val": 0.3922,
+        "max_val": 1.0721
+      },
+      "end_to_end_rtf": {
+        "count": 2,
+        "mean": 0.99,
+        "median": 0.99,
+        "p95": 1.5163,
+        "min_val": 0.4052,
+        "max_val": 1.5748
+      }
+    },
+    {
+      "profile": "offline",
+      "language": "hi",
+      "total_clips": 3,
+      "synthetic_clips": 2,
+      "micro_wer": null,
+      "micro_cer": null,
+      "wer": {
+        "count": 0,
+        "mean": null,
+        "median": null,
+        "p95": null,
+        "min_val": null,
+        "max_val": null
+      },
+      "cer": {
+        "count": 0,
+        "mean": null,
+        "median": null,
+        "p95": null,
+        "min_val": null,
+        "max_val": null
+      },
+      "chrf_pp": {
+        "count": 0,
+        "mean": null,
+        "median": null,
+        "p95": null,
+        "min_val": null,
+        "max_val": null
+      },
+      "sdr_vocals_db": {
+        "count": 2,
+        "mean": 10.9667,
+        "median": 10.9667,
+        "p95": 20.833,
+        "min_val": 0.0041,
+        "max_val": 21.9292
+      },
+      "si_sdr_vocals_db": {
+        "count": 2,
+        "mean": 4.5431,
+        "median": 4.5431,
+        "p95": 20.3253,
+        "min_val": -12.9927,
+        "max_val": 22.0788
+      },
+      "sdr_ambient_db": {
+        "count": 2,
+        "mean": 6.9604,
+        "median": 6.9604,
+        "p95": 16.222,
+        "min_val": -3.3303,
+        "max_val": 17.251
+      },
+      "si_sdr_ambient_db": {
+        "count": 2,
+        "mean": 6.9087,
+        "median": 6.9087,
+        "p95": 16.1596,
+        "min_val": -3.37,
+        "max_val": 17.1874
+      },
+      "timing_drift_ms": {
+        "count": 2,
+        "mean": 0.0,
+        "median": 0.0,
+        "p95": 0.0,
+        "min_val": 0.0,
+        "max_val": 0.0
+      },
+      "timing_drift_pct": {
+        "count": 2,
+        "mean": 0.0,
+        "median": 0.0,
+        "p95": 0.0,
+        "min_val": 0.0,
+        "max_val": 0.0
+      },
+      "asr_rtf": {
+        "count": 0,
+        "mean": null,
+        "median": null,
+        "p95": null,
+        "min_val": null,
+        "max_val": null
+      },
+      "sep_rtf": {
+        "count": 2,
+        "mean": 0.4347,
+        "median": 0.4347,
+        "p95": 0.8225,
+        "min_val": 0.0038,
+        "max_val": 0.8656
+      },
+      "end_to_end_rtf": {
+        "count": 2,
+        "mean": 0.4417,
+        "median": 0.4417,
+        "p95": 0.8294,
+        "min_val": 0.0108,
+        "max_val": 0.8725
+      }
+    },
+    {
+      "profile": "offline",
+      "language": "hi-en",
+      "total_clips": 1,
+      "synthetic_clips": 0,
+      "micro_wer": null,
+      "micro_cer": null,
+      "wer": {
+        "count": 0,
+        "mean": null,
+        "median": null,
+        "p95": null,
+        "min_val": null,
+        "max_val": null
+      },
+      "cer": {
+        "count": 0,
+        "mean": null,
+        "median": null,
+        "p95": null,
+        "min_val": null,
+        "max_val": null
+      },
+      "chrf_pp": {
+        "count": 0,
+        "mean": null,
+        "median": null,
+        "p95": null,
+        "min_val": null,
+        "max_val": null
+      },
+      "sdr_vocals_db": {
+        "count": 0,
+        "mean": null,
+        "median": null,
+        "p95": null,
+        "min_val": null,
+        "max_val": null
+      },
+      "si_sdr_vocals_db": {
+        "count": 0,
+        "mean": null,
+        "median": null,
+        "p95": null,
+        "min_val": null,
+        "max_val": null
+      },
+      "sdr_ambient_db": {
+        "count": 0,
+        "mean": null,
+        "median": null,
+        "p95": null,
+        "min_val": null,
+        "max_val": null
+      },
+      "si_sdr_ambient_db": {
+        "count": 0,
+        "mean": null,
+        "median": null,
+        "p95": null,
+        "min_val": null,
+        "max_val": null
+      },
+      "timing_drift_ms": {
+        "count": 0,
+        "mean": null,
+        "median": null,
+        "p95": null,
+        "min_val": null,
+        "max_val": null
+      },
+      "timing_drift_pct": {
+        "count": 0,
+        "mean": null,
+        "median": null,
+        "p95": null,
+        "min_val": null,
+        "max_val": null
+      },
+      "asr_rtf": {
+        "count": 0,
+        "mean": null,
+        "median": null,
+        "p95": null,
+        "min_val": null,
+        "max_val": null
+      },
+      "sep_rtf": {
+        "count": 0,
+        "mean": null,
+        "median": null,
+        "p95": null,
+        "min_val": null,
+        "max_val": null
+      },
+      "end_to_end_rtf": {
+        "count": 0,
+        "mean": null,
+        "median": null,
+        "p95": null,
+        "min_val": null,
+        "max_val": null
+      }
+    },
+    {
+      "profile": "offline",
+      "language": "or",
+      "total_clips": 1,
+      "synthetic_clips": 0,
+      "micro_wer": null,
+      "micro_cer": null,
+      "wer": {
+        "count": 0,
+        "mean": null,
+        "median": null,
+        "p95": null,
+        "min_val": null,
+        "max_val": null
+      },
+      "cer": {
+        "count": 0,
+        "mean": null,
+        "median": null,
+        "p95": null,
+        "min_val": null,
+        "max_val": null
+      },
+      "chrf_pp": {
+        "count": 0,
+        "mean": null,
+        "median": null,
+        "p95": null,
+        "min_val": null,
+        "max_val": null
+      },
+      "sdr_vocals_db": {
+        "count": 0,
+        "mean": null,
+        "median": null,
+        "p95": null,
+        "min_val": null,
+        "max_val": null
+      },
+      "si_sdr_vocals_db": {
+        "count": 0,
+        "mean": null,
+        "median": null,
+        "p95": null,
+        "min_val": null,
+        "max_val": null
+      },
+      "sdr_ambient_db": {
+        "count": 0,
+        "mean": null,
+        "median": null,
+        "p95": null,
+        "min_val": null,
+        "max_val": null
+      },
+      "si_sdr_ambient_db": {
+        "count": 0,
+        "mean": null,
+        "median": null,
+        "p95": null,
+        "min_val": null,
+        "max_val": null
+      },
+      "timing_drift_ms": {
+        "count": 0,
+        "mean": null,
+        "median": null,
+        "p95": null,
+        "min_val": null,
+        "max_val": null
+      },
+      "timing_drift_pct": {
+        "count": 0,
+        "mean": null,
+        "median": null,
+        "p95": null,
+        "min_val": null,
+        "max_val": null
+      },
+      "asr_rtf": {
+        "count": 0,
+        "mean": null,
+        "median": null,
+        "p95": null,
+        "min_val": null,
+        "max_val": null
+      },
+      "sep_rtf": {
+        "count": 0,
+        "mean": null,
+        "median": null,
+        "p95": null,
+        "min_val": null,
+        "max_val": null
+      },
+      "end_to_end_rtf": {
+        "count": 0,
+        "mean": null,
+        "median": null,
+        "p95": null,
+        "min_val": null,
+        "max_val": null
+      }
+    },
+    {
+      "profile": "offline",
+      "language": "ta",
+      "total_clips": 1,
+      "synthetic_clips": 0,
+      "micro_wer": null,
+      "micro_cer": null,
+      "wer": {
+        "count": 0,
+        "mean": null,
+        "median": null,
+        "p95": null,
+        "min_val": null,
+        "max_val": null
+      },
+      "cer": {
+        "count": 0,
+        "mean": null,
+        "median": null,
+        "p95": null,
+        "min_val": null,
+        "max_val": null
+      },
+      "chrf_pp": {
+        "count": 0,
+        "mean": null,
+        "median": null,
+        "p95": null,
+        "min_val": null,
+        "max_val": null
+      },
+      "sdr_vocals_db": {
+        "count": 0,
+        "mean": null,
+        "median": null,
+        "p95": null,
+        "min_val": null,
+        "max_val": null
+      },
+      "si_sdr_vocals_db": {
+        "count": 0,
+        "mean": null,
+        "median": null,
+        "p95": null,
+        "min_val": null,
+        "max_val": null
+      },
+      "sdr_ambient_db": {
+        "count": 0,
+        "mean": null,
+        "median": null,
+        "p95": null,
+        "min_val": null,
+        "max_val": null
+      },
+      "si_sdr_ambient_db": {
+        "count": 0,
+        "mean": null,
+        "median": null,
+        "p95": null,
+        "min_val": null,
+        "max_val": null
+      },
+      "timing_drift_ms": {
+        "count": 0,
+        "mean": null,
+        "median": null,
+        "p95": null,
+        "min_val": null,
+        "max_val": null
+      },
+      "timing_drift_pct": {
+        "count": 0,
+        "mean": null,
+        "median": null,
+        "p95": null,
+        "min_val": null,
+        "max_val": null
+      },
+      "asr_rtf": {
+        "count": 0,
+        "mean": null,
+        "median": null,
+        "p95": null,
+        "min_val": null,
+        "max_val": null
+      },
+      "sep_rtf": {
+        "count": 0,
+        "mean": null,
+        "median": null,
+        "p95": null,
+        "min_val": null,
+        "max_val": null
+      },
+      "end_to_end_rtf": {
+        "count": 0,
+        "mean": null,
+        "median": null,
+        "p95": null,
+        "min_val": null,
+        "max_val": null
+      }
+    }
+  ],
+  "comparisons": [],
+  "methodology_notes": [
+    "WER/CER use Unicode NFC normalization preserving Indic combining marks (categories L*, M*, N*); punctuation including Devanagari danda ('।'/'॥') is mapped to whitespace.",
+    "chrF++ follows Popovic (2017) / sacrebleu defaults: char_order=6, word_order=2, beta=2.0, char_whitespace=False, scaled to [0, 100].",
+    "SDR uses aligned energy ratio 10*log10(||ref||^2 / ||ref - est||^2); SI-SDR follows Le Roux et al. (2019) with zero-mean scale-invariant projection; finite bounds [-100, +100] dB.",
+    "HTDemucs benchmark inference uses shifts=0 (0 = deterministic, no random shift).",
+    "RTF = wall-clock processing_seconds / audio_duration_seconds (lower is faster; <1.0x is faster than real time)."
+  ],
+  "limitations": [
+    "Any skipped or unavailable metric reflects genuinely missing real media, gated model weights (e.g., AI4Bharat IndicConformer / IndicTrans2 / IndicParler), unsupported language pairs (faster-whisper does not support Odia 'or'), or unopted cloud API credentials.",
+    "Do not extrapolate synthetic stem-probe SDR/timing results to real broadcast speech WER/CER.",
+    "Synthetic vocal surrogates are harmonic sine stacks without human formants/fricatives; neural HTDemucs classifies them primarily into the 'other' (instrumental) stem rather than 'vocals'. Do NOT compare spectral-stft vs. HTDemucs SDR on synthetic sine probes — use real human speech / MUSDB18-HQ stems.",
+    "PyTorch CUDA was NOT available during this run (CPU-only torch or no CUDA); neural RTF numbers are CPU-bound and are not representative of GPU production throughput."
+  ]
+}
