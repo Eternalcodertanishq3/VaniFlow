@@ -4,7 +4,11 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from vaaniflow.bench.charts import generate_benchmark_charts
+import pytest
+
+pytest.importorskip("matplotlib")
+
+from vaaniflow.bench.charts import generate_benchmark_charts  # noqa: E402
 from vaaniflow.bench.cli import main as bench_main
 from vaaniflow.bench.report import aggregate_results
 from vaaniflow.bench.schema import (

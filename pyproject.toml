@@ -102,6 +102,8 @@ branch = false
 omit = [
     "*/migrations/*",
     "vaaniflow/worker/__main__.py",
+    "vaaniflow/bench/__main__.py",
+    "vaaniflow/bench/charts.py",
     "vaaniflow/cli.py",
     "vaaniflow/sidecar.py",
 ]
