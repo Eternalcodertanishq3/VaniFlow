@@ -14,6 +14,8 @@
 
 **Local-first, offline-capable multilingual async dubbing workstation** for **English + 10 Indian languages** (`hi`, `bn`, `te`, `mr`, `ta`, `gu`, `kn`, `ml`, `pa`, `or`), with optional cloud burst providers and enterprise-grade cryptographic provenance.
 
+> **What VaaniFlow actually builds (honest scope):** VaaniFlow does not train foundation speech or translation weights from scratch. It engineers the **systems layer around them** — a local-first, offline-capable dubbing platform that orchestrates open-weight and cloud ASR/MT/TTS/separation models inside a **6 GB VRAM budget**, with durable crash-resumable workers, multi-speaker continuity, streaming `AES-256-GCM` encryption, DPDP/GDPR consent & erasure, C2PA v2.2 signed provenance, and a reproducible Indic benchmark harness (`vaaniflow-bench`).
+
 <p align="center">
   <img src="assets/pipeline-flow.svg" alt="VaaniFlow 12-stage streaming dubbing pipeline" width="100%">
 </p>
