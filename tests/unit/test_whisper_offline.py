@@ -260,6 +260,118 @@ async def test_whisper_concurrent_load_guarded_by_lock_and_uncached_offline_fail
     assert models[0] is models[1] is models[2]
 
 
+def test_whisper_benchmark_language_routing(monkeypatch):
+    from vaaniflow.config import resolve_whisper_model_size
+
+    monkeypatch.delenv("WHISPER_MODEL_SIZE", raising=False)
+    t1 = HardwareProfiler.detect(override_tier="tier1", gpu_backend_override="cpu", vram_gb_override=0.0)
+    t2 = HardwareProfiler.detect(override_tier="tier2", gpu_backend_override="cuda", vram_gb_override=6.0)
+    t3 = HardwareProfiler.detect(override_tier="tier3", gpu_backend_override="cuda", vram_gb_override=16.0)
+    cfg = Settings()
+
+    # Tier 2 / Tier 3: Tamil routes to medium; en/hi/bn stay on large-v3-turbo
+    assert resolve_whisper_model_size(cfg, t2, source_language="ta") == "medium"
+    assert resolve_whisper_model_size(cfg, t3, source_language="TA") == "medium"
+    assert resolve_whisper_model_size(cfg, t2, source_language="en") == "large-v3-turbo"
+    assert resolve_whisper_model_size(cfg, t2, source_language="hi") == "large-v3-turbo"
+    assert resolve_whisper_model_size(cfg, t2, source_language="bn") == "large-v3-turbo"
+    assert resolve_whisper_model_size(cfg, t2, source_language="auto") == "large-v3-turbo"
+
+    # Tier 1 CPU stays on small even for Tamil
+    assert resolve_whisper_model_size(cfg, t1, source_language="ta") == "small"
+
+    # Explicit opt-out or model overrides take precedence
+    disabled_cfg = Settings(whisper_language_routing_enabled=False)
+    assert resolve_whisper_model_size(disabled_cfg, t2, source_language="ta") == "large-v3-turbo"
+
+    explicit_cfg = Settings(whisper_model_size="base")
+    assert resolve_whisper_model_size(explicit_cfg, t2, source_language="ta") == "base"
+
+    monkeypatch.setenv("WHISPER_MODEL_SIZE", "small")
+    assert resolve_whisper_model_size(cfg, t2, source_language="ta") == "small"
+
+
+@pytest.mark.asyncio
+async def test_whisper_provider_switches_model_for_tamil_and_reuses_same_size(tmp_path):
+    wav = _make_wav_file(tmp_path / "speech.wav", duration_s=1.0)
+    cfg = Settings(offline_mode=False)
+    t2 = HardwareProfiler.detect(override_tier="tier2", gpu_backend_override="cuda", vram_gb_override=6.0)
+    provider = WhisperProvider(hardware_profile=t2, app_settings=cfg)
+
+    loaded_sources: list[str] = []
+
+    class _FakeWhisperModel:
+        def __init__(self, model_size_or_path, **kwargs):
+            loaded_sources.append(model_size_or_path)
+
+        def transcribe(self, audio_path, **kwargs):
+            seg = SimpleNamespace(start=0.0, end=0.8, text="hello")
+            info = SimpleNamespace(language=kwargs.get("language") or "en", language_probability=0.95)
+            return iter([seg]), info
+
+    with patch("faster_whisper.WhisperModel", _FakeWhisperModel):
+        await provider.transcribe(wav, "en")
+        await provider.transcribe(wav, "hi")  # reuses large-v3-turbo
+        await provider.transcribe(wav, "ta")  # switches to medium
+        await provider.transcribe(wav, "ta")  # reuses medium
+
+    assert len(loaded_sources) == 2
+    assert "large-v3-turbo" in loaded_sources[0]
+    assert "medium" in loaded_sources[1]
+    assert provider._loaded_model_size == "medium"
+
+
+@pytest.mark.asyncio
+async def test_whisper_offline_tamil_falls_back_to_verified_turbo_when_medium_uncached(tmp_path):
+    manifest_path, models_dir, turbo_dir = _write_dummy_manifest(
+        tmp_path,
+        model_id="faster-whisper-large-v3-turbo",
+        repo_id="mobiuslabsgmbh/faster-whisper-large-v3-turbo",
+        rev="7" * 40,
+    )
+    cfg = Settings(
+        offline_mode=True,
+        models_dir=str(models_dir),
+        model_manifest_path=str(manifest_path),
+    )
+    t2 = HardwareProfiler.detect(override_tier="tier2", gpu_backend_override="cuda", vram_gb_override=6.0)
+    mgr = ModelManager(manifest_path=manifest_path, models_dir=models_dir, offline_mode=True)
+    provider = WhisperProvider(model_manager=mgr, hardware_profile=t2, app_settings=cfg)
+
+    # Auto-routed Tamil falls back to manifest-verified large-v3-turbo when medium isn't cached
+    with patch.object(WhisperProvider, "_is_hf_model_cached_locally", return_value=False):
+        eff_size, _, _, offline = provider._resolve_effective_model_size("ta")
+    assert eff_size == "large-v3-turbo"
+    assert offline is True
+    assert provider._resolve_model_source(eff_size, offline_mode=True) == str(turbo_dir)
+
+    # When medium IS cached locally, auto-routing selects medium
+    with patch.object(WhisperProvider, "_is_hf_model_cached_locally", return_value=True):
+        eff_cached, _, _, _ = provider._resolve_effective_model_size("ta")
+    assert eff_cached == "medium"
+
+    # Explicit model_size="medium" never silently falls back
+    explicit = WhisperProvider(model_size="medium", model_manager=mgr, hardware_profile=t2, app_settings=cfg)
+    with patch.object(WhisperProvider, "_is_hf_model_cached_locally", return_value=False):
+        eff_explicit, _, _, _ = explicit._resolve_effective_model_size("ta")
+    assert eff_explicit == "medium"
+
+
+def test_pipeline_transcription_lease_respects_tamil_routing():
+    from vaaniflow.models import TranscriptionProvider as TP
+    from vaaniflow.pipeline import VaaniFlowPipeline
+
+    t2 = HardwareProfiler.detect(override_tier="tier2", gpu_backend_override="cuda", vram_gb_override=6.0)
+    pipeline = VaaniFlowPipeline()
+    pipeline.hardware_profile = t2
+    pipeline._settings = Settings()
+
+    assert pipeline._resolve_transcription_lease(TP.WHISPER, "ta") == ("faster-whisper-medium", 2.3)
+    assert pipeline._resolve_transcription_lease(TP.WHISPER, "en") == ("faster-whisper-large-v3-turbo", 2.5)
+    assert pipeline._resolve_transcription_lease(TP.WHISPER, "hi") == ("faster-whisper-large-v3-turbo", 2.5)
+    assert pipeline._resolve_transcription_lease(TP.WHISPER, "bn") == ("faster-whisper-large-v3-turbo", 2.5)
+
+
 @pytest.mark.slow_models
 @pytest.mark.asyncio
 async def test_whisper_real_cached_small_offline_zero_egress(tmp_path, monkeypatch):

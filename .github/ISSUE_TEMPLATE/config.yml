@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: GitHub Discussions (Questions, Ideas & Show-and-Tell)
+    url: https://github.com/Eternalcodertanishq3/VaniFlow/discussions
+    about: Ask setup questions, share dubbed demos, or discuss roadmap ideas.
+  - name: Report a Security Vulnerability
+    url: https://github.com/Eternalcodertanishq3/VaniFlow/security/advisories/new
+    about: Privately report security issues (please do not open public issues).

@@ -64,6 +64,10 @@ class Settings(BaseSettings):
     whisper_model_size: str = Field(default="base", alias="WHISPER_MODEL_SIZE")
     whisper_device: str = Field(default="cpu", alias="WHISPER_DEVICE")
     whisper_compute_type: str = Field(default="int8", alias="WHISPER_COMPUTE_TYPE")
+    whisper_language_routing_enabled: bool = Field(
+        default=True,
+        alias="WHISPER_LANGUAGE_ROUTING_ENABLED",
+    )
 
     # Phase 2: Feature toggles
     emotion_detection_enabled: bool = Field(default=True, alias="EMOTION_DETECTION_ENABLED")
@@ -191,8 +195,23 @@ class Settings(BaseSettings):
 settings = Settings()
 
 
-def resolve_whisper_model_size(cfg: Settings, profile: "HardwareProfile") -> str:
-    """Resolve Whisper model size honoring explicit overrides before tier defaults."""
+# Verified on Google FLEURS (n=25/lang, RTX 4050, cuda/float16):
+# - 'ta' (Tamil): medium 50.67% WER / 13.66% CER vs large-v3-turbo 64.00% WER / 22.01% CER
+# - 'en', 'hi', 'bn': large-v3-turbo is both more accurate and 1.48x-5.68x faster
+WHISPER_BENCHMARK_LANGUAGE_OVERRIDES: dict[str, str] = {
+    "ta": "medium",
+}
+
+
+def resolve_whisper_model_size(
+    cfg: Settings,
+    profile: "HardwareProfile",
+    source_language: str | None = None,
+) -> str:
+    """Resolve Whisper model size honoring explicit overrides before benchmark-backed routing.
+
+    Tier 1 (CPU / low-VRAM ``small`` default) is never automatically upgraded to ``medium``.
+    """
     if "whisper_model_size" in cfg.model_fields_set:
         return cfg.whisper_model_size
     env_override = os.environ.get("WHISPER_MODEL_SIZE", "").strip()
@@ -201,9 +220,17 @@ def resolve_whisper_model_size(cfg: Settings, profile: "HardwareProfile") -> str
     if cfg.whisper_model_size != "base":
         return cfg.whisper_model_size
     tier_val = getattr(profile, "whisper_model_size", "")
-    if isinstance(tier_val, str) and tier_val:
-        return tier_val
-    return "small" if str(getattr(profile, "tier", "")) == "tier1" else "large-v3-turbo"
+    base_size = (
+        tier_val
+        if isinstance(tier_val, str) and tier_val
+        else ("small" if str(getattr(profile, "tier", "")) == "tier1" else "large-v3-turbo")
+    )
+    if cfg.whisper_language_routing_enabled and source_language and base_size != "small":
+        lang_code = source_language.strip().lower()
+        routed = WHISPER_BENCHMARK_LANGUAGE_OVERRIDES.get(lang_code)
+        if routed:
+            return routed
+    return base_size
 
 
 def apply_offline_env_guards(cfg: Settings | None = None) -> None:

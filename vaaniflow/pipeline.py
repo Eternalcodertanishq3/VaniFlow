@@ -424,7 +424,7 @@ class VaaniFlowPipeline:
         unload_fn = getattr(obj, "unload", None)
         if callable(unload_fn):
             return unload_fn()
-        for attr in ("_model", "_separator", "_loaded_bundle", "_session"):
+        for attr in ("_model", "_loaded_model_size", "_separator", "_loaded_bundle", "_session"):
             if hasattr(obj, attr):
                 setattr(obj, attr, None)
         for dict_or_obj_attr in ("_sessions", "_engines"):
@@ -458,13 +458,23 @@ class VaaniFlowPipeline:
         except Exception:
             return False
 
-    def _resolve_transcription_lease(self, selected: TranscriptionProvider) -> tuple[str, float]:
+    def _resolve_transcription_lease(
+        self,
+        selected: TranscriptionProvider,
+        source_language: str | None = None,
+    ) -> tuple[str, float]:
         if selected == TranscriptionProvider.INDIC_CONFORMER:
             return "indic-conformer-600m", 1.5
         if selected == TranscriptionProvider.WHISPER:
-            whisper_size = resolve_whisper_model_size(self._settings, self.hardware_profile)
+            whisper_size = resolve_whisper_model_size(
+                self._settings,
+                self.hardware_profile,
+                source_language=source_language,
+            )
             if whisper_size in {"small", "base", "tiny"}:
                 return "faster-whisper-small", 1.0
+            if whisper_size == "medium":
+                return "faster-whisper-medium", 2.3
             return "faster-whisper-large-v3-turbo", 2.5
         return f"cloud-asr-{selected.value}", 0.0
 
@@ -1577,7 +1587,7 @@ class VaaniFlowPipeline:
             raise TranscriptionError(f"Transcription provider '{selected}' is not configured")
         active_provider: BaseTranscriptionProvider = provider
 
-        lease_id, lease_vram = self._resolve_transcription_lease(selected)
+        lease_id, lease_vram = self._resolve_transcription_lease(selected, source_code)
         async with self.lease_manager.acquire(
             lease_id,
             lease_vram,

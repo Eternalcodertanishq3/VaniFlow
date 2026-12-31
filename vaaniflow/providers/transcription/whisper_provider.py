@@ -89,6 +89,7 @@ class WhisperProvider(BaseTranscriptionProvider):
         self._hardware_profile = hardware_profile
         self._app_settings = app_settings
         self._model: WhisperModel | Any | None = None
+        self._loaded_model_size: str | None = None
         self._model_lock = asyncio.Lock()
         self._audio_extractor = AudioExtractor()
 
@@ -105,7 +106,7 @@ class WhisperProvider(BaseTranscriptionProvider):
             )
         return self._hardware_profile
 
-    def _resolve_model_params(self) -> tuple[str, str, str, bool]:
+    def _resolve_model_params(self, source_language: str | None = None) -> tuple[str, str, str, bool]:
         """Resolve (model_size, device, compute_type, offline_mode)."""
         cfg = self._cfg
         profile = self._get_hardware_profile()
@@ -113,7 +114,7 @@ class WhisperProvider(BaseTranscriptionProvider):
         if self._explicit_model_size is not None:
             model_size = self._explicit_model_size
         else:
-            model_size = resolve_whisper_model_size(cfg, profile)
+            model_size = resolve_whisper_model_size(cfg, profile, source_language=source_language)
 
         if self._explicit_device is not None:
             device = self._explicit_device
@@ -130,6 +131,41 @@ class WhisperProvider(BaseTranscriptionProvider):
             compute_type = "int8" if device == "cpu" else profile.whisper_compute_type
 
         return model_size, device, compute_type, bool(cfg.offline_mode)
+
+    @staticmethod
+    def _is_hf_model_cached_locally(model_size: str) -> bool:
+        """Return True if Systran/faster-whisper-<model_size> exists in the local HF cache."""
+        try:
+            from huggingface_hub import snapshot_download
+
+            path = snapshot_download(
+                repo_id=f"Systran/faster-whisper-{model_size}",
+                local_files_only=True,
+            )
+            return Path(path).is_dir()
+        except Exception:
+            return False
+
+    def _resolve_effective_model_size(self, source_language: str | None = None) -> tuple[str, str, str, bool]:
+        """Resolve model params, falling back to tier default if an auto-routed model is uncached offline."""
+        model_size, device, compute_type, offline_mode = self._resolve_model_params(source_language)
+        if (
+            offline_mode
+            and self._explicit_model_size is None
+            and source_language is not None
+            and model_size not in _WHISPER_MANIFEST_IDS
+        ):
+            base_size = resolve_whisper_model_size(self._cfg, self._get_hardware_profile(), source_language=None)
+            if model_size != base_size and not self._is_hf_model_cached_locally(model_size):
+                log.warning(
+                    "whisper_language_override_unavailable_fallback",
+                    source_language=source_language,
+                    preferred_model=model_size,
+                    fallback_model=base_size,
+                    offline_mode=True,
+                )
+                model_size = base_size
+        return model_size, device, compute_type, offline_mode
 
     def _resolve_model_source(self, model_size: str, offline_mode: bool) -> str:
         """Resolve manifest-verified local directory when available or required offline."""
@@ -153,11 +189,10 @@ class WhisperProvider(BaseTranscriptionProvider):
                 ) from exc
             return model_size
 
-    def _load_model_sync(self) -> Any:
+    def _load_model_sync(self, model_size: str, device: str, compute_type: str, offline_mode: bool) -> Any:
         """Synchronously load WhisperModel; executed via asyncio.to_thread()."""
         from faster_whisper import WhisperModel
 
-        model_size, device, compute_type, offline_mode = self._resolve_model_params()
         model_source = self._resolve_model_source(model_size, offline_mode)
 
         try:
@@ -182,14 +217,32 @@ class WhisperProvider(BaseTranscriptionProvider):
             log.error("whisper_model_load_failed", error=str(e), offline_mode=offline_mode)
             raise TranscriptionError(f"Failed to load Whisper model: {e}") from e
 
-    async def _get_model(self) -> Any:
+    async def _get_model(self, source_language: str | None = None) -> Any:
         """Lazy-load the Whisper model safely under an asyncio.Lock off the event loop."""
-        if self._model is not None:
+        model_size, device, compute_type, offline_mode = self._resolve_effective_model_size(source_language)
+        if self._model is not None and self._loaded_model_size == model_size:
             return self._model
         async with self._model_lock:
-            if self._model is not None:
+            if self._model is not None and self._loaded_model_size == model_size:
                 return self._model
-            self._model = await asyncio.to_thread(self._load_model_sync)
+            if self._model is not None and self._loaded_model_size != model_size:
+                log.info(
+                    "whisper_model_switching",
+                    previous_model=self._loaded_model_size,
+                    next_model=model_size,
+                    source_language=source_language,
+                )
+                self._model = None
+                self._loaded_model_size = None
+            model = await asyncio.to_thread(
+                self._load_model_sync,
+                model_size,
+                device,
+                compute_type,
+                offline_mode,
+            )
+            self._model = model
+            self._loaded_model_size = model_size
             return self._model
 
     def supports_language(self, language_code: str) -> bool:
@@ -212,7 +265,7 @@ class WhisperProvider(BaseTranscriptionProvider):
             raise TranscriptionError(f"Audio file not found: {audio_path}")
 
         try:
-            model = await self._get_model()
+            model = await self._get_model(source_code)
             audio_segments, detected_language, language_probability = await asyncio.to_thread(
                 self._transcribe_sync,
                 model,

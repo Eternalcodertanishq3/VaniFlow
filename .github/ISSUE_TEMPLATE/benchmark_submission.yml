@@ -1,0 +1,33 @@
+name: Benchmark submission
+description: Share a verified vaaniflow-bench run from your GPU, Apple Silicon, or CPU machine
+title: "[Bench]: "
+labels: ["benchmark"]
+body:
+  - type: input
+    id: hardware
+    attributes:
+      label: Hardware (GPU/CPU, VRAM, RAM, OS)
+      placeholder: e.g. Apple M3 Pro 18 GB / macOS 15, or RTX 3060 12 GB / Ubuntu 24.04
+    validations:
+      required: true
+  - type: input
+    id: dataset
+    attributes:
+      label: Dataset & sample count
+      placeholder: e.g. Google FLEURS n=25/lang (en, hi, ta, bn, or)
+    validations:
+      required: true
+  - type: textarea
+    id: command
+    attributes:
+      label: Exact reproduction command
+      render: bash
+    validations:
+      required: true
+  - type: textarea
+    id: summary
+    attributes:
+      label: Summary numbers & caveats (include failures/timeouts honestly)
+      description: Paste key table rows from your generated Markdown report. Do not include secrets or audio files.
+    validations:
+      required: true

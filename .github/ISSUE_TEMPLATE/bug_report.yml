@@ -1,0 +1,51 @@
+name: Bug report
+description: Report a crash, incorrect dubbing output, or unexpected behavior
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: textarea
+    id: summary
+    attributes:
+      label: What happened?
+      description: Clear summary of the bug and what you expected instead.
+    validations:
+      required: true
+  - type: dropdown
+    id: mode
+    attributes:
+      label: Run mode
+      options:
+        - Offline (`OFFLINE_MODE=true`)
+        - Hybrid (local + cloud burst)
+        - Docker (`core` / `gpu` / `offline` / `prod`)
+        - Tauri Desktop App
+        - CLI (`vaaniflow` / `vaaniflow-bench`)
+    validations:
+      required: true
+  - type: input
+    id: languages
+    attributes:
+      label: Language pair
+      placeholder: e.g. en -> hi, ta -> en, or -> en
+  - type: input
+    id: hardware
+    attributes:
+      label: OS, Python & Hardware
+      placeholder: e.g. Windows 11, Python 3.11, RTX 4050 6 GB (tier2)
+    validations:
+      required: true
+  - type: textarea
+    id: repro
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Run ...
+        2. Submit job with ...
+        3. Observe error ...
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Relevant logs (redact API keys & secrets!)
+      render: text
